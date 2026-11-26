@@ -12,6 +12,8 @@ function valueText(t, item, side) {
   if (item.field === 'instrument') return instrumentLabel(t, v);
   if (item.field === 'condition') return t(`measurement.condition.${v}`, { defaultValue: v });
   if (item.field === 'method') return t(`measurement.method_short.${v}`, { defaultValue: v });
+  if (item.field === 'source_profile' && side === 'a') return t(`measurement.profile_reason.${v}`, { defaultValue: v });
+  if (item.field === 'uv_filter') return t(`measurement.uv_filter.${v}`, { defaultValue: v });
   return v;
 }
 

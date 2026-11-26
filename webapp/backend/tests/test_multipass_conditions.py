@@ -101,7 +101,7 @@ def test_a_third_source_that_differs_is_refused(tmp_path):
 
 
 # ─── the two build paths that use it ────────────────────────────────────────
-def _with_records(snap, model, unit="0123456789abcdef"):
+def _with_records(snap, model, unit="0123456789abcdef", argv=None):
     """The measurement record freeglaz publishes with every external reading (build_record): a
     ti3 named "X-Rite ColorMunki" is a ColorMunki OR an i1Studio, only its record says which."""
     import hashlib
@@ -112,7 +112,9 @@ def _with_records(snap, model, unit="0123456789abcdef"):
             "schema": mi.RECORD_SCHEMA, "schema_version": 1,
             "ti3": {"name": name, "sha256": hashlib.sha256(ti3_path.read_bytes()).hexdigest()},
             "method": "external", "instrument": {"model": model, "serial": None, "unit_fingerprint": unit},
-            "acquisition": {"tool": "chartread", "argv": ["chartread-fgK", "-v", "-c", "1", "-K", "chart"]},
+            "acquisition": {"tool": "chartread", "argv": argv or (["chartread-fgK", "-v", "-c", "1", "-F", "u", "-K", "chart"]
+                                                                if model in ("i1pro3", "i1pro3plus") else
+                                                                ["chartread-fgK", "-v", "-c", "1", "-K", "chart"])},
             "chart": {"chart_id": snap.chart_id}, "raw_files": []}), encoding="utf-8")
     return snap
 
@@ -139,33 +141,50 @@ def test_average_of_different_conditions_is_still_refused_by_the_identity_check(
     assert e.value.code == code
 
 
-def _with_source_profile(tmp_path, scan_text, profile_text):
+def _with_source_profile(tmp_path, scan_text, profile_text, *, scan_record=None, profile_identity=None):
+    """A multi-source build of one scan and one source profile embedding ``profile_text``
+    (a real ICC tag). The profile's measurements are identified by its own header, or by
+    ``profile_identity`` (what a freeglaz build manifest would give)."""
+    from webapp.backend.tests.test_source_profile_identity import icc_with
     cur = make_chart(tmp_path, "CHT-A", {"a.ti3": scan_text})
-    icc = tmp_path / "repo" / "p.icc"
-    icc.parent.mkdir()
-    icc.write_bytes(b"ICC")
-    plan = bi.plan_inputs(cur, [], bi.BuildRequest(source_profiles=(str(icc),)))
+    if scan_record:
+        _with_records(cur, *scan_record)
+    icc = icc_with(tmp_path / "repo" / "p.icc", {"targ": profile_text})
+    kw = {"profile_identity": profile_identity} if profile_identity else {}
+    plan = bi.plan_inputs(cur, [], bi.BuildRequest(source_profiles=(str(icc),)), **kw)
     return bi.materialize(plan, tmp_path / "w", extract_profile=lambda _i, out, _d: out.write_text(profile_text))
+
+
+def _same_as_the_scan(tmp_path):
+    """The profile was built by freeglaz from readings identified like the current scan."""
+    return lambda _p: bi.profile_identity_from_manifest(
+        [mi.read_identity(tmp_path / "CHT-A" / "measurements" / "a.ti3").to_dict()], [])
 
 
 def test_multisource_keeps_m2_and_xrga(tmp_path):
     eff = _with_source_profile(tmp_path, ti3(I1PRO3, DEVCALSTD="XRGA", INSTRUMENT_FILTER="UVCUT"),
-                               ti3(I1PRO3, rows=grid_rows(2), DEVCALSTD="XRGA", INSTRUMENT_FILTER="UVCUT"))
+                               ti3(I1PRO3, rows=grid_rows(2), DEVCALSTD="XRGA", INSTRUMENT_FILTER="UVCUT"),
+                               scan_record=("i1pro3",), profile_identity=_same_as_the_scan(tmp_path))
     assert eff.profile_ti3.name == "CHT-A_multisource.ti3"
     ident = identity(eff.profile_ti3)
     assert (ident.condition, ident.calibration_standard) == ("M2", "XRGA")
 
 
-@pytest.mark.parametrize("profile_kw, match", [
-    ({}, "DEVCALSTD stated by .* but not by"),                                   # e.g. an average made before the fix
-    ({"DEVCALSTD": "XRGA"}, "INSTRUMENT_FILTER stated by .* but not by"),        # M2 with an unfiltered profile
-    ({"DEVCALSTD": "XRGA", "INSTRUMENT_FILTER": "POLARIZED"}, "Different INSTRUMENT_FILTER"),
+@pytest.mark.parametrize("profile_kw", [
+    {},                                                                          # e.g. an average made before the fix
+    {"DEVCALSTD": "XRGA"},                                                       # M2 with an unfiltered profile
+    {"DEVCALSTD": "XRGA", "INSTRUMENT_FILTER": "POLARIZED"},
 ])
-def test_multisource_with_other_conditions_is_refused(tmp_path, profile_kw, match):
-    """A source profile is not identity-checked (paper guard only): concat_ti3 is the guard."""
-    with pytest.raises(bi.BuildInputsError, match="multi-source concat refused.*" + match):
+def test_multisource_with_other_conditions_is_refused(tmp_path, profile_kw):
+    """Source profiles now take part in the identity rule: these measurements are refused
+    before the concatenation (here the profile's header names no single model, "X-Rite i1 Pro
+    3" being the 3 Plus's too, and states another condition). concat_ti3 stays the last guard
+    (test_different_or_partly_stated_conditions_are_refused)."""
+    with pytest.raises(bi.MeasurementIdentityError) as e:
         _with_source_profile(tmp_path, ti3(I1PRO3, DEVCALSTD="XRGA", INSTRUMENT_FILTER="UVCUT"),
-                             ti3(I1PRO3, rows=grid_rows(2), **profile_kw))
+                             ti3(I1PRO3, rows=grid_rows(2), **profile_kw), scan_record=("i1pro3",))
+    assert e.value.code in ("measurement_identity_insufficient", "measurement_identity_incompatible")
+    assert "remove_source_profile" in e.value.remedies
 
 
 def test_historical_multisource_without_conditions_is_unchanged(tmp_path):

@@ -215,17 +215,17 @@ def test_extra_chart_same_instrument_and_condition_is_combined(client, monkeypat
     assert r.status_code == 200, r.text
 
 
-def test_source_profiles_keep_their_historical_rule(tmp_path):
-    """Measurements extracted from an ICC are relabelled by the extraction: not tracked,
-    never checked by identity (the historical band check of the concat still applies)."""
+def test_source_profiles_take_part_in_the_identity_rule(tmp_path):
+    """A source profile whose measurements cannot be identified is refused (it was combined
+    unchecked before); an identified one is traced in the plan (test_source_profile_identity)."""
     snap = make_chart(tmp_path, "CHT-A", {"a.ti3": ti3_text(grid_rows())})
     icc = tmp_path / "src.icc"
     icc.write_bytes(b"ICC")
-    plan = bi.plan_inputs(snap, [], bi.BuildRequest(source_profiles=(str(icc),)))
-    d = plan.to_dict()
-    assert d["source_profiles"][0]["identity_tracked"] is False
-    assert d["source_profiles"][0]["measurement_identity"] is None
-    assert d["measurement_compatibility"]["combined"] is False
+    with pytest.raises(bi.MeasurementIdentityError) as e:
+        bi.plan_inputs(snap, [], bi.BuildRequest(source_profiles=(str(icc),)))
+    assert e.value.code == "measurement_identity_insufficient" and e.value.remedies == ["remove_source_profile"]
+    diff = e.value.to_detail()["decision"]["conflicts"][0]["differences"][0]
+    assert (diff["code"], diff["a"], diff["b"]) == ("source_profile_not_established", "unreadable_profile", "src.icc")
 
 
 def test_invalid_record_refuses_the_build_even_for_one_scan(client):

@@ -43,9 +43,18 @@ the current chart's scans, scans of additional charts) only when every USED scan
 compatible identity — same method, instrument model, condition, spectral grid and
 calibration standard. :func:`plan_inputs` refuses otherwise (MeasurementIdentityError)
 and :func:`materialize` checks again before writing. Scans excluded by their role, or
-not used by base ``last``, are never checked: alternatives may stay in a chart. Source
-profiles are not tracked: their extracted measurements are relabelled by the
-extraction (``profiling.build_cti3``), so their header is no provenance.
+not used by base ``last``, are never checked: alternatives may stay in a chart.
+
+Source profiles (multi-source build) take part in the same rule. Their measurements' identity
+comes from what can be established (:class:`ProfileIdentity`): the freeglaz build manifest of
+the profile (the identities of the scans it was built from, recorded with the profile and
+checked against its sha256), else the measurements the profile embeds when their header is the
+measuring tool's own (a native CTI3 written by chartread or freeglaz; a Z9 firmware CGATS.17,
+measured by the printer's spectrophotometer). Nothing else is guessed: X-Rite CxF measurements
+(instrument and condition not recorded), a merge of several sources without its manifest, or
+an unreadable profile are "not established", and the combination is refused. This is about
+the measurements a build combines only, never about a profile used to precondition targen
+(-c) or for colprof's gamut mapping (-S).
 """
 from __future__ import annotations
 
@@ -153,12 +162,98 @@ class PlannedScan:
         return f"{self.chart_id}/{self.scan}"
 
 
+# Where the identity of a source profile's measurements comes from.
+PROFILE_IDENTITY_MANIFEST = "build_manifest"          # freeglaz build manifest of the profile
+PROFILE_IDENTITY_EMBEDDED = "embedded_measurements"   # the header of the measurements it embeds
+PROFILE_IDENTITY_NONE = "not_established"
+# descriptors freeglaz gives a ti3 merged from several sources (their header is the first one's)
+_MERGED_DESCRIPTORS = ("freeglaz multi-source", "freeglaz multipass")
+
+
+@dataclass(frozen=True)
+class ProfileIdentity:
+    """Identities of the measurements a source profile was built from, and their source.
+    ``reason`` (not established): unreadable_profile | no_measurements | cxf_measurements |
+    not_cti3 | merged_without_manifest | unreadable_measurements | manifest_incomplete |
+    manifest_untracked_source_profile | manifest_unreadable."""
+    source: str
+    members: tuple[mi.MeasurementIdentity, ...] = ()
+    reason: Optional[str] = None
+    tag: Optional[str] = None                 # ICC tag the embedded measurements came from
+
+    @property
+    def established(self) -> bool:
+        return self.source != PROFILE_IDENTITY_NONE and bool(self.members)
+
+    def to_dict(self) -> dict:
+        return {"source": self.source, "established": self.established, "reason": self.reason,
+                "tag": self.tag, "identities": [m.to_dict() for m in self.members]}
+
+
+def _not_established(reason: str, tag: Optional[str] = None) -> ProfileIdentity:
+    return ProfileIdentity(PROFILE_IDENTITY_NONE, (), reason, tag)
+
+
+def profile_identity_from_icc(icc_path: Path) -> ProfileIdentity:
+    """Identity of the measurements a profile embeds, from the profile alone (the same tag the
+    extraction reads: CIED, else targ, else CxF). Established only when the header is the
+    measuring tool's own (see the module docstring)."""
+    from .profiling import build_cti3, extract_cied_text, parse_cgats_data, parse_icc_tags
+    try:
+        data = Path(icc_path).read_bytes()
+        tags = {sig.rstrip(): (off, size) for sig, off, size in parse_icc_tags(data)}
+    except (OSError, ValueError):
+        return _not_established("unreadable_profile")
+    sig = next((s for s in ("CIED", "targ") if s in tags), None)
+    if sig is None:
+        return _not_established("cxf_measurements" if "CxF" in tags else "no_measurements",
+                                "CxF" if "CxF" in tags else None)
+    try:
+        text = extract_cied_text(data, *tags[sig])
+        if text.lstrip().startswith("CTI3"):
+            header = mi.read_ti3_header(text)
+            if (header.keywords.get("DESCRIPTOR") or "").startswith(_MERGED_DESCRIPTORS):
+                return _not_established("merged_without_manifest", sig)
+        elif sig == "CIED":                    # a Z9 firmware profile: the printer's own spectro
+            header = mi.read_ti3_header(build_cti3(parse_cgats_data(text)))
+        else:
+            return _not_established("not_cti3", sig)
+        ident = mi.identity_from_header(header)
+    except (ValueError, IndexError, KeyError):
+        return _not_established("unreadable_measurements", sig)
+    return ProfileIdentity(PROFILE_IDENTITY_EMBEDDED, (ident,), None, sig)
+
+
+def profile_identity_from_manifest(scans: Sequence[Optional[Mapping]],
+                                   source_profiles: Sequence[Mapping]) -> ProfileIdentity:
+    """Identity of a freeglaz-built profile from its build manifest: the identities of the
+    scans it was built from (``scans``: identity dicts, None when one is not known) and of its
+    own source profiles (manifest entries; established only when they were tracked)."""
+    members: list[mi.MeasurementIdentity] = []
+    try:
+        for d in scans:
+            if not d:
+                return _not_established("manifest_incomplete")
+            members.append(mi.identity_from_dict(d))
+        for sp in source_profiles:
+            ids = sp.get("measurement_identity")
+            if not sp.get("identity_tracked") or not ids:
+                return _not_established("manifest_untracked_source_profile")
+            members.extend(mi.identity_from_dict(d) for d in ids)
+    except (ValueError, TypeError, AttributeError):
+        return _not_established("manifest_unreadable")
+    if not members:
+        return _not_established("manifest_incomplete")
+    return ProfileIdentity(PROFILE_IDENTITY_MANIFEST, tuple(members))
+
+
 @dataclass(frozen=True)
 class PlannedProfile:
     index: int
     path: Path
     name: str
     sha256: str
+    identity: Optional[ProfileIdentity] = None
 
 
 @dataclass(frozen=True)
@@ -214,7 +309,11 @@ class InputPlan:
             "base_requested": self.base_requested, "base_effective": self.base_effective,
             "current_scans": [scan(s) for s in self.current], "extra_scans": [scan(s) for s in self.extras],
             "source_profiles": [{"index": p.index, "path": str(p.path), "name": p.name, "sha256": p.sha256,
-                                 "measurement_identity": None, "identity_tracked": False}
+                                 "measurement_identity": ([m.to_dict() for m in p.identity.members]
+                                                          if p.identity and p.identity.established else None),
+                                 "identity_tracked": bool(p.identity and p.identity.established),
+                                 "identity_source": p.identity.source if p.identity else None,
+                                 "identity_reason": p.identity.reason if p.identity else None}
                                 for p in self.profiles],
             "rejections_not_applied": [note(n) for n in self.rejections_not_applied],
             "rejections_unmatched": [note(n) for n in self.rejections_unmatched],
@@ -306,8 +405,11 @@ def _plan_chart(snap: ChartSnapshot, role: str, used: Sequence[str], apply: bool
 
 
 def plan_inputs(current: ChartSnapshot, extras: Sequence[ChartSnapshot],
-                request: BuildRequest) -> InputPlan:
-    """Deterministic plan of the build inputs. Never writes. See the module docstring."""
+                request: BuildRequest, *,
+                profile_identity: Callable[[Path], ProfileIdentity] = profile_identity_from_icc) -> InputPlan:
+    """Deterministic plan of the build inputs. Never writes. See the module docstring.
+    ``profile_identity``: how the identity of a source profile's measurements is established
+    (the route adds the freeglaz build manifest; default: the profile's own measurements)."""
     if request.policy not in POLICIES:
         raise BuildInputsError(f"unknown rejection policy: {request.policy!r}")
     included = current.included()
@@ -326,9 +428,9 @@ def plan_inputs(current: ChartSnapshot, extras: Sequence[ChartSnapshot],
             raise BuildInputsError(f"source chart {snap.chart_id}: no included scan")
         # additional charts contribute ALL their included scans with THEIR rejections (both policies)
         ext.extend(_plan_chart(snap, "extra", list(xinc), True, None, notes, unmatched))
-    decision = check_identities(cur + ext)
-    profiles = tuple(PlannedProfile(i, Path(p), Path(p).name, _sha256_file(Path(p)))
+    profiles = tuple(PlannedProfile(i, Path(p), Path(p).name, _sha256_file(Path(p)), profile_identity(Path(p)))
                      for i, p in enumerate(request.source_profiles))
+    decision = check_identities(cur + ext, profiles)
     flag_files = tuple((tok, _sha256_file(Path(tok))) for tok in request.colprof_flags
                        if os.path.isabs(tok) and Path(tok).is_file())
     return InputPlan(chart_id=current.chart_id, policy=request.policy, base_requested=request.base,
@@ -338,12 +440,37 @@ def plan_inputs(current: ChartSnapshot, extras: Sequence[ChartSnapshot],
                      identity_decision=decision)
 
 
-def check_identities(scans: Sequence[PlannedScan]) -> mi.CombinationDecision:
-    """Combination decision of the USED scans; raises MeasurementIdentityError when they
-    would be combined (two or more) without being compatible. One scan alone is never
-    refused here (nothing is averaged)."""
+def _profile_label(p: PlannedProfile, k: int = 0) -> str:
+    return f"profile:{p.name}" + (f"#{k + 1}" if k else "")
+
+
+def check_identities(scans: Sequence[PlannedScan],
+                     profiles: Sequence[PlannedProfile] = ()) -> mi.CombinationDecision:
+    """Combination decision of the USED scans and of the source profiles' measurements;
+    raises MeasurementIdentityError when they would be combined (two or more) without being
+    compatible, or when a source profile's measurements have no established identity. One
+    scan alone is never refused here (nothing is averaged)."""
     # A scan without identity is unreadable: it never reaches colprof (see _scan_identity).
-    decision = mi.check_combination([(s.label, s.identity) for s in scans if s.identity is not None])
+    members = [(s.label, s.identity) for s in scans if s.identity is not None]
+    unknown = [p for p in profiles if p.identity is None or not p.identity.established]
+    if unknown:
+        ref = members[0][0] if members else "scans"
+        decision = mi.CombinationDecision(mi.INSUFFICIENT, tuple(members), tuple(
+            (ref, _profile_label(p), mi.Compatibility(mi.INSUFFICIENT, (mi.Difference(
+                "source_profile_not_established", "source_profile",
+                p.identity.reason if p.identity else "unreadable_profile", p.name),)))
+            for p in unknown))
+        raise MeasurementIdentityError(
+            "measurement_identity_insufficient",
+            "the measurements of a source profile cannot be identified, so they cannot be combined "
+            "(" + ", ".join(f"{p.name}: {p.identity.reason if p.identity else 'unreadable_profile'}"
+                            for p in unknown) + ")",
+            decision=decision,
+            scans=[{"chart_id": s.chart_id, "scan": s.scan, "role": s.role,
+                    "identity": s.identity.to_dict() if s.identity else None} for s in scans],
+            remedies=["remove_source_profile"])
+    members += [(_profile_label(p, k), m) for p in profiles for k, m in enumerate(p.identity.members)]
+    decision = mi.check_combination(members)
     if decision.combined and not decision.compatible:
         incompatible = decision.status == mi.INCOMPATIBLE
         involved = {lbl for la, lb, _ in decision.conflicts for lbl in (la, lb)}
@@ -352,6 +479,8 @@ def check_identities(scans: Sequence[PlannedScan]) -> mi.CombinationDecision:
                     sum(1 for s in scans if s.role == "current") > 1 else [])
         if "extra" in roles:
             remedies.append("remove_extra_chart")
+        if any(lbl.startswith("profile:") for lbl in involved):
+            remedies.append("remove_source_profile")
         what = ", ".join(f"{la} vs {lb}: " + ", ".join(d.code for d in c.differences)
                          for la, lb, c in decision.conflicts)
         raise MeasurementIdentityError(
@@ -437,7 +566,7 @@ def materialize(plan: InputPlan, workdir: Path,
             dst = d / f"{stem}.ti3"
             dst.write_bytes(data)
         scan_files[(s.chart_id, s.scan)] = dst
-    check_identities(checked)                 # never combine what the plan would refuse
+    check_identities(checked, plan.profiles)   # never combine what the plan would refuse
 
     layout: list[dict] = []
     cur_files = [scan_files[(s.chart_id, s.scan)] for s in plan.current]

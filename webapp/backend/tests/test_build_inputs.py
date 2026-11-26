@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from lib.z9_client import build_inputs as bi
+from lib.z9_client import measurement_identity as mi
 from lib.z9_client import cache
 from lib.z9_client.multipass import concat_ti3, parse_ti3
 from webapp.backend.main import app
@@ -220,7 +221,10 @@ def test_source_profile_extraction_is_confined_and_traced(tmp_path):
         seen.update(icc=icc_path, out=out, descriptor=descriptor)
         out.write_text(ti3_text(grid_rows(2)))
 
-    plan = bi.plan_inputs(cur, [], bi.BuildRequest(source_profiles=(str(icc),)))
+    # the profile's measurements identified like the scan (a SOL profile), so they may be combined
+    sol = mi.identity_from_header(mi.read_ti3_header(ti3_text(grid_rows())))
+    plan = bi.plan_inputs(cur, [], bi.BuildRequest(source_profiles=(str(icc),)),
+                          profile_identity=lambda _p: bi.ProfileIdentity(bi.PROFILE_IDENTITY_EMBEDDED, (sol,)))
     eff = bi.materialize(plan, tmp_path / "w", extract_profile=fake_extract)
     assert seen["icc"].parent.parent.parent == tmp_path / "w" and seen["icc"].name == "p.icc"   # a frozen copy
     assert seen["descriptor"] == "freeglaz source p.icc" and seen["out"].name == "src_profile_0.ti3"

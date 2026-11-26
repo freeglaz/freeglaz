@@ -2454,14 +2454,17 @@ def _prepare_build(chart_id: str, body: "ProfileChartBody"):
     # apply theirs, source profiles are used as extracted. Every write happens in a private
     # `.build/<build_id>/` directory (never in measurements/, never in another chart).
     from lib.z9_client import build_inputs
+    # Source profiles: the identity of their measurements (build manifest, else what the profile
+    # embeds), checked with the scans' by the same rule; never the -c / -S profiles.
     plan = build_inputs.plan_inputs(snap, extra_snaps, build_inputs.BuildRequest(
         base=body.profile_base, source_profiles=tuple(profile_paths), colprof_flags=tuple(flags),
-        policy=_build_policy(body)))
+        policy=_build_policy(body)), profile_identity=_source_profile_identity)
     # FWA compensation on a strategy chart: only on measurements ArgyllCMS can compensate
     # (spectra, an instrument with a UV lamp, M0); unknown conditions are never presumed fit.
     fwa = None
     if strategy:
-        fwa = _ps.fwa_gate([_scan_identity(s.path) for s in plan.scans] + [None] * len(profile_paths))
+        fwa = _ps.fwa_gate([_scan_identity(s.path) for s in plan.scans]
+                           + [m for p in plan.profiles for m in p.identity.members])
         if _ps.flags_request_fwa(flags) and not fwa["allowed"]:
             raise ValueError(f"FWA compensation (-f) refused for these measurements: {fwa['reason']}")
     return SimpleNamespace(d=d, snap=snap, state=_state_for_build, desc=desc, paper=paper,
@@ -2761,16 +2764,32 @@ def validate_chart(chart_id: str, body: ValidateChartBody) -> dict:
     return report
 
 
+def _source_profile_identity(prof) -> "object":
+    """Identity of a source profile's measurements for a multi-source build: from its freeglaz
+    build manifest when it has one (complete, or not established), else from the measurements
+    the profile embeds (lib.z9_client.build_inputs.profile_identity_from_icc)."""
+    from lib.z9_client import build_inputs
+    prof = Path(prof)
+    b = _profile_build_identities(prof)
+    if not b["manifest"]:
+        return build_inputs.profile_identity_from_icc(prof)
+    if b["status"] == "unknown":
+        return build_inputs.ProfileIdentity(build_inputs.PROFILE_IDENTITY_NONE, (), "manifest_incomplete")
+    return build_inputs.profile_identity_from_manifest([sc["identity"] for sc in b["scans"]],
+                                                       b["source_profile_entries"])
+
+
 def _profile_build_identities(prof: Path) -> dict:
     """Identities of the scans a profile was built from, read from its build manifest
-    (the repo copy's sidecar ``build``, or the pointer of the chart folder when the file is
-    the chart's current profile). ``recorded`` in the manifest; ``reconstructed`` from the
-    raw scan when it is unchanged (same sha256, manifests written before identities were
-    recorded); ``unknown`` otherwise. Source profiles are not tracked."""
+    (the repo copy's sidecar ``build``, when it was written for this very file, or the pointer
+    of the chart folder when the file is the chart's current profile). ``recorded`` in the
+    manifest; ``reconstructed`` from the raw scan when it is unchanged (same sha256, manifests
+    written before identities were recorded); ``unknown`` otherwise. Source profiles count as
+    tracked when their manifest entry carries their measurements' identities."""
     from lib.z9_client import profile_versions
     manifest, source = None, None
     meta = _cache.read_repo_z9_profile_meta(prof) or {}
-    if isinstance(meta.get("build"), dict):
+    if isinstance(meta.get("build"), dict) and meta.get("icc_sha256") in (None, hashlib_sha256(prof.read_bytes())):
         manifest, source = meta["build"], "repo_z9_sidecar"
     elif prof.stem == prof.parent.name and (prof.parent / "chart.json").is_file():
         ptr = profile_versions.read_pointer(prof.parent) or {}
@@ -2778,7 +2797,7 @@ def _profile_build_identities(prof: Path) -> dict:
             manifest, source = ptr, "chart_profile_pointer"
     if not manifest:
         return {"status": "unknown", "manifest": None, "build_id": None, "scans": [],
-                "source_profiles_not_tracked": 0}
+                "source_profiles_not_tracked": 0, "source_profile_entries": []}
     plan = manifest.get("plan") or {}
     scans = []
     for x in (plan.get("current_scans") or []) + (plan.get("extra_scans") or []):
@@ -2796,8 +2815,10 @@ def _profile_build_identities(prof: Path) -> dict:
     how_all = {sc["identity_source"] for sc in scans}
     status = ("unknown" if not scans or "unknown" in how_all else
               "reconstructed" if "reconstructed" in how_all else "recorded")
+    entries = [sp for sp in plan.get("source_profiles") or [] if isinstance(sp, dict)]
     return {"status": status, "manifest": source, "build_id": manifest.get("build_id"), "scans": scans,
-            "source_profiles_not_tracked": len(plan.get("source_profiles") or [])}
+            "source_profiles_not_tracked": sum(1 for sp in entries if not sp.get("identity_tracked")),
+            "source_profile_entries": entries}
 
 
 def _validation_identity_report(prof: Path, ti3: Path) -> dict:
@@ -2811,7 +2832,11 @@ def _validation_identity_report(prof: Path, ti3: Path) -> dict:
     except (OSError, ValueError):
         v_ident = None
     differences, unverified = [], not build["scans"] or v_ident is None
-    for sc in build["scans"]:
+    # the measurements of the build's tracked source profiles count like its scans
+    tracked = [{"chart_id": None, "scan": f"profile:{sp.get('name')}", "identity": ident}
+               for sp in build.get("source_profile_entries") or [] if sp.get("identity_tracked")
+               for ident in sp.get("measurement_identity") or []]
+    for sc in build["scans"] + tracked:
         ident = sc["identity"]
         try:
             b_ident = _mi.identity_from_dict(ident) if ident and "error" not in ident else None

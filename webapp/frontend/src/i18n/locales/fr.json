@@ -2066,7 +2066,8 @@
       "calibration_standard_unknown": "standard de calibration indiqué d'un seul côté",
       "unit_differs": "exemplaires différents d'un instrument dont le filtre UV dépend de l'exemplaire",
       "unit_unknown": "exemplaire de l'instrument non identifié (son filtre UV dépend de l'exemplaire)",
-      "uv_filter_differs": "le pilote a annoncé un filtre UV différent pour le même exemplaire"
+      "uv_filter_differs": "le pilote a annoncé un filtre UV différent pour le même exemplaire",
+      "source_profile_not_established": "les mesures du profil source {{b}} ne sont pas identifiées : {{a}}"
     },
     "record_error": {
       "measurement_record_malformed": "La fiche de mesure est mal formée.",
@@ -2077,7 +2078,8 @@
       "exclude_scan": "Exclus l'une des mesures (rôle « Exclu ») pour construire avec les autres.",
       "use_base_last": "Ou construis sur le dernier scan seulement.",
       "remove_extra_chart": "Retire la charte supplémentaire incompatible.",
-      "remove_or_fix_the_record": "La fiche de mesure doit être réparée ou retirée."
+      "remove_or_fix_the_record": "La fiche de mesure doit être réparée ou retirée.",
+      "remove_source_profile": "retirer ce profil source de la construction (il reste utilisable pour targen -c ou colprof -S)"
     },
     "technical_details": "Détails techniques",
     "untracked_profiles_one": "{{count}} profil source : l'instrument de ses mesures ne peut pas être authentifié (mesures extraites d'un ICC). Il est combiné comme avant, sans contrôle d'identité.",
@@ -2139,6 +2141,17 @@
       "absent": "sans filtre UV",
       "unknown": "filtre UV inconnu",
       "note": "État du filtre UV de cet exemplaire, tel que son pilote l'affiche à l'ouverture (ligne « U.V. filter ? » d'ArgyllCMS), confirmé par la calibration du blanc. Ce n'est pas une condition de mesure ISO 13655 (M0, M1, M2)."
+    },
+    "profile_reason": {
+      "unreadable_profile": "profil illisible",
+      "no_measurements": "le profil ne contient pas de mesures",
+      "cxf_measurements": "mesures X-Rite CxF, sans instrument ni condition enregistrés",
+      "not_cti3": "mesures dans un format que freeglaz n'identifie pas",
+      "merged_without_manifest": "fusion de plusieurs sources dont le manifeste freeglaz manque",
+      "unreadable_measurements": "mesures illisibles",
+      "manifest_incomplete": "manifeste de construction freeglaz incomplet",
+      "manifest_untracked_source_profile": "construit lui-même avec un profil source non identifié",
+      "manifest_unreadable": "manifeste de construction freeglaz illisible"
     }
   },
   "external_measure": {

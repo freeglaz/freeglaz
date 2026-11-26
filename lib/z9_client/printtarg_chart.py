@@ -132,6 +132,10 @@ class InstrumentSpec:
     # the default, and whether printtarg -h (high density, staggered strips) is offered.
     patch_scales: tuple = (1.0,)
     high_density: bool = False
+    # Media this instrument was READ on for real with freeglaz (default layout: -a 1.0, no -h).
+    # Empty: the support follows ArgyllCMS and freeglaz's simulations only (experimental). The
+    # interface shows it; nothing else depends on it.
+    read_for_real: tuple = ()
 
 
 # Whitelist: only the instruments actually studied. Nothing else is offered. The order is the
@@ -142,12 +146,28 @@ INSTRUMENTS: dict[str, InstrumentSpec] = {
     "colormunki": InstrumentSpec("colormunki", "X-Rite ColorMunki", "CM",
                                  "X-Rite ColorMunki", patch_mm=(14.0, 1.0, 28.0),
                                  high_density_width_mm=13.7, patch_scales=(1.0, 0.9, 0.8),
-                                 high_density=True),
+                                 high_density=True, read_for_real=("a4",)),
     # printtarg 3.4.1 and 3.5.0 write the i1 Pro family name for -i3p. Size kept at 1.0 until
     # reference charts are compared (X-Rite: 16 x 16 mm minimum with the ruler, 20 x 16 in M3);
     # printtarg ignores -h for it, freeglaz refuses it.
     "i1pro3plus": InstrumentSpec("i1pro3plus", "X-Rite i1Pro 3 Plus", "3p",
                                  "GretagMacbeth i1 Pro", patch_mm=(20.0, 2.0, 16.0)),
+    # The instruments below are laid out by printtarg with the layout ArgyllCMS has for their
+    # driver, at its own size (-a 1.0) and nothing else: no reduced size, no -h, until a reading
+    # says otherwise. None of them has been read with freeglaz.
+    #  - i1Studio: the ColorMunki's driver (munki) and its printtarg layout (-iCM), which writes
+    #    "X-Rite ColorMunki" in the .ti2 (printtarg has one selector for that driver);
+    #  - i1Pro 3, i1Pro 2, i1Pro: printtarg's i1Pro layout (-ii1, "5 mm aperture" in printtarg.c:
+    #    10 x 8 mm patches, 1 mm spacer), the one ArgyllCMS gives any i1Pro but the 3 Plus (-i3p is
+    #    its 8 mm aperture). The i1Pro 3's aperture is 4.5 mm like the earlier i1Pro ones.
+    "i1studio": InstrumentSpec("i1studio", "X-Rite i1Studio", "CM",
+                               "X-Rite ColorMunki", patch_mm=(14.0, 1.0, 28.0)),
+    "i1pro3": InstrumentSpec("i1pro3", "X-Rite i1Pro 3", "i1",
+                             "GretagMacbeth i1 Pro", patch_mm=(10.0, 1.0, 8.0)),
+    "i1pro2": InstrumentSpec("i1pro2", "X-Rite i1Pro 2", "i1",
+                             "GretagMacbeth i1 Pro", patch_mm=(10.0, 1.0, 8.0)),
+    "i1pro": InstrumentSpec("i1pro", "X-Rite i1Pro", "i1",
+                            "GretagMacbeth i1 Pro", patch_mm=(10.0, 1.0, 8.0)),
 }
 PATCH_SCALE_DEFAULT = 1.0
 
@@ -203,11 +223,25 @@ def _sheet_block_mm(media_key: str) -> float:
 #  - i1Pro 3 Plus on the 24" roll: -P and a 500 mm page (20 patches per strip). The real scan
 #    length on the ruler (X-Rite: 515 mm max) must be proven by a reading. Not offered on a
 #    sheet: its -P 500 mm strips cannot cross an A4.
+#  - i1Studio: the ColorMunki's driver, so the same sweep limit (munki_imp.c MAXSCANTIME, 20 s),
+#    and the same printtarg layout (-iCM): the ColorMunki's strip lengths, i.e. 8 patches on
+#    190 mm across an A4, 34 on 580 mm across the roll (printtarg 3.4.1 and 3.5.0). Not read.
+#  - i1Pro 3, i1Pro 2, i1Pro: printtarg's own limit, never -P. Its i1Pro layout caps a row at
+#    240 mm ("maximum holder row length", 260 mm less the 10 mm lead-in and run-off,
+#    printtarg.c): 21 patches per strip from a 265 mm page on (20 at 264 mm, still 21 at 300 mm;
+#    3.4.1 and 3.5.0), the page then crossing the roll; on an A4, 14 patches on the ColorMunki's
+#    190 mm across the sheet (one block of at most 257 mm: 32 strips of 8 mm). The drivers record
+#    a sweep for up to 30 s (i1pro_imp.c, i1pro3_imp.c). Not read; the ruler and holder are not
+#    checked against -L either (freeglaz always passes it: no 26 mm gripping border).
 # A combination missing here is refused (unsupported_media), never approximated.
 PRESETS: dict[tuple[str, str], LayoutPreset] = {
     ("i1pro3plus", "roll24"): LayoutPreset(610.0, 500.0, True),
     ("colormunki", "roll24"): LayoutPreset(610.0, 580.0, False),
     ("colormunki", "a4"): LayoutPreset(_sheet_block_mm("a4"), 190.0, False),
+    ("i1studio", "roll24"): LayoutPreset(610.0, 580.0, False),
+    ("i1studio", "a4"): LayoutPreset(_sheet_block_mm("a4"), 190.0, False),
+    **{(k, "roll24"): LayoutPreset(610.0, 265.0, False) for k in ("i1pro3", "i1pro2", "i1pro")},
+    **{(k, "a4"): LayoutPreset(_sheet_block_mm("a4"), 190.0, False) for k in ("i1pro3", "i1pro2", "i1pro")},
 }
 SUPPORTED_MEDIA = ("roll24", "a4")
 
@@ -263,6 +297,9 @@ def supported_options() -> dict:
         "instruments": [
             {"key": spec.key, "name": spec.name, "printtarg_selector": spec.selector,
              "ti2_target_instrument": spec.ti2_target_instrument,
+             # read for real with freeglaz (media), or experimental: support from ArgyllCMS only
+             "validation": {"status": "physical" if spec.read_for_real else "experimental",
+                            "read_for_real": list(spec.read_for_real)},
              "presets": [{"media_key": media, "page_w_mm": p.page_w_mm, "page_h_mm": p.page_h_mm,
                           "unlimited_strip": p.unlimited_strip}
                          for (inst, media), p in PRESETS.items()
@@ -1553,7 +1590,7 @@ def orchestrate_printtarg_chart(
                 "measured": {k: per_page[0].get(k) for k in (
                     "patch_pitch_mm", "strip_pitch_mm", "patch_w_mm", "patch_h_mm",
                     "staggered", "strip_stagger_mm")},
-                "physically_validated": instrument == "colormunki" and sheet and scale == 1.0 and not hd,
+                "physically_validated": media_key in spec.read_for_real and scale == 1.0 and not hd,
             },
             "geometry": {
                 "patch_count": len(ti1_patches),

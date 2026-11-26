@@ -69,15 +69,23 @@ def test_a4_limits_come_from_the_margins_and_the_measured_sheet():
     assert print_geometry.detect_geometry_issues(g, g.media_source) == ([], [])
 
 
-def test_a4_is_offered_for_the_colormunki_only():
+def test_a4_is_offered_for_every_instrument_but_the_i1pro3plus():
     opts = P.supported_options()
     assert opts["media"] == ["roll24", "a4"]
     presets = {i["key"]: [p["media_key"] for p in i["presets"]] for i in opts["instruments"]}
-    assert presets == {"i1pro3plus": ["roll24"], "colormunki": ["roll24", "a4"]}
-    pre = P.PRESETS[("colormunki", "a4")]
-    assert pre.page_h_mm <= P.printable_width_mm("a4") and not pre.unlimited_strip
+    assert presets == {"i1pro3plus": ["roll24"], **{k: ["roll24", "a4"] for k in (
+        "colormunki", "i1studio", "i1pro3", "i1pro2", "i1pro")}}
+    for k in presets:
+        if (k, "a4") in P.PRESETS:
+            pre = P.PRESETS[(k, "a4")]
+            assert pre.page_h_mm == 190.0 and pre.page_h_mm <= P.printable_width_mm("a4") and not pre.unlimited_strip
     assert P.PRESETS[("colormunki", "roll24")] == P.LayoutPreset(610.0, 580.0, False)
     assert P.PRESETS[("i1pro3plus", "roll24")] == P.LayoutPreset(610.0, 500.0, True)
+    # the i1Studio has the ColorMunki's driver and printtarg layout; the i1Pro layout is capped by
+    # printtarg itself (240 mm rows, reached from a 265 mm page): never -P
+    assert P.PRESETS[("i1studio", "roll24")] == P.LayoutPreset(610.0, 580.0, False)
+    for k in ("i1pro3", "i1pro2", "i1pro"):
+        assert P.PRESETS[(k, "roll24")] == P.LayoutPreset(610.0, 265.0, False)
 
 
 @pytest.mark.parametrize("kw, code", [

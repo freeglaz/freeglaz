@@ -11,7 +11,7 @@ export const STEPS = ['pass1_print', 'pass1_measure', 'intermediate_build', 'pas
 
 /** Why FWA compensation is refused (backend fwa_gate). */
 export const FWA_REASONS = ['no_measurements', 'identity_unknown', 'no_spectra', 'instrument_without_uv',
-  'instrument_not_supported', 'condition_unknown', 'condition_not_m0'];
+  'instrument_not_supported', 'condition_per_unit', 'condition_unknown', 'condition_not_m0'];
 
 /** Print condition check of a later pass (backend _strategy_print_check). */
 export const PRINT_CHECK_CODES = ['paper_differs', 'gloss_enhancer_differs', 'quality_differs',

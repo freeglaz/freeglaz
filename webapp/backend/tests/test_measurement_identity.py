@@ -94,7 +94,7 @@ def test_two_historical_sol_scans_are_compatible():
 
 
 def test_sol_and_external_are_incompatible():
-    c = mi.compare_identities(ident(ti3()), ident(colormunki_ti3()))
+    c = mi.compare_identities(ident(ti3()), ident(colormunki_ti3(), record()))
     assert c.status == mi.INCOMPATIBLE
     assert {"method_differs", "instrument_differs", "spectral_differs"} <= {d.code for d in c.differences}
 
@@ -152,11 +152,14 @@ def test_i1pro3_header_alone_does_not_name_the_model():
 
 
 def test_real_chartread_colormunki_header():
-    """Header lines of a real chartread ColorMunki output (no INSTRUMENT_FILTER)."""
+    """Header lines of a real chartread ColorMunki output (no INSTRUMENT_FILTER). chartread writes
+    the same name for an i1Studio (same driver): the header alone no longer names the model, the
+    record does (every measurement freeglaz publishes has one)."""
     i = ident(colormunki_ti3())
     assert (i.method, i.instrument, i.condition, i.calibration_standard) == \
-        ("external", "colormunki", "fixed", "XRGA")
+        ("external", None, "fixed", "XRGA")
     assert i.spectral_bands[0] == 380 and i.spectral_bands[-1] == 730 and len(i.spectral_bands) == 36
+    assert ident(colormunki_ti3(), record()).instrument == "colormunki"
 
 
 def test_calibration_standard_unknown_vs_known():

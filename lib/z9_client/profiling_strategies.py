@@ -492,12 +492,14 @@ def fwa_gate(identities: Sequence) -> dict:
     """May colprof -f (FWA compensation) be used on these measurements?
 
     ArgyllCMS models the brightener glow from the spectrum of every patch and the
-    instrument's own lamp (spectro/insttypes.c inst_illuminant): no spectra → no -f; the
-    ColorMunki has "No U.V." in its lamp; an instrument ArgyllCMS has no lamp for (the Z9's
-    built-in spectrophotometer) cannot be compensated. The model fits readings taken under
-    that lamp only (M0): M1/M2/M3/D65 readings are refused, and an unknown condition is
-    never presumed to be M0. ``identities``: MeasurementIdentity (or None when unreadable)
-    of every scan the build would use."""
+    instrument's own lamp (spectro/insttypes.c inst_illuminant, ``InstrumentModel.fwa_lamp``):
+    no spectra → no -f; the ColorMunki's driver (ColorMunki, i1Studio) has "No U.V." in its
+    lamp; an instrument ArgyllCMS has no lamp for (the Z9's built-in spectrophotometer) cannot
+    be compensated. The model fits readings taken under that lamp only (M0): M1/M2/M3/D65
+    readings are refused, and an unknown condition is never presumed to be M0, nor the
+    condition of an i1Pro or i1Pro 2, which is the unit's (a UV filter or none, recorded
+    nowhere). ``identities``: MeasurementIdentity (or None when unreadable) of every scan the
+    build would use."""
     from . import measurement_identity as mi
     if not identities:
         return {"allowed": False, "reason": "no_measurements"}
@@ -505,12 +507,15 @@ def fwa_gate(identities: Sequence) -> dict:
         # the instrument first: it rules FWA out whatever the file holds
         if ident is None or ident.instrument is None or ident.method is None:
             return {"allowed": False, "reason": "identity_unknown"}
-        if ident.instrument == "colormunki":
-            return {"allowed": False, "reason": "instrument_without_uv", "instrument": ident.instrument}
-        if ident.method != mi.METHOD_EXTERNAL or ident.instrument == mi.SOL_MODEL:
+        model = mi.INSTRUMENT_MODELS.get(ident.instrument)
+        if ident.method != mi.METHOD_EXTERNAL or ident.instrument == mi.SOL_MODEL or model is None:
             return {"allowed": False, "reason": "instrument_not_supported", "instrument": ident.instrument}
+        if not model.fwa_lamp:
+            return {"allowed": False, "reason": "instrument_without_uv", "instrument": ident.instrument}
         if not ident.spectral_bands:
             return {"allowed": False, "reason": "no_spectra", "instrument": ident.instrument}
+        if model.condition_per_unit:
+            return {"allowed": False, "reason": "condition_per_unit", "instrument": ident.instrument}
         if ident.condition == mi.CONDITION_UNKNOWN:
             return {"allowed": False, "reason": "condition_unknown", "instrument": ident.instrument}
         if ident.condition != "M0":

@@ -94,6 +94,8 @@ _NOT_MEASURED_FLAGS = ("-x", "-n")
 # is not a chartread reading, whatever "tool" says.
 EXTERNAL_PROGRAMS = ("chartread", "chartread-fgK")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+# measurement record instrument.unit_fingerprint: sha256(serial)[:16] (external_measure.build_record)
+_UNIT = re.compile(r"^[0-9a-f]{16}$")
 
 
 def _program_name(arg0: str) -> str:
@@ -143,34 +145,73 @@ class InstrumentModel:
     instrument_types: tuple[str, ...] = ()   # exact "Instrument Type:" values (chartread -v)
     usb_ids: tuple[tuple[int, int], ...] = ()  # (vendor, product) seen without opening it
     usb_family_only: bool = False     # the USB id names a family of devices, not this model
+    # ArgyllCMS models this instrument's lamp WITH its ultraviolet (insttypes.c inst_illuminant):
+    # only then can colprof -f compensate brighteners from its M0 readings.
+    fwa_lamp: bool = False
+    # The condition is the unit's own, not the model's: a hardware UV filter some units have and
+    # others not, that chartread neither selects (-F refused) nor writes in the ti3. Readings of
+    # two units of such a model are only combined when both units are known and are the same.
+    condition_per_unit: bool = False
 
 
 # External keys are the printtarg whitelist keys (lib.z9_client.printtarg_chart.INSTRUMENTS,
 # checked by a test). Everything below is ArgyllCMS 3.5.0's own text, nothing guessed:
 #  - reported names: inst_name() (insttypes.c), the TARGET_INSTRUMENT chartread writes for the
-#    device it read with. "X-Rite ColorMunki" is that model only (also seen in a real chartread
-#    output); "X-Rite i1 Pro 3" is the whole i1Pro 3 family: the header cannot tell an i1Pro 3
-#    from an i1Pro 3 Plus, so only a record names the model;
+#    device it read with. A name shared by two models does not designate either: "X-Rite
+#    ColorMunki" is written for a ColorMunki AND an i1Studio (same driver, munki), "X-Rite i1 Pro
+#    3" for an i1Pro 3 AND an i1Pro 3 Plus. Only a record names the model then. "GretagMacbeth i1
+#    Pro" (i1Pro, revisions A to D) and "X-Rite i1 Pro 2" each name one model: the driver tells
+#    them apart by their USB endpoints (insttypes.c inst_usb_match);
 #  - instrument types: the driver's verbose line, printed when the device is opened, before the
-#    calibration and strip prompts. ColorMunki: the fixed text "ColorMunki" (munki_imp.c:858),
-#    seen on a real instrument. i1Pro 3 Plus: inst_name() + " Plus", printed when the EEPROM
-#    gives the 8 mm aperture (i1pro3_imp.c:927-928): the only text that tells a 3 Plus from an
-#    i1Pro 3. Taken from the ArgyllCMS sources, NOT yet seen on a real instrument;
-#  - USB ids: inst_usb_match() (insttypes.c). 0765:6009 is any i1Pro 3, Plus or not. The
-#    ColorMunki i1Studio (0765:6008) uses the same driver but is another product: not listed.
+#    calibration and strip prompts. munki: the fixed text "ColorMunki" for every device it drives
+#    (munki_imp.c:858), seen on a real ColorMunki; it cannot tell an i1Studio from a ColorMunki,
+#    the USB id does (presence check before the start and during the run). i1pro: inst_name()
+#    (i1pro_imp.c:1426). i1pro3: inst_name(), plus " Plus" when the EEPROM gives the 8 mm aperture
+#    (i1pro3_imp.c:927-928): the only text that tells a 3 Plus from an i1Pro 3. Except the
+#    ColorMunki's, taken from the ArgyllCMS sources, NOT yet seen on a real instrument;
+#  - USB ids: inst_usb_match() (insttypes.c). 0765:6009 is any i1Pro 3, Plus or not; 0971:2000
+#    any i1Pro or i1Pro 2 (family only: the model is checked when chartread opens the device);
+#    0765:6008 is the i1Studio, 0971:2007 the ColorMunki (Design or Photo, one product for Argyll);
+#  - conditions: -F is accepted by the i1pro3 driver only (n M0, 5 M1, u M2; p M3 needs the
+#    polariser, not offered). munki: UV cut by construction, one condition (fixed). i1pro: the
+#    unit's UV filter or none, read from its EEPROM (i1pro.c cap3), -F refused: per unit;
+#  - lamp: inst_illuminant() (insttypes.c): "No U.V." for the munki, standard illuminant A for the
+#    i1Pro, i1Pro 2 and i1Pro 3 ("emulated" for the 3).
+# Not here, on purpose: the DTP20 (USB, compiled in the engine) prints neither a type nor a serial
+# number and reads its own chart layout offline; the serial instruments are not in the engine; the
+# display colorimeters and emissive instruments do not read reflection (chartread refuses them).
 INSTRUMENT_MODELS: dict[str, InstrumentModel] = {
     "hp_z9_embedded": InstrumentModel(
         "hp_z9_embedded", METHOD_SOL, "HP DesignJet Z9 embedded spectrophotometer",
         (SOL_TARGET_INSTRUMENT,), True, (CONDITION_FIXED,), False),
     "colormunki": InstrumentModel(
         "colormunki", METHOD_EXTERNAL, "X-Rite ColorMunki",
-        ("X-Rite ColorMunki",), True, (CONDITION_FIXED,), False,
+        ("X-Rite ColorMunki",), False, (CONDITION_FIXED,), False,
         instrument_types=("ColorMunki",), usb_ids=((0x0971, 0x2007),)),
+    "i1studio": InstrumentModel(
+        "i1studio", METHOD_EXTERNAL, "X-Rite i1Studio",
+        ("X-Rite ColorMunki",), False, (CONDITION_FIXED,), False,
+        instrument_types=("ColorMunki",), usb_ids=((0x0765, 0x6008),)),
     "i1pro3plus": InstrumentModel(
         "i1pro3plus", METHOD_EXTERNAL, "X-Rite i1Pro 3 Plus",
         ("X-Rite i1 Pro 3",), False, ("M0", "M1", "M2"), True,
         instrument_types=("X-Rite i1 Pro 3 Plus",), usb_ids=((0x0765, 0x6009),),
-        usb_family_only=True),
+        usb_family_only=True, fwa_lamp=True),
+    "i1pro3": InstrumentModel(
+        "i1pro3", METHOD_EXTERNAL, "X-Rite i1Pro 3",
+        ("X-Rite i1 Pro 3",), False, ("M0", "M1", "M2"), True,
+        instrument_types=("X-Rite i1 Pro 3",), usb_ids=((0x0765, 0x6009),),
+        usb_family_only=True, fwa_lamp=True),
+    "i1pro2": InstrumentModel(
+        "i1pro2", METHOD_EXTERNAL, "X-Rite i1Pro 2",
+        ("X-Rite i1 Pro 2",), True, (CONDITION_FIXED,), False,
+        instrument_types=("X-Rite i1 Pro 2",), usb_ids=((0x0971, 0x2000),),
+        usb_family_only=True, fwa_lamp=True, condition_per_unit=True),
+    "i1pro": InstrumentModel(
+        "i1pro", METHOD_EXTERNAL, "X-Rite i1Pro",
+        ("GretagMacbeth i1 Pro",), True, (CONDITION_FIXED,), False,
+        instrument_types=("GretagMacbeth i1 Pro",), usb_ids=((0x0971, 0x2000),),
+        usb_family_only=True, fwa_lamp=True, condition_per_unit=True),
 }
 SOL_MODEL = "hp_z9_embedded"
 
@@ -269,6 +310,7 @@ def _spectral_summary(bands: tuple[float, ...]) -> Optional[dict]:
 class Provenance:
     reported_instrument: Optional[str] = None     # TARGET_INSTRUMENT of the ti3
     serial: Optional[str] = None                  # instrument unit, when known
+    unit_fingerprint: Optional[str] = None        # the unit's serial, hashed (record)
     argv: Optional[tuple[str, ...]] = None        # command actually executed
     filter_option: Optional[str] = None           # -F value found in argv (None = no -F)
     measured_at: Optional[str] = None
@@ -280,6 +322,7 @@ class Provenance:
 
     def to_dict(self) -> dict:
         return {"reported_instrument": self.reported_instrument, "serial": self.serial,
+                "unit_fingerprint": self.unit_fingerprint,
                 "argv": list(self.argv) if self.argv is not None else None,
                 "filter_option": self.filter_option, "measured_at": self.measured_at,
                 "software": dict(self.software) if self.software else None,
@@ -331,7 +374,8 @@ class MeasurementIdentity:
 
 def identity_from_dict(d: Mapping) -> MeasurementIdentity:
     """Compatibility identity back from :meth:`MeasurementIdentity.to_dict` (a build
-    manifest). Provenance is not rebuilt. Raises ValueError when the dict is malformed."""
+    manifest). Provenance is not rebuilt, except the unit fingerprint (compared for a model
+    whose condition is the unit's). Raises ValueError when the dict is malformed."""
     if not isinstance(d, Mapping) or d.get("identity_version") != IDENTITY_VERSION:
         raise ValueError("not a measurement identity (identity_version)")
     method, inst, cond = d.get("method"), d.get("instrument"), d.get("condition")
@@ -352,7 +396,11 @@ def identity_from_dict(d: Mapping) -> MeasurementIdentity:
     origin = d.get("origin")
     if origin not in (ORIGIN_RECORD, ORIGIN_SOL_HEADER, ORIGIN_TI3_HEADER):
         raise ValueError(f"unknown origin {origin!r}")
-    return MeasurementIdentity(method, inst, cond, bands, calstd, origin)
+    unit = (d.get("provenance") or {}).get("unit_fingerprint")
+    if unit is not None and not (isinstance(unit, str) and _UNIT.match(unit)):
+        raise ValueError("unreadable unit_fingerprint")
+    return MeasurementIdentity(method, inst, cond, bands, calstd, origin,
+                               Provenance(unit_fingerprint=unit))
 
 
 def filter_option_from_argv(argv: Sequence[str]) -> Optional[str]:
@@ -429,6 +477,7 @@ class MeasurementRecord:
     software: Optional[Mapping[str, str]]
     chart_id: Optional[str]
     raw_files: tuple[Mapping[str, str], ...]
+    unit_fingerprint: Optional[str] = None
 
 
 def _opt_str(d: Mapping, key: str, where: str) -> Optional[str]:
@@ -462,6 +511,9 @@ def parse_record(data) -> MeasurementRecord:
     model = INSTRUMENT_MODELS.get(inst["model"])
     if model is None:
         raise _unsupported(f"instrument model {inst['model']!r} is not supported")
+    unit = _opt_str(inst, "unit_fingerprint", "instrument")
+    if unit is not None and not _UNIT.match(unit):
+        raise _malformed("instrument.unit_fingerprint must be 16 lowercase hex digits")
     if model.method != method:
         raise _malformed(f"instrument {model.key!r} is not a {method!r} instrument")
     acq = data.get("acquisition") or {}
@@ -500,7 +552,8 @@ def parse_record(data) -> MeasurementRecord:
         instrument=model.key, serial=_opt_str(inst, "serial", "instrument"), tool=tool,
         argv=argv, measured_at=_opt_str(acq, "measured_at", "acquisition"),
         software=dict(software) if software else None,
-        chart_id=_opt_str(chart, "chart_id", "chart"), raw_files=tuple(raw_files))
+        chart_id=_opt_str(chart, "chart_id", "chart"), raw_files=tuple(raw_files),
+        unit_fingerprint=unit)
 
 
 def identity_from_record(header: Ti3Header, record: MeasurementRecord, *, ti3_sha256: str,
@@ -537,7 +590,8 @@ def identity_from_record(header: Ti3Header, record: MeasurementRecord, *, ti3_sh
         cond = CONDITION_FIXED
     if cond not in model.conditions and cond != CONDITION_UNKNOWN:
         raise _unsupported(f"condition {cond} is not offered by {model.key}")
-    prov = Provenance(reported_instrument=reported, serial=record.serial, argv=record.argv,
+    prov = Provenance(reported_instrument=reported, serial=record.serial,
+                      unit_fingerprint=record.unit_fingerprint, argv=record.argv,
                       filter_option=opt, measured_at=record.measured_at, software=record.software,
                       chart_id=record.chart_id, raw_files=record.raw_files,
                       record_sha256=record_sha256, ti3_sha256=ti3_sha256)
@@ -603,9 +657,9 @@ INSUFFICIENT = "insufficient"
 @dataclass(frozen=True)
 class Difference:
     code: str              # method_differs | instrument_differs | condition_differs |
-    #                        spectral_differs | calibration_standard_differs |
+    #                        unit_differs | spectral_differs | calibration_standard_differs |
     #                        method_unknown | instrument_unknown | condition_unknown |
-    #                        calibration_standard_unknown
+    #                        unit_unknown | calibration_standard_unknown
     field: str
     a: object
     b: object
@@ -630,7 +684,8 @@ def compare_identities(a: MeasurementIdentity, b: MeasurementIdentity) -> Compat
     """THE compatibility rule. Incompatible as soon as one KNOWN field differs; otherwise
     insufficient when a field is unknown on either side; otherwise compatible. Unknown
     values are never assimilated to known ones (``unknown`` ≠ M0, a missing DEVCALSTD ≠
-    XRGA)."""
+    XRGA). For a model whose condition is the unit's (``condition_per_unit``: i1Pro, i1Pro 2),
+    the unit is compared too: its fingerprint, from the record."""
     hard: list[Difference] = []
     soft: list[Difference] = []
     for fld, code in (("method", "method"), ("instrument", "instrument")):
@@ -644,6 +699,15 @@ def compare_identities(a: MeasurementIdentity, b: MeasurementIdentity) -> Compat
         soft.append(Difference("condition_unknown", "condition", a.condition, b.condition))
     elif a.condition != b.condition:
         hard.append(Difference("condition_differs", "condition", a.condition, b.condition))
+    model = INSTRUMENT_MODELS.get(a.instrument) if a.instrument == b.instrument else None
+    if model is not None and model.condition_per_unit:
+        # the condition is the unit's (hardware UV filter or none, recorded nowhere): the same
+        # condition is only established for the same unit
+        ua, ub = a.provenance.unit_fingerprint, b.provenance.unit_fingerprint
+        if ua is None or ub is None:
+            soft.append(Difference("unit_unknown", "unit", ua, ub))
+        elif ua != ub:
+            hard.append(Difference("unit_differs", "unit", ua, ub))
     if a.spectral_bands != b.spectral_bands:
         hard.append(Difference("spectral_differs", "spectral_bands", a.spectral_bands, b.spectral_bands))
     ca, cb = a.calibration_standard, b.calibration_standard

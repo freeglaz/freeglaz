@@ -46,7 +46,10 @@ def test_offered_options(instrument, scale, hd, expected):
     ("i1pro3plus", 0.9, False, "unsupported_patch_scale"),
     ("i1pro3plus", 0.8, False, "unsupported_patch_scale"),
     ("i1pro3plus", None, True, "unsupported_high_density"),
-    ("i1pro2", None, None, "unsupported_instrument"),
+    ("dtp20", None, None, "unsupported_instrument"),
+    # the instruments added after the two first ones: printtarg's own size only, no -h
+    *[(k, s, h, c) for k in ("i1studio", "i1pro3", "i1pro2", "i1pro")
+      for s, h, c in ((0.9, False, "unsupported_patch_scale"), (None, True, "unsupported_high_density"))],
 ])
 def test_refused_options(instrument, scale, hd, code):
     with pytest.raises(P.PrinttargChartError) as e:

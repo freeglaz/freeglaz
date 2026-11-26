@@ -1845,6 +1845,15 @@ function MethodChooser({ t, method, availability, onMethod, ptOptions, instrumen
             <NSelect value={instrument || ''} onChange={onInstrument} disabled={locked}
                      options={instruments.map((i) => ({ value: i.key, label: instrumentLabel(t, i.key) }))}/>
           </div>
+          {current?.validation && (
+            <p className={`text-tiny leading-snug ${current.validation.status === 'physical' ? 'text-text-muted' : 'text-warn'}`}
+               data-instrument-validation={current.validation.status}>
+              {t(`measurement.validation.${current.validation.status}`, {
+                media: (current.validation.read_for_real || [])
+                  .map((m) => t(`measurement.validation_media.${m}`, { defaultValue: m })).join(', '),
+              })}
+            </p>
+          )}
           {preset && (
             <p className="text-tiny text-text-faint leading-snug" data-preset={current.key}>
               {t('measurement.preset', { selector: current.printtarg_selector, page: Math.round(preset.page_h_mm) })}

@@ -101,20 +101,39 @@ def test_a_third_source_that_differs_is_refused(tmp_path):
 
 
 # ─── the two build paths that use it ────────────────────────────────────────
+def _with_records(snap, model, unit="0123456789abcdef"):
+    """The measurement record freeglaz publishes with every external reading (build_record): a
+    ti3 named "X-Rite ColorMunki" is a ColorMunki OR an i1Studio, only its record says which."""
+    import hashlib
+    import json
+    for name in snap.raw_scans:
+        ti3_path = snap.chart_dir / "measurements" / name
+        mi.record_path(ti3_path).write_text(json.dumps({
+            "schema": mi.RECORD_SCHEMA, "schema_version": 1,
+            "ti3": {"name": name, "sha256": hashlib.sha256(ti3_path.read_bytes()).hexdigest()},
+            "method": "external", "instrument": {"model": model, "serial": None, "unit_fingerprint": unit},
+            "acquisition": {"tool": "chartread", "argv": ["chartread-fgK", "-v", "-c", "1", "-K", "chart"]},
+            "chart": {"chart_id": snap.chart_id}, "raw_files": []}), encoding="utf-8")
+    return snap
+
+
 def test_average_keeps_xrga(tmp_path):
-    snap = make_chart(tmp_path, "CHT-A", {"a.ti3": ti3(MUNKI, DEVCALSTD="XRGA"),
-                                         "b.ti3": ti3(MUNKI, DEVCALSTD="XRGA")})
+    snap = _with_records(make_chart(tmp_path, "CHT-A", {"a.ti3": ti3(MUNKI, DEVCALSTD="XRGA"),
+                                                       "b.ti3": ti3(MUNKI, DEVCALSTD="XRGA")}), "colormunki")
     eff = bi.materialize(bi.plan_inputs(snap, [], bi.BuildRequest(base="average")), tmp_path / "w")
     assert eff.profile_ti3.name == "CHT-A_avg.ti3"
     ident = identity(eff.profile_ti3)
-    assert (ident.instrument, ident.condition, ident.calibration_standard) == ("colormunki", mi.CONDITION_FIXED, "XRGA")
+    # the merged ti3 has no record: its header says ColorMunki or i1Studio, the model stays unknown
+    assert (ident.method, ident.instrument, ident.condition, ident.calibration_standard) == \
+        (mi.METHOD_EXTERNAL, None, mi.CONDITION_FIXED, "XRGA")
 
 
 @pytest.mark.parametrize("b_kw, code", [({"DEVCALSTD": "XRDI"}, "measurement_identity_incompatible"),
                                         ({}, "measurement_identity_insufficient")])
 def test_average_of_different_conditions_is_still_refused_by_the_identity_check(tmp_path, b_kw, code):
     """The existing identity check refuses these scans first; concat_ti3 is never reached."""
-    snap = make_chart(tmp_path, "CHT-A", {"a.ti3": ti3(MUNKI, DEVCALSTD="XRGA"), "b.ti3": ti3(MUNKI, **b_kw)})
+    snap = _with_records(make_chart(tmp_path, "CHT-A", {"a.ti3": ti3(MUNKI, DEVCALSTD="XRGA"),
+                                                       "b.ti3": ti3(MUNKI, **b_kw)}), "colormunki")
     with pytest.raises(bi.MeasurementIdentityError) as e:
         bi.materialize(bi.plan_inputs(snap, [], bi.BuildRequest(base="average")), tmp_path / "w")
     assert e.value.code == code

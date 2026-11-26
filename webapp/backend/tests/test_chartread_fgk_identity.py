@@ -67,15 +67,22 @@ def reopen(s):
 
 # ─── the identity facts come from the models (no table of their own) ─────────
 def test_usb_ids_and_family_come_from_the_models():
-    assert U.MODEL_USB_IDS == {"colormunki": ((0x0971, 0x2007),), "i1pro3plus": ((0x0765, 0x6009),)}
-    assert U.FAMILY_ONLY == frozenset({"i1pro3plus"})
+    assert U.MODEL_USB_IDS == {"colormunki": ((0x0971, 0x2007),), "i1studio": ((0x0765, 0x6008),),
+                               "i1pro3plus": ((0x0765, 0x6009),), "i1pro3": ((0x0765, 0x6009),),
+                               "i1pro2": ((0x0971, 0x2000),), "i1pro": ((0x0971, 0x2000),)}
+    # an id shared by two models only names their family: chartread's type line decides
+    assert U.FAMILY_ONLY == frozenset({"i1pro3plus", "i1pro3", "i1pro2", "i1pro"})
     assert set(U.MODEL_USB_IDS) == set(mi.external_models())
     assert all(U.ARGYLL_USB_IDS.get(i) for ids in U.MODEL_USB_IDS.values() for i in ids)
 
 
 def test_expected_instrument_types_are_argylls_text():
     assert mi.INSTRUMENT_MODELS["colormunki"].instrument_types == ("ColorMunki",)
+    assert mi.INSTRUMENT_MODELS["i1studio"].instrument_types == ("ColorMunki",)      # munki_imp.c: fixed text
     assert mi.INSTRUMENT_MODELS["i1pro3plus"].instrument_types == ("X-Rite i1 Pro 3 Plus",)
+    assert mi.INSTRUMENT_MODELS["i1pro3"].instrument_types == ("X-Rite i1 Pro 3",)
+    assert mi.INSTRUMENT_MODELS["i1pro2"].instrument_types == ("X-Rite i1 Pro 2",)
+    assert mi.INSTRUMENT_MODELS["i1pro"].instrument_types == ("GretagMacbeth i1 Pro",)
     assert all(mi.INSTRUMENT_MODELS[k].instrument_types for k in mi.external_models())
 
 

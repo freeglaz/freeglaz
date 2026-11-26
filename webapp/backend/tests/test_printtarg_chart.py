@@ -69,7 +69,7 @@ def test_argv_colormunki_preset_has_no_unlimited_strip():
 
 
 @pytest.mark.parametrize("kw, code", [
-    ({"instrument": "i1pro2"}, "unsupported_instrument"),
+    ({"instrument": "dtp20"}, "unsupported_instrument"),
     ({"base": "-v"}, "invalid_base_name"),
     ({"base": "a b"}, "invalid_base_name"),
     ({"dpi": 299.5}, "invalid_dpi"),
@@ -86,14 +86,17 @@ def test_argv_refusals(kw, code):
 
 
 def test_only_studied_instruments_are_offered():
-    assert set(P.INSTRUMENTS) == {"i1pro3plus", "colormunki"}
+    # the reflective USB spectrophotometers the engine drives in strip mode;
+    # nothing else, whatever ArgyllCMS also knows (DTP20, serial instruments, colorimeters)
+    assert set(P.INSTRUMENTS) == {"colormunki", "i1studio", "i1pro3plus", "i1pro3", "i1pro2", "i1pro"}
     # the interface offers the first one by default: the ColorMunki, the only one read for real
     assert list(P.INSTRUMENTS)[0] == "colormunki"
+    assert [k for k, s in P.INSTRUMENTS.items() if s.read_for_real] == ["colormunki"]
     assert [i["key"] for i in P.supported_options()["instruments"]] == list(P.INSTRUMENTS)
     assert {k[0] for k in P.PRESETS} == set(P.INSTRUMENTS)
     assert P.SUPPORTED_MEDIA == ("roll24", "a4")
-    # an A4 sheet for the ColorMunki only (test_printtarg_a4.py)
-    assert {k for k in P.PRESETS if k[1] == "a4"} == {("colormunki", "a4")}
+    # an A4 sheet for every instrument but the i1Pro 3 Plus (-P 500 mm strips; test_printtarg_a4.py)
+    assert {k[0] for k in P.PRESETS if k[1] == "a4"} == set(P.INSTRUMENTS) - {"i1pro3plus"}
 
 
 def test_strip_labels_default_pattern():

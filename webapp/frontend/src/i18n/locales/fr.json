@@ -1966,7 +1966,11 @@
     "instrument_label": "Instrument",
     "instrument": {
       "colormunki": "ColorMunki",
-      "i1pro3plus": "i1Pro 3 Plus"
+      "i1pro3plus": "i1Pro 3 Plus",
+      "i1studio": "i1Studio",
+      "i1pro3": "i1Pro 3",
+      "i1pro2": "i1Pro 2",
+      "i1pro": "i1Pro"
     },
     "instrument_unknown": "instrument inconnu",
     "preset": "printtarg -i{{selector}}, bandes disposées sur une page de travail de {{page}} mm.",
@@ -2056,7 +2060,9 @@
       "method_unknown": "méthode de mesure inconnue",
       "instrument_unknown": "instrument inconnu",
       "condition_unknown": "condition de mesure inconnue (aucune option -F enregistrée)",
-      "calibration_standard_unknown": "standard de calibration indiqué d'un seul côté"
+      "calibration_standard_unknown": "standard de calibration indiqué d'un seul côté",
+      "unit_differs": "exemplaires différents d'un instrument dont le filtre UV dépend de l'exemplaire",
+      "unit_unknown": "exemplaire de l'instrument non identifié (son filtre UV dépend de l'exemplaire)"
     },
     "record_error": {
       "measurement_record_malformed": "La fiche de mesure est mal formée.",
@@ -2085,7 +2091,9 @@
     "validation": {
       "validation_identity_differs": "Validation mesurée avec un autre instrument ou une autre condition ({{validation}} ; build : {{build}}) : le résultat inclut aussi l'écart entre eux. Ce n'est pas une erreur.",
       "validation_identity_unverified": "L'identité des mesures du build ou du scan de validation n'est pas connue : elles peuvent différer.",
-      "build_source_profiles_not_tracked": "Le profil a aussi utilisé des mesures extraites d'autres profils, dont l'instrument n'est pas connu."
+      "build_source_profiles_not_tracked": "Le profil a aussi utilisé des mesures extraites d'autres profils, dont l'instrument n'est pas connu.",
+      "physical": "Déjà lu en vrai avec freeglaz, sur une charte {{media}} à la taille standard. Les autres formats et options restent à vérifier à la première lecture.",
+      "experimental": "Expérimental : jamais lu en vrai avec freeglaz. La prise en charge suit ArgyllCMS (pilote, disposition printtarg, invites) et les simulations de freeglaz."
     },
     "generator_warning": {
       "patches_not_located_one": "{{count}} patch n'a pas pu être vérifié sur les pixels de la charte (couleur répétée ou blanche) : sa place est celle donnée par printtarg.",
@@ -2109,6 +2117,10 @@
       "value_roll": "{{patches}} patches : {{strips}} bandes de {{per}}, {{blocks}} bloc(s), {{w}} × {{h}} mm, environ {{roll}} mm de rouleau.",
       "value_sheet": "{{patches}} patches : {{strips}} bandes de {{per}}, {{w}} × {{h}} mm sur la feuille.",
       "needs_count": "Indiquez le nombre de patches (-f N) pour estimer le papier avant de créer la charte."
+    },
+    "validation_media": {
+      "a4": "A4",
+      "roll24": "rouleau 24\""
     }
   },
   "external_measure": {
@@ -2181,7 +2193,7 @@
       "other": "un autre instrument est branché",
       "several": "plusieurs instruments branchés : n'en laisse qu'un",
       "error": "liste des périphériques USB illisible ici : ce n'est pas une absence, le démarrage reste bloqué",
-      "present_family": "un i1Pro 3 ou 3 Plus est branché : le modèle exact est vérifié à l'ouverture, avant toute mesure",
+      "present_family": "un instrument de la famille du {{instrument}} est branché : le modèle exact est vérifié à l'ouverture, avant toute mesure",
       "checking": "vérification…",
       "unreachable": "freeglaz ne répond pas"
     },
@@ -2611,10 +2623,11 @@
       "no_measurements": "Désactivé : aucune mesure à examiner.",
       "identity_unknown": "Désactivé : l'instrument ou la condition de mesure n'est pas connu.",
       "no_spectra": "Désactivé : ces mesures ne contiennent pas de spectres.",
-      "instrument_without_uv": "Désactivé : la lampe du ColorMunki n'émet pas d'ultraviolet ; ArgyllCMS ne peut pas compenser les azurants avec ses mesures.",
+      "instrument_without_uv": "Désactivé : la lampe de cet instrument (ColorMunki, i1Studio) n'émet pas d'ultraviolet ; ArgyllCMS ne peut pas compenser les azurants avec ses mesures.",
       "instrument_not_supported": "Désactivé : ArgyllCMS n'a pas de modèle de lampe pour cet instrument.",
       "condition_unknown": "Désactivé : la condition de mesure n'est pas connue, elle n'est pas présumée M0.",
-      "condition_not_m0": "Désactivé : mesures faites dans une autre condition que M0."
+      "condition_not_m0": "Désactivé : mesures faites dans une autre condition que M0.",
+      "condition_per_unit": "Désactivé : la condition de mesure de l'i1Pro et de l'i1Pro 2 dépend de l'exemplaire (filtre UV ou non), qu'ArgyllCMS n'enregistre pas ; elle n'est pas présumée M0."
     }
   },
   "chart_print": {

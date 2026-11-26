@@ -218,7 +218,7 @@ export function printtargSummary(result) {
 // ── structured refusals of the measurement identity (backend codes) ────────────
 export const IDENTITY_CODES = ['measurement_identity_incompatible', 'measurement_identity_insufficient',
   'measurement_record_invalid', 'scans_not_comparable'];
-const FIELD_ORDER = ['method', 'instrument', 'condition', 'spectral_bands', 'calibration_standard'];
+const FIELD_ORDER = ['method', 'instrument', 'condition', 'unit', 'spectral_bands', 'calibration_standard'];
 
 /** Backend error → presentation of an identity refusal, or null if it is not one.
  *  {code, conflicts: [{a, b, items: [{code, field, a, b}]}], remedies, recordError, message}. */

@@ -1966,7 +1966,11 @@
     "instrument_label": "Instrument",
     "instrument": {
       "colormunki": "ColorMunki",
-      "i1pro3plus": "i1Pro 3 Plus"
+      "i1pro3plus": "i1Pro 3 Plus",
+      "i1studio": "i1Studio",
+      "i1pro3": "i1Pro 3",
+      "i1pro2": "i1Pro 2",
+      "i1pro": "i1Pro"
     },
     "instrument_unknown": "unknown instrument",
     "preset": "printtarg -i{{selector}}, strips laid out on a {{page}} mm working page.",
@@ -2056,7 +2060,9 @@
       "method_unknown": "measurement method unknown",
       "instrument_unknown": "instrument unknown",
       "condition_unknown": "measurement condition unknown (no -F option recorded)",
-      "calibration_standard_unknown": "calibration standard reported on one side only"
+      "calibration_standard_unknown": "calibration standard reported on one side only",
+      "unit_differs": "different units of an instrument whose UV filter depends on the unit",
+      "unit_unknown": "instrument unit not identified (its UV filter depends on the unit)"
     },
     "record_error": {
       "measurement_record_malformed": "The measurement record is malformed.",
@@ -2085,7 +2091,9 @@
     "validation": {
       "validation_identity_differs": "Validation measured with another instrument or condition ({{validation}}; build: {{build}}): the result also contains the gap between them. This is not an error.",
       "validation_identity_unverified": "The measurement identity of the build or of the validation scan is not known: they may differ.",
-      "build_source_profiles_not_tracked": "The profile also used measurements extracted from other profiles, whose instrument is not known."
+      "build_source_profiles_not_tracked": "The profile also used measurements extracted from other profiles, whose instrument is not known.",
+      "physical": "Already read for real with freeglaz, on a {{media}} chart at the standard size. Other formats and options are still to be checked on a first reading.",
+      "experimental": "Experimental: never read for real with freeglaz. The support follows ArgyllCMS (driver, printtarg layout, prompts) and freeglaz's simulations."
     },
     "generator_warning": {
       "patches_not_located_one": "{{count}} patch could not be checked on the chart pixels (repeated or white colour): its place is the one printtarg gives.",
@@ -2109,6 +2117,10 @@
       "value_roll": "{{patches}} patches: {{strips}} strips of {{per}}, {{blocks}} block(s), {{w}} × {{h}} mm, about {{roll}} mm of roll.",
       "value_sheet": "{{patches}} patches: {{strips}} strips of {{per}}, {{w}} × {{h}} mm on the sheet.",
       "needs_count": "Give the number of patches (-f N) to estimate the paper before creating the chart."
+    },
+    "validation_media": {
+      "a4": "A4",
+      "roll24": "24\" roll"
     }
   },
   "external_measure": {
@@ -2181,7 +2193,7 @@
       "other": "another instrument is plugged in",
       "several": "several instruments plugged in: leave only one",
       "error": "the USB device list cannot be read here: this is not an absence, the start stays blocked",
-      "present_family": "an i1Pro 3 or 3 Plus is plugged in: the exact model is checked when it is opened, before any measurement",
+      "present_family": "a device of the {{instrument}}'s family is plugged in: the exact model is checked when it is opened, before any measurement",
       "checking": "checking…",
       "unreachable": "freeglaz is not answering"
     },
@@ -2611,10 +2623,11 @@
       "no_measurements": "Disabled: no measurement to examine.",
       "identity_unknown": "Disabled: the instrument or the measurement condition is not known.",
       "no_spectra": "Disabled: these measurements hold no spectra.",
-      "instrument_without_uv": "Disabled: the ColorMunki lamp emits no ultraviolet; ArgyllCMS cannot compensate brighteners from its readings.",
+      "instrument_without_uv": "Disabled: this instrument's lamp (ColorMunki, i1Studio) emits no ultraviolet; ArgyllCMS cannot compensate brighteners from its readings.",
       "instrument_not_supported": "Disabled: ArgyllCMS has no lamp model for this instrument.",
       "condition_unknown": "Disabled: the measurement condition is not known, it is not presumed to be M0.",
-      "condition_not_m0": "Disabled: measured under another condition than M0."
+      "condition_not_m0": "Disabled: measured under another condition than M0.",
+      "condition_per_unit": "Disabled: the measurement condition of the i1Pro and i1Pro 2 depends on the unit (UV filter or not), which ArgyllCMS does not record; it is not presumed to be M0."
     }
   },
   "chart_print": {

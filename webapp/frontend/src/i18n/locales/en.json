@@ -2065,7 +2065,8 @@
       "condition_unknown": "measurement condition unknown (no -F option recorded)",
       "calibration_standard_unknown": "calibration standard reported on one side only",
       "unit_differs": "different units of an instrument whose UV filter depends on the unit",
-      "unit_unknown": "instrument unit not identified (its UV filter depends on the unit)"
+      "unit_unknown": "instrument unit not identified (its UV filter depends on the unit)",
+      "uv_filter_differs": "the driver reported a different UV filter for the same unit"
     },
     "record_error": {
       "measurement_record_malformed": "The measurement record is malformed.",
@@ -2132,6 +2133,12 @@
       "one": "One column",
       "side_by_side_desc": "printtarg's pages are laid side by side across the roll, unchanged: same patches, same strips, same .ti2, same reading order (left column first). Each column is a whole page with its margins and letters: it can be cut out and read on its own.",
       "one_desc": "printtarg's pages are laid one after the other along the roll, as before columns: more roll, one strip of paper."
+    },
+    "uv_filter": {
+      "present": "UV filter fitted",
+      "absent": "no UV filter",
+      "unknown": "UV filter unknown",
+      "note": "This unit's UV filter as its driver reports it when the device is opened (ArgyllCMS's “U.V. filter ?” line), backed by the white calibration. It is not an ISO 13655 measurement condition (M0, M1, M2)."
     }
   },
   "external_measure": {

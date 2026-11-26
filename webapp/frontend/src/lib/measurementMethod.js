@@ -237,7 +237,7 @@ export function printtargSummary(result) {
 // ── structured refusals of the measurement identity (backend codes) ────────────
 export const IDENTITY_CODES = ['measurement_identity_incompatible', 'measurement_identity_insufficient',
   'measurement_record_invalid', 'scans_not_comparable'];
-const FIELD_ORDER = ['method', 'instrument', 'condition', 'unit', 'spectral_bands', 'calibration_standard'];
+const FIELD_ORDER = ['method', 'instrument', 'condition', 'unit', 'uv_filter', 'spectral_bands', 'calibration_standard'];
 
 /** Backend error → presentation of an identity refusal, or null if it is not one.
  *  {code, conflicts: [{a, b, items: [{code, field, a, b}]}], remedies, recordError, message}. */
@@ -270,7 +270,9 @@ export function scanIdentityLine(identity) {
   if (identity.error) return { error: identity.error.code || 'unreadable' };
   if (identity.historical) return null;
   return { method: identity.method, instrument: identity.instrument, condition: identity.condition,
-           missing: identity.missing || [], hasRecord: !!identity.has_record };
+           missing: identity.missing || [], hasRecord: !!identity.has_record,
+           // the unit's UV filter as its driver printed it (i1Pro, i1Pro 2), null when not recorded
+           uvFilter: identity.provenance?.uv_filter ?? null };
 }
 
 // ── validation and multi-source notices ───────────────────────────────────────

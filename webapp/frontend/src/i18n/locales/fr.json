@@ -2065,7 +2065,8 @@
       "condition_unknown": "condition de mesure inconnue (aucune option -F enregistrée)",
       "calibration_standard_unknown": "standard de calibration indiqué d'un seul côté",
       "unit_differs": "exemplaires différents d'un instrument dont le filtre UV dépend de l'exemplaire",
-      "unit_unknown": "exemplaire de l'instrument non identifié (son filtre UV dépend de l'exemplaire)"
+      "unit_unknown": "exemplaire de l'instrument non identifié (son filtre UV dépend de l'exemplaire)",
+      "uv_filter_differs": "le pilote a annoncé un filtre UV différent pour le même exemplaire"
     },
     "record_error": {
       "measurement_record_malformed": "La fiche de mesure est mal formée.",
@@ -2132,6 +2133,12 @@
       "one": "Une seule colonne",
       "side_by_side_desc": "Les pages printtarg sont posées côte à côte en travers du rouleau, sans rien changer : mêmes patches, mêmes bandes, même .ti2, même ordre de lecture (colonne de gauche d'abord). Chaque colonne est une page entière, avec ses marges et ses lettres : on peut la découper et la lire seule.",
       "one_desc": "Les pages printtarg sont posées l'une après l'autre dans le sens du rouleau, comme avant les colonnes : plus de rouleau, une seule bande de papier."
+    },
+    "uv_filter": {
+      "present": "filtre UV présent",
+      "absent": "sans filtre UV",
+      "unknown": "filtre UV inconnu",
+      "note": "État du filtre UV de cet exemplaire, tel que son pilote l'affiche à l'ouverture (ligne « U.V. filter ? » d'ArgyllCMS), confirmé par la calibration du blanc. Ce n'est pas une condition de mesure ISO 13655 (M0, M1, M2)."
     }
   },
   "external_measure": {

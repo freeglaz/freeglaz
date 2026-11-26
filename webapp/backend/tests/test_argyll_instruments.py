@@ -418,9 +418,11 @@ def test_the_whole_path_for_each_new_model(lab, model):
     chart = make_chart(lab.store, n_useful=536, steps=26, model=model, chart_id=f"CHT-20261126-1200-{tag}")
     base = f"/api/charts/{chart.chart_id}/external-measure"
 
+    uv_line = {"uv_filter": "No"} if mi.INSTRUMENT_MODELS[model].uv_filter_line else {}
+
     def engine(**kw):
         return approved_engine(lab.tmp, chart, lab.mp, **{"serial": SERIAL_SECRET, "button_ms": 20,
-                                                           "button_after_ack": True,
+                                                           "button_after_ack": True, **uv_line,
                                                            "instruction": CALIBRATION_INSTRUCTION[model], **kw})
     ctx = snap(lab, base)["context"]
     m = mi.INSTRUMENT_MODELS[model]
@@ -457,6 +459,15 @@ def test_the_whole_path_for_each_new_model(lab, model):
                for i in idents)
     assert idents[0].provenance.unit_fingerprint == idents[1].provenance.unit_fingerprint
     assert mi.compare_identities(*idents).compatible                 # same model, condition, unit
+    # the unit's UV filter as its driver printed it (i1Pro, i1Pro 2), in every run of the session
+    recs = [json.loads(mi.record_path(meas / f"{st}.ti3").read_text())["instrument"] for st in stems]
+    if uv_line:
+        assert [i.provenance.uv_filter for i in idents] == ["absent", "absent"]
+        assert [(r["uv_filter"]["state"], r["uv_filter"]["reported"], r["uv_filter"]["white_calibration"])
+                for r in recs] == [("absent", ["No"], True)] * 2
+        assert (recs[0]["uv_filter"]["runs_reporting"], recs[0]["uv_filter"]["runs"]) == (2, 2)   # pause + resume
+    else:
+        assert all("uv_filter" not in r for r in recs) and all(i.provenance.uv_filter is None for i in idents)
     assert SERIAL_SECRET not in json.dumps(snap(lab, base))
     if find_argyll_binary("colprof") is None:
         pytest.skip("colprof (Argyll) absent")

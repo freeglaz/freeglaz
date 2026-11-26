@@ -29,11 +29,14 @@ function ScanIdentity({ t, identity }) {
     return <span className="text-tiny text-danger no-underline" data-scan-identity="error">{t('measurement.scan_identity_error')}</span>;
   }
   const text = [line.instrument ? instrumentLabel(t, line.instrument) : t('measurement.instrument_unknown'),
-                t(`measurement.condition.${line.condition}`, { defaultValue: line.condition })].join(' · ');
+                t(`measurement.condition.${line.condition}`, { defaultValue: line.condition }),
+                ...(line.uvFilter ? [t(`measurement.uv_filter.${line.uvFilter}`)] : [])].join(' · ');
+  const title = [line.missing.length ? t('measurement.identity_incomplete', { fields: line.missing.join(', ') }) : null,
+                 line.uvFilter ? t('measurement.uv_filter.note') : null].filter(Boolean).join('\n') || undefined;
   return (
     <span className={`text-tiny no-underline truncate ${line.missing.length ? 'text-warn' : 'text-text-faint'}`}
-          data-scan-identity={`${line.instrument || ''}:${line.condition}`}
-          title={line.missing.length ? t('measurement.identity_incomplete', { fields: line.missing.join(', ') }) : undefined}>
+          data-scan-identity={`${line.instrument || ''}:${line.condition}`} data-uv-filter={line.uvFilter || undefined}
+          title={title}>
       {text}
     </span>
   );

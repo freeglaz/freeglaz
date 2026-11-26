@@ -172,6 +172,9 @@ assert(scanIdentityLine({ historical: true, method: 'sol' }) === null, 'historic
 const ext = scanIdentityLine({ method: 'external', instrument: 'i1pro3plus', condition: 'M2', missing: [], has_record: true });
 assert(ext.instrument === 'i1pro3plus' && ext.condition === 'M2' && ext.hasRecord, 'external scan line');
 assert(scanIdentityLine({ error: { code: 'measurement_record_malformed' } }).error === 'measurement_record_malformed', 'record error shown');
+assert(ext.uvFilter === null, 'no UV filter recorded: none shown');
+assert(scanIdentityLine({ method: 'external', instrument: 'i1pro2', condition: 'fixed', missing: [], has_record: true,
+                          provenance: { uv_filter: 'absent' } }).uvFilter === 'absent', 'the i1Pro 2 unit\'s UV filter, as recorded');
 assert(validationIdentityNotice({ measurement_identity: { comparison: { status: 'same' }, warnings: [] } }) === null, 'same identity: no notice');
 const vn = validationIdentityNotice({ measurement_identity: {
   comparison: { status: 'differs', differences: [{ scan: 'x' }] }, warnings: [{ code: 'validation_identity_differs' }],

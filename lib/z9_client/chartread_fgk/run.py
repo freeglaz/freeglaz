@@ -175,11 +175,15 @@ class Run:
             self._instrument_type(ev.data["value"])
         elif k == "instrument_field" and ev.data["name"] == "Serial Number":
             self._serial(ev.data["value"])
+        elif k == "instrument_field" and ev.data["name"] == mi.UV_FILTER_LINE:
+            self._uv_filter(ev.data["value"])
         elif k in ("calibration_prompt", "calibration_retry"):
             self._phase("calibration", now)
             self._notice(k, **ev.public().data)
         elif k == "calibration_done":
             self._phase("calibrated", now)
+            self.session.data["runs"][self.k - 1]["white_calibration"] = True
+            self.session._save()
         elif k == "ready":
             self._ready(ev, now)
         elif k == "strip_ok":
@@ -232,6 +236,14 @@ class Run:
             return                                           # nothing reliable: invent nothing
         self.identity["serial"] = value
         self._identity_update()
+
+    def _uv_filter(self, value: str) -> None:
+        """The unit's UV filter as its driver prints it (i1Pro, i1Pro 2), kept for this run as
+        printed: the record derives its state from every run of the session."""
+        if not mi.INSTRUMENT_MODELS[self.session.model].uv_filter_line or self.stopping:
+            return
+        self.session.data["runs"][self.k - 1]["uv_filter_line"] = value.strip()
+        self.session._save()
 
     def _identity_update(self) -> None:
         """Type and serial number both reported, the type the session's model: compare the unit

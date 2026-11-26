@@ -152,6 +152,22 @@ class InstrumentModel:
     # others not, that chartread neither selects (-F refused) nor writes in the ti3. Readings of
     # two units of such a model are only combined when both units are known and are the same.
     condition_per_unit: bool = False
+    # The driver prints the unit's UV filter in its verbose block when it opens the device:
+    # "U.V. filter ?:     Yes|No" (i1pro_imp.c:1437, from the EEPROM's physical-filter field,
+    # physfilt). freeglaz records it in the measurement record (uv_filter), with its source.
+    uv_filter_line: bool = False
+
+
+# The unit's UV filter as recorded (i1Pro, i1Pro 2): what the driver's line said, nothing more.
+# It is NOT an ISO 13655 measurement condition: "absent" is a reading under the lamp (illuminant
+# A) without a UV-blocking filter, "present" a reading behind the unit's UV filter.
+UV_FILTER_PRESENT = "present"
+UV_FILTER_ABSENT = "absent"
+UV_FILTER_UNKNOWN = "unknown"
+UV_FILTER_STATES = (UV_FILTER_PRESENT, UV_FILTER_ABSENT, UV_FILTER_UNKNOWN)
+UV_FILTER_LINE = "U.V. filter ?"                 # the driver's label, as printed
+UV_FILTER_VALUES = {"Yes": UV_FILTER_PRESENT, "No": UV_FILTER_ABSENT}
+UV_FILTER_SOURCE = "driver_verbose_line"
 
 
 # External keys are the printtarg whitelist keys (lib.z9_client.printtarg_chart.INSTRUMENTS,
@@ -206,12 +222,12 @@ INSTRUMENT_MODELS: dict[str, InstrumentModel] = {
         "i1pro2", METHOD_EXTERNAL, "X-Rite i1Pro 2",
         ("X-Rite i1 Pro 2",), True, (CONDITION_FIXED,), False,
         instrument_types=("X-Rite i1 Pro 2",), usb_ids=((0x0971, 0x2000),),
-        usb_family_only=True, fwa_lamp=True, condition_per_unit=True),
+        usb_family_only=True, fwa_lamp=True, condition_per_unit=True, uv_filter_line=True),
     "i1pro": InstrumentModel(
         "i1pro", METHOD_EXTERNAL, "X-Rite i1Pro",
         ("GretagMacbeth i1 Pro",), True, (CONDITION_FIXED,), False,
         instrument_types=("GretagMacbeth i1 Pro",), usb_ids=((0x0971, 0x2000),),
-        usb_family_only=True, fwa_lamp=True, condition_per_unit=True),
+        usb_family_only=True, fwa_lamp=True, condition_per_unit=True, uv_filter_line=True),
 }
 SOL_MODEL = "hp_z9_embedded"
 
@@ -311,6 +327,7 @@ class Provenance:
     reported_instrument: Optional[str] = None     # TARGET_INSTRUMENT of the ti3
     serial: Optional[str] = None                  # instrument unit, when known
     unit_fingerprint: Optional[str] = None        # the unit's serial, hashed (record)
+    uv_filter: Optional[str] = None               # UV_FILTER_* from the record (i1Pro, i1Pro 2)
     argv: Optional[tuple[str, ...]] = None        # command actually executed
     filter_option: Optional[str] = None           # -F value found in argv (None = no -F)
     measured_at: Optional[str] = None
@@ -322,7 +339,7 @@ class Provenance:
 
     def to_dict(self) -> dict:
         return {"reported_instrument": self.reported_instrument, "serial": self.serial,
-                "unit_fingerprint": self.unit_fingerprint,
+                "unit_fingerprint": self.unit_fingerprint, "uv_filter": self.uv_filter,
                 "argv": list(self.argv) if self.argv is not None else None,
                 "filter_option": self.filter_option, "measured_at": self.measured_at,
                 "software": dict(self.software) if self.software else None,
@@ -399,8 +416,11 @@ def identity_from_dict(d: Mapping) -> MeasurementIdentity:
     unit = (d.get("provenance") or {}).get("unit_fingerprint")
     if unit is not None and not (isinstance(unit, str) and _UNIT.match(unit)):
         raise ValueError("unreadable unit_fingerprint")
+    uv = (d.get("provenance") or {}).get("uv_filter")
+    if uv is not None and uv not in UV_FILTER_STATES:
+        raise ValueError("unreadable uv_filter")
     return MeasurementIdentity(method, inst, cond, bands, calstd, origin,
-                               Provenance(unit_fingerprint=unit))
+                               Provenance(unit_fingerprint=unit, uv_filter=uv))
 
 
 def filter_option_from_argv(argv: Sequence[str]) -> Optional[str]:
@@ -478,6 +498,7 @@ class MeasurementRecord:
     chart_id: Optional[str]
     raw_files: tuple[Mapping[str, str], ...]
     unit_fingerprint: Optional[str] = None
+    uv_filter: Optional[Mapping] = None   # {state, reason, source, reported, ...} (i1Pro, i1Pro 2)
 
 
 def _opt_str(d: Mapping, key: str, where: str) -> Optional[str]:
@@ -516,6 +537,7 @@ def parse_record(data) -> MeasurementRecord:
         raise _malformed("instrument.unit_fingerprint must be 16 lowercase hex digits")
     if model.method != method:
         raise _malformed(f"instrument {model.key!r} is not a {method!r} instrument")
+    uv = _parse_uv_filter(inst.get("uv_filter"), model)
     acq = data.get("acquisition") or {}
     if not isinstance(acq, Mapping):
         raise _malformed("acquisition must be an object")
@@ -553,7 +575,29 @@ def parse_record(data) -> MeasurementRecord:
         argv=argv, measured_at=_opt_str(acq, "measured_at", "acquisition"),
         software=dict(software) if software else None,
         chart_id=_opt_str(chart, "chart_id", "chart"), raw_files=tuple(raw_files),
-        unit_fingerprint=unit)
+        unit_fingerprint=unit, uv_filter=uv)
+
+
+def _parse_uv_filter(raw, model: InstrumentModel) -> Optional[Mapping]:
+    """instrument.uv_filter of a record: absent, or (models whose driver prints it) a state
+    with its source. A state the record cannot back is malformed, never read as known."""
+    if raw is None:
+        return None
+    if not model.uv_filter_line:
+        raise _unsupported(f"instrument.uv_filter is not recorded for {model.key}")
+    if not isinstance(raw, Mapping) or raw.get("state") not in UV_FILTER_STATES:
+        raise _malformed(f"instrument.uv_filter.state must be one of {list(UV_FILTER_STATES)}")
+    if raw.get("source") != UV_FILTER_SOURCE:
+        raise _malformed(f"instrument.uv_filter.source must be {UV_FILTER_SOURCE!r}")
+    reported = raw.get("reported")
+    if reported is not None and (not isinstance(reported, list)
+                                 or not all(isinstance(v, str) for v in reported)):
+        raise _malformed("instrument.uv_filter.reported must be a list of strings")
+    known = {UV_FILTER_VALUES.get(v) for v in reported or []}
+    if raw["state"] != UV_FILTER_UNKNOWN and known != {raw["state"]}:
+        raise _mismatch(f"instrument.uv_filter.state {raw['state']!r} is not what the driver "
+                        f"reported ({reported!r})")
+    return dict(raw)
 
 
 def identity_from_record(header: Ti3Header, record: MeasurementRecord, *, ti3_sha256: str,
@@ -591,7 +635,8 @@ def identity_from_record(header: Ti3Header, record: MeasurementRecord, *, ti3_sh
     if cond not in model.conditions and cond != CONDITION_UNKNOWN:
         raise _unsupported(f"condition {cond} is not offered by {model.key}")
     prov = Provenance(reported_instrument=reported, serial=record.serial,
-                      unit_fingerprint=record.unit_fingerprint, argv=record.argv,
+                      unit_fingerprint=record.unit_fingerprint,
+                      uv_filter=(record.uv_filter or {}).get("state"), argv=record.argv,
                       filter_option=opt, measured_at=record.measured_at, software=record.software,
                       chart_id=record.chart_id, raw_files=record.raw_files,
                       record_sha256=record_sha256, ti3_sha256=ti3_sha256)
@@ -657,7 +702,8 @@ INSUFFICIENT = "insufficient"
 @dataclass(frozen=True)
 class Difference:
     code: str              # method_differs | instrument_differs | condition_differs |
-    #                        unit_differs | spectral_differs | calibration_standard_differs |
+    #                        unit_differs | uv_filter_differs | spectral_differs |
+    #                        calibration_standard_differs |
     #                        method_unknown | instrument_unknown | condition_unknown |
     #                        unit_unknown | calibration_standard_unknown
     field: str
@@ -708,6 +754,10 @@ def compare_identities(a: MeasurementIdentity, b: MeasurementIdentity) -> Compat
             soft.append(Difference("unit_unknown", "unit", ua, ub))
         elif ua != ub:
             hard.append(Difference("unit_differs", "unit", ua, ub))
+        # one unit has one filter: two readings that say otherwise are not combined
+        fa, fb = a.provenance.uv_filter, b.provenance.uv_filter
+        if {fa, fb} <= {UV_FILTER_PRESENT, UV_FILTER_ABSENT} and fa != fb:
+            hard.append(Difference("uv_filter_differs", "uv_filter", fa, fb))
     if a.spectral_bands != b.spectral_bands:
         hard.append(Difference("spectral_differs", "spectral_bands", a.spectral_bands, b.spectral_bands))
     ca, cb = a.calibration_standard, b.calibration_standard

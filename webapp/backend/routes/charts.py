@@ -133,7 +133,7 @@ def estimate_printtarg_chart(body: PrinttargEstimateBody) -> dict:
             return _ptc.estimate_printtarg_layout(
                 instrument=body.instrument, media_key=body.media_key,
                 n_patches=body.n_patches, ti1_path=ti1, patch_scale=body.patch_scale,
-                high_density=bool(body.high_density))
+                high_density=bool(body.high_density), side_by_side=body.side_by_side)
         except _ptc.PrinttargChartError as e:
             status = 503 if e.code == "printtarg_not_found" else \
                 422 if e.code.startswith(_PRINTTARG_INPUT_PREFIXES) else 500
@@ -334,6 +334,9 @@ class CreateChartBody(BaseModel):
     # whitelist (printtarg_chart.check_layout_options). None = the default (1.0, off).
     patch_scale: Optional[float] = None
     high_density: Optional[bool] = None
+    # printtarg only: pages side by side across the roll where the combination offers it
+    # (None = the combination's default, False = one column). Checked like -a / -h.
+    side_by_side: Optional[bool] = None
     strategy: Optional[StrategyChartRequest] = None    # None = the one-pass wizard (unchanged)
     guided: Optional[GuidedChartRequest] = None        # one pass, composed from the guided form
 
@@ -345,6 +348,7 @@ class PrinttargEstimateBody(BaseModel):
     ti1_text: Optional[str] = None                      # …or the .ti1 the chart will be made from
     patch_scale: Optional[float] = None
     high_density: Optional[bool] = None
+    side_by_side: Optional[bool] = None
 
 
 def _resolve_precond(z9, c_profile, paper_mediaid, print_ge, workdir, warnings):
@@ -583,7 +587,18 @@ def _strategy_block(strat: SimpleNamespace, chart_id: str, body: "CreateChartBod
 # printtarg error codes caused by the request (the .ti1, the page) vs by the install
 # (no printtarg). Anything else is a failed self-check of the generated files.
 _PRINTTARG_INPUT_PREFIXES = ("ti1_", "cgats_", "printtarg_failed", "page_too_wide",
-                             "unsupported_", "too_many_strips")
+                             "unsupported_", "too_many_strips", "side_by_side_")
+
+
+def _composition_out(desc: dict) -> dict:
+    """How a printtarg chart lies on the media, as its generator recorded it: orientation, and
+    the columns of pages side by side (one column for the charts made before them)."""
+    comp = desc.get("composition") or {}
+    out = {k: comp.get(k) for k in ("rotation", "strips_cross_the_roll", "strip_order", "patch_1_side")}
+    out["columns"] = comp.get("columns") or 1
+    out["column_list"] = [{k: c.get(k) for k in ("column", "row", "page", "strip_labels")}
+                          for c in comp.get("column_list") or []]
+    return out
 
 
 def _create_printtarg_chart(body, ti1: Path, tag: Path, serial: str):
@@ -601,6 +616,7 @@ def _create_printtarg_chart(body, ti1: Path, tag: Path, serial: str):
                    "gloss_enhancer": body.gloss_enhancer,
                    "serial": serial},
             patch_scale=body.patch_scale, high_density=bool(body.high_density),
+            side_by_side=body.side_by_side,
         )
     except _ptc.PrinttargChartError as e:
         if e.code == "printtarg_not_found":
@@ -635,12 +651,14 @@ def create_chart(request: Request, body: CreateChartBody,
                                              f"only, not {body.media_key}"))
         try:                             # before targen or the printer: a refused option costs nothing
             _ptc.check_layout_options(body.instrument, body.patch_scale, body.high_density)
+            if (body.instrument, body.media_key) in _ptc.PRESETS:
+                _ptc.layout_columns(body.instrument, body.media_key, body.side_by_side)
         except _ptc.PrinttargChartError as e:
             raise HTTPException(422, detail={"code": e.code, "message": str(e)})
     elif body.instrument is not None:
         raise HTTPException(422, detail="instrument applies to the printtarg layout only")
-    elif body.patch_scale is not None or body.high_density is not None:
-        raise HTTPException(422, detail="patch_scale and high_density apply to the printtarg layout only")
+    elif body.patch_scale is not None or body.high_density is not None or body.side_by_side is not None:
+        raise HTTPException(422, detail="patch_scale, high_density and side_by_side apply to the printtarg layout only")
 
     # A strategy pass: checked before any work; the line is the strategy's, the -c the server's.
     strat = _strategy_context(body) if body.strategy else None
@@ -816,8 +834,7 @@ def create_chart(request: Request, body: CreateChartBody,
             "roll_length_mm": (desc.get("geometry") or {}).get("roll_length_mm"),
             "media_key": body.media_key,
             "media_source": (desc.get("media") or {}).get("source"),     # "sheet" | "roll"
-            "composition": {k: (desc.get("composition") or {}).get(k) for k in
-                            ("rotation", "strips_cross_the_roll", "strip_order", "patch_1_side")},
+            "composition": _composition_out(desc),
             # printtarg -a / -h and the patches they give (nominal and found on the pages)
             "patch_scale": (desc.get("printtarg") or {}).get("patch_scale", 1.0),
             "high_density": bool((desc.get("printtarg") or {}).get("high_density")),
@@ -880,8 +897,7 @@ def _chart_print_summary(chart_id: str, d: Path, desc: dict) -> dict:
             "tiff_w_mm": _mm(geom.get("tiff_w_mm")), "tiff_h_mm": _mm(geom.get("tiff_h_mm")),
             "roll_length_mm": geom.get("roll_length_mm"),
             "media_key": media.get("format_key"), "media_source": media.get("source"),
-            "composition": {k: comp.get(k) for k in
-                            ("rotation", "strips_cross_the_roll", "strip_order", "patch_1_side")},
+            "composition": _composition_out(desc),
             "patch_scale": pt.get("patch_scale", 1.0), "high_density": bool(pt.get("high_density")),
             "patch_geometry": desc.get("patch_geometry"),
             "purpose": desc.get("purpose", "profiling"), "tag": tag,

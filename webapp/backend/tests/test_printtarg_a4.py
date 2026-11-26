@@ -85,7 +85,7 @@ def test_a4_is_offered_for_every_instrument_but_the_i1pro3plus():
     # printtarg itself (240 mm rows, reached from a 265 mm page): never -P
     assert P.PRESETS[("i1studio", "roll24")] == P.LayoutPreset(610.0, 580.0, False)
     for k in ("i1pro3", "i1pro2", "i1pro"):
-        assert P.PRESETS[(k, "roll24")] == P.LayoutPreset(610.0, 265.0, False)
+        assert P.PRESETS[(k, "roll24")] == P.LayoutPreset(610.0, 265.0, False, side_by_side=True)
 
 
 @pytest.mark.parametrize("kw, code", [

@@ -2014,7 +2014,10 @@
       "patches_value": "{{l}} × {{w}} mm (long × large, mesurés sur la charte)",
       "option_high_density": "haute densité, bandes décalées de {{s}} mm",
       "option_scale": "taille {{pct}} %",
-      "not_read_yet": "pas encore lu avec l'instrument"
+      "not_read_yet": "pas encore lu avec l'instrument",
+      "columns": "Colonnes",
+      "columns_value_one": "{{count}} colonne : {{list}}",
+      "columns_value_other": "{{count}} colonnes côte à côte, à lire de gauche à droite : {{list}} (chacune peut être découpée et lue seule)"
     },
     "side": {
       "right": "droite",
@@ -2116,11 +2119,19 @@
       "loading": "calcul par printtarg…",
       "value_roll": "{{patches}} patches : {{strips}} bandes de {{per}}, {{blocks}} bloc(s), {{w}} × {{h}} mm, environ {{roll}} mm de rouleau.",
       "value_sheet": "{{patches}} patches : {{strips}} bandes de {{per}}, {{w}} × {{h}} mm sur la feuille.",
-      "needs_count": "Indiquez le nombre de patches (-f N) pour estimer le papier avant de créer la charte."
+      "needs_count": "Indiquez le nombre de patches (-f N) pour estimer le papier avant de créer la charte.",
+      "value_roll_columns": "{{patches}} patches : {{strips}} bandes de {{per}}, en {{cols}} colonnes côte à côte, {{w}} × {{h}} mm, environ {{roll}} mm de rouleau."
     },
     "validation_media": {
       "a4": "A4",
       "roll24": "rouleau 24\""
+    },
+    "columns": {
+      "label": "Disposition sur le rouleau",
+      "side_by_side": "{{count}} colonnes côte à côte",
+      "one": "Une seule colonne",
+      "side_by_side_desc": "Les pages printtarg sont posées côte à côte en travers du rouleau, sans rien changer : mêmes patches, mêmes bandes, même .ti2, même ordre de lecture (colonne de gauche d'abord). Chaque colonne est une page entière, avec ses marges et ses lettres : on peut la découper et la lire seule.",
+      "one_desc": "Les pages printtarg sont posées l'une après l'autre dans le sens du rouleau, comme avant les colonnes : plus de rouleau, une seule bande de papier."
     }
   },
   "external_measure": {
@@ -2260,7 +2271,13 @@
         "current": "attendue",
         "acquired": "lue, en sauvegarde",
         "pending": "à lire"
-      }
+      },
+      "column": "Colonne {{column}}",
+      "column_short": "{{column}}",
+      "in_column_one": "colonne {{column}}",
+      "in_column_other": "colonne {{column}} sur {{count}}",
+      "locator": "Sur la charte",
+      "locator_current": "Rangée {{pass}}, colonne {{column}}"
     },
     "warning": {
       "misread": "Lecture ratée ({{reason}}).",

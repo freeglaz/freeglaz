@@ -351,19 +351,21 @@ from webapp.backend.tests.test_printtarg_chart import (  # noqa: E402,F401  (fix
 from webapp.backend.tests.test_printtarg_layout_options import _patches_follow_the_ti2, _targen  # noqa: E402
 
 
-def _chart(ti1, root, instrument, media_key):
+def _chart(ti1, root, instrument, media_key, **kw):
     return P.orchestrate_printtarg_chart(ti1, media_key=media_key, reference_icc_path=RESIDENT,
                                          gloss_enhancer="OFF", charts_root=root, instrument=instrument,
-                                         dpi=100, now=NOW)
+                                         dpi=100, now=NOW, **kw)
 
 
 @argyll
 @pytest.mark.parametrize("instrument", ["i1pro3", "i1pro2", "i1pro"])
-@pytest.mark.parametrize("media_key, n, steps, strips, length", [
-    ("roll24", 400, 21, 20, 265.0),     # printtarg's 240 mm i1Pro row, reached from a 265 mm page
-    ("a4", 400, 14, 29, 190.0),         # 14 patches across the sheet, one block
+@pytest.mark.parametrize("media_key, n, steps, strips, length, columns", [
+    # printtarg's 240 mm i1Pro row, reached from a 265 mm page; two pages side by side across
+    # the 600 mm the 24" roll prints
+    ("roll24", 400, 21, 20, 265.0, 2),
+    ("a4", 400, 14, 29, 190.0, 1),      # 14 patches across the sheet, one block
 ])
-def test_real_i1pro_layout(tmp_path, instrument, media_key, n, steps, strips, length):
+def test_real_i1pro_layout(tmp_path, instrument, media_key, n, steps, strips, length, columns):
     ti1 = _targen(tmp_path, n)
     res = _chart(ti1, tmp_path / "charts", instrument, media_key)
     desc = _check_common(res, ti1)
@@ -373,7 +375,8 @@ def test_real_i1pro_layout(tmp_path, instrument, media_key, n, steps, strips, le
     assert pt["ti2_keywords"]["TARGET_INSTRUMENT"] == "GretagMacbeth i1 Pro"
     assert desc["instrument"]["key"] == instrument
     assert (g["steps_in_pass"], g["total_strips"]) == (steps, strips)
-    assert abs(g["tiff_w_mm"] - length) < 0.3
+    assert res.columns == desc["composition"]["columns"] == columns
+    assert abs(g["tiff_w_mm"] - columns * length) < 0.3 * columns
     assert geo["nominal"] == P.patch_geometry(instrument) and geo["physically_validated"] is False
     assert abs(geo["measured"]["strip_pitch_mm"] - 8.0) < 0.4 and abs(geo["measured"]["patch_pitch_mm"] - 11.0) < 0.3
     assert _patches_follow_the_ti2(desc, res.chart_dir) > 0.9 * n

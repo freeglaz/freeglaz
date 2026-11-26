@@ -167,6 +167,21 @@ export function resolveLayoutChoice(choice, layoutOptions) {
   return { patchScale, highDensity };
 }
 
+/** Pages side by side across the roll for this instrument and format, as the backend offers
+ *  them: {columns} (how many fit, computed by the backend), or null when not offered. */
+export function columnsOptionFor(options, instrument, mediaKey) {
+  const inst = (options?.instruments || []).find((i) => i.key === instrument);
+  const p = inst?.presets?.find((x) => x.media_key === mediaKey);
+  return p?.side_by_side && p.columns > 1 ? { columns: p.columns } : null;
+}
+
+/** The side-by-side choice sent to the backend: true / false where offered (default: side by
+ *  side), null where not offered (nothing sent: the backend's one column). */
+export function resolveSideBySide(choice, columnsOption) {
+  if (!columnsOption) return null;
+  return choice?.sideBySide === false ? false : true;
+}
+
 /** Nominal patch geometry (printtarg's) of a choice, from the backend's table, or null. */
 export function layoutGeometry(layoutOptions, choice) {
   const g = layoutOptions?.geometry;
@@ -180,6 +195,7 @@ export function layoutGeometry(layoutOptions, choice) {
 export function estimateRequest({ instrument, mediaKey, srcMode, fCount, ti1Text, choice }) {
   if (!instrument || !mediaKey) return { skip: 'incomplete' };
   const base = { instrument, media_key: mediaKey, patch_scale: choice.patchScale, high_density: choice.highDensity };
+  if (choice.sideBySide != null) base.side_by_side = choice.sideBySide;
   if (srcMode === 'ti1') return (ti1Text || '').trim() ? { body: { ...base, ti1_text: ti1Text } } : { skip: 'incomplete' };
   return fCount ? { body: { ...base, n_patches: fCount } } : { skip: 'needs_count' };
 }
@@ -204,6 +220,9 @@ export function printtargSummary(result) {
     stripsCrossTheRoll: comp.strips_cross_the_roll ?? (result.roll_layout === 'transverse'),
     stripOrder: comp.strip_order || null,
     patch1Side: comp.patch_1_side || null,
+    // pages side by side across the roll (charts made before them: one column)
+    columns: comp.columns || 1,
+    columnList: comp.column_list || [],
     iccName: result.tag?.icc_name || null,
     ge: result.tag?.gloss_enhancer || null,
     warnings: result.warnings || [],

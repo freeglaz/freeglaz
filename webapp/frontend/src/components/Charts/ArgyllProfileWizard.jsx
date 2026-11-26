@@ -26,8 +26,8 @@ import { useBuildPreview, buildWithPreview } from '../../hooks/useBuildPreview.j
 import { buildRequestBody, chartStateStamp, classifyBuildError, summarizePreview } from '../../lib/buildPreview.js';
 import { errorText } from '../../lib/errorText.js';
 import {
-  METHOD_EXTERNAL, METHOD_INTEGRATED, chartMeasurement, estimateRequest, externalFormats, externalMediaCheck,
-  externalPrintBlock, instrumentLabel, layoutGeometry, layoutOptionsFor,
+  METHOD_EXTERNAL, METHOD_INTEGRATED, chartMeasurement, columnsOptionFor, estimateRequest, externalFormats,
+  externalMediaCheck, externalPrintBlock, instrumentLabel, layoutGeometry, layoutOptionsFor, resolveSideBySide,
   methodAvailability, printtargSummary, resolveInstrument, resolveLayoutChoice, resolveMethod,
   validationIdentityNotice,
 } from '../../lib/measurementMethod.js';
@@ -166,7 +166,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
   const [methodChoice, setMethodChoice] = useState(null);    // integrated | external | null
   const [instrumentChoice, setInstrumentChoice] = useState(null);
   // printtarg -a / -h chosen for an external chart (made valid for the instrument below)
-  const [layoutChoice, setLayoutChoice] = useState({ patchScale: null, highDensity: false });
+  const [layoutChoice, setLayoutChoice] = useState({ patchScale: null, highDensity: false, sideBySide: null });
   const [estimateRes, setEstimateRes] = useState(null);   // last paper estimate answer {key, …}
   // ─── profiling strategy (print mode): one pass = the wizard as before; two passes = the
   // two-pass adaptive profiling (lib/profilingStrategy.js; lines and checks are the server's)
@@ -479,7 +479,9 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
       : (effSrcMode === 'targen' ? _extractF(flags) : null);
   const fOver = fCount != null && maxPatches != null && fCount > maxPatches;
   const layoutOpts = external ? layoutOptionsFor(ptOptions || null, instrument) : null;
-  const layout = resolveLayoutChoice(layoutChoice, layoutOpts);
+  // pages side by side across the roll: offered per instrument and format by the backend
+  const columnsOpt = external ? columnsOptionFor(ptOptions || null, instrument, effMediaKey) : null;
+  const layout = { ...resolveLayoutChoice(layoutChoice, layoutOpts), sideBySide: resolveSideBySide(layoutChoice, columnsOpt) };
   // Paper estimate BEFORE generating the TIFF: the backend runs printtarg's layout probes with
   // the chart's own preset and options (debounced; only the answer to the current request shows).
   const estimateReq = external && phase === 'compose'
@@ -614,6 +616,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
         if (external) {
           body.layout = 'printtarg'; body.instrument = instrument;
           body.patch_scale = layout.patchScale; body.high_density = layout.highDensity;
+          if (layout.sideBySide != null) body.side_by_side = layout.sideBySide;
         }
         const created = await api.createChart(body);
         setResult(created); setPhase('preview');
@@ -635,6 +638,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
         if (external) {
           body.layout = 'printtarg'; body.instrument = instrument;
           body.patch_scale = layout.patchScale; body.high_density = layout.highDensity;
+          if (layout.sideBySide != null) body.side_by_side = layout.sideBySide;
         }
         const created = await api.createChart(body);
         setResult(created); setPhase('preview');
@@ -657,6 +661,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
       if (external) {                                 // honeycomb: body unchanged
         body.layout = 'printtarg'; body.instrument = instrument;
         body.patch_scale = layout.patchScale; body.high_density = layout.highDensity;
+        if (layout.sideBySide != null) body.side_by_side = layout.sideBySide;
       }
       if (effSrcMode === 'ti1') body.ti1_text = ti1Text;
       else body.targen_flags = `-d2 ${flags}`.trim();
@@ -1046,6 +1051,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
               ptOptions={ptOptions} instrument={instrument} onInstrument={setInstrumentChoice}
               extFormats={extFormats} mediaCheck={mediaCheck} extKey={effMediaKey}
               layoutOpts={layoutOpts} layout={layout} onLayoutChoice={setLayoutChoice} estimate={estimate}
+              columnsOpt={columnsOpt}
               strategyNode={strategyNode} twoPassNode={twoPassNode} methodLocked={!!continuation && twoPassActive}
               guidedAvailable={guidedAvailable && !twoPassActive} onePassNode={onePassNode}/>
           )}
@@ -1628,7 +1634,7 @@ function ComposeView({
   geStr, cChoice, setCChoice, cCustom, setCCustom, residentCurrent, customs, dev,
   validate = false,
   method, availability, onMethod, ptOptions, instrument, onInstrument, extFormats = [], mediaCheck,
-  extKey = null, layoutOpts = null, layout = null, onLayoutChoice = () => {}, estimate = null,
+  extKey = null, layoutOpts = null, layout = null, onLayoutChoice = () => {}, estimate = null, columnsOpt = null,
   strategyNode = null, twoPassNode = null, methodLocked = false,
   builtProfiles = [], cFreeglaz = '', setCFreeglaz = () => {},
   guidedAvailable = false, onePassNode = null,
@@ -1640,7 +1646,8 @@ function ComposeView({
       <Section n="1" title={t('measurement.method_title')}>
         <MethodChooser t={t} method={method} availability={availability} onMethod={onMethod}
                        ptOptions={ptOptions} instrument={instrument} onInstrument={onInstrument} mediaKey={extKey}
-                       layoutOpts={layoutOpts} layout={layout} onLayoutChoice={onLayoutChoice} locked={methodLocked}/>
+                       layoutOpts={layoutOpts} layout={layout} onLayoutChoice={onLayoutChoice} locked={methodLocked}
+                       columnsOpt={columnsOpt}/>
       </Section>
 
       <Section n="2" title={t('chart_create.layer_format')}>
@@ -1795,7 +1802,8 @@ function ComposeView({
 // Measurement method: two cards (built-in HP / external) + the instrument list of the backend.
 // An unavailable method stays visible, disabled, with its reason (never silently dropped).
 function MethodChooser({ t, method, availability, onMethod, ptOptions, instrument, onInstrument, mediaKey = null,
-                         layoutOpts = null, layout = null, onLayoutChoice = () => {}, locked = false }) {
+                         layoutOpts = null, layout = null, onLayoutChoice = () => {}, locked = false,
+                         columnsOpt = null }) {
   const cards = [
     { value: METHOD_INTEGRATED, title: t('measurement.method.integrated'), desc: t('measurement.method.integrated_desc') },
     { value: METHOD_EXTERNAL, title: t('measurement.method.external'), desc: t('measurement.method.external_desc') },
@@ -1863,6 +1871,10 @@ function MethodChooser({ t, method, availability, onMethod, ptOptions, instrumen
           {layoutOpts && layout && (layoutOpts.patch_scales.length > 1 || layoutOpts.high_density) && (
             <LayoutOptions t={t} opts={layoutOpts} choice={layout} onChoice={onLayoutChoice}/>
           )}
+          {columnsOpt && layout && (
+            <ColumnsOption t={t} columns={columnsOpt.columns} sideBySide={layout.sideBySide !== false}
+                           onChange={(v) => onLayoutChoice({ ...layout, sideBySide: v })}/>
+          )}
           <p className="text-tiny text-text-faint leading-snug">{t('measurement.to_verify_physically')}</p>
         </div>
       )}
@@ -1927,6 +1939,28 @@ function LayoutOptions({ t, opts, choice, onChoice }) {
   );
 }
 
+// Pages side by side across the roll: printtarg's own pages, unchanged, laid next to each other
+// instead of one after the other along the roll. Each column can be cut out and read alone.
+function ColumnsOption({ t, columns, sideBySide, onChange }) {
+  return (
+    <div className="space-y-1.5 rounded-md border border-border-soft px-2.5 py-2" data-columns-option={columns}
+         data-side-by-side={sideBySide ? '1' : '0'}>
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-xs2 text-text-muted w-36">{t('measurement.columns.label')}</span>
+        <span className="whitespace-nowrap">
+          <Segmented value={sideBySide ? 'side' : 'one'} options={[
+            { value: 'side', label: t('measurement.columns.side_by_side', { count: columns }) },
+            { value: 'one', label: t('measurement.columns.one') },
+          ]} onChange={(v) => onChange(v === 'side')}/>
+        </span>
+      </div>
+      <p className="text-tiny text-text-muted leading-snug">
+        {sideBySide ? t('measurement.columns.side_by_side_desc') : t('measurement.columns.one_desc')}
+      </p>
+    </div>
+  );
+}
+
 // Paper the chart will take, from printtarg's layout probes, before the TIFF is generated.
 function PaperEstimate({ t, estimate }) {
   const mm = useMm();
@@ -1947,9 +1981,10 @@ function PaperEstimate({ t, estimate }) {
       {estimate.state === 'loading' && <span className="text-text-faint"> · {t('measurement.estimate.loading')}</span>}
       {d && (
         <span className={`block text-text-muted ${estimate.state === 'loading' ? 'opacity-60' : ''}`} data-estimate-roll={d.roll_length_mm ?? ''}>
-          {t(d.roll_length_mm != null ? 'measurement.estimate.value_roll' : 'measurement.estimate.value_sheet', {
+          {t(d.roll_length_mm == null ? 'measurement.estimate.value_sheet'
+             : (d.columns || 1) > 1 ? 'measurement.estimate.value_roll_columns' : 'measurement.estimate.value_roll', {
             patches: d.n_patches, strips: d.total_strips, per: d.patches_per_strip, blocks: d.n_pages,
-            w: Math.round(d.chart_w_mm), h: Math.round(d.chart_h_mm), roll: Math.round(d.roll_length_mm ?? 0) })}
+            cols: d.columns || 1, w: Math.round(d.chart_w_mm), h: Math.round(d.chart_h_mm), roll: Math.round(d.roll_length_mm ?? 0) })}
           {' '}{t('measurement.layout_options.geometry', { l: mm(d.patch_geometry?.patch_length_mm), w: mm(d.patch_geometry?.patch_width_mm), sp: mm(d.patch_geometry?.spacer_mm) })}
         </span>
       )}
@@ -2080,7 +2115,11 @@ function PrinttargPreviewView({ t, result, family, printBlockedBy, dev }) {
                : p.onSheet ? t('measurement.preview.layout_transverse_sheet', { side: t(`measurement.side.${p.patch1Side || 'right'}`) })
                  : t('measurement.preview.layout_transverse', { side: t(`measurement.side.${p.patch1Side || 'right'}`) }),
              'roll_layout')}
-        {p.nBlocks > 1 && row(t('measurement.preview.blocks'), p.nBlocks, 'blocks')}
+        {p.columns > 1 ? row(t('measurement.preview.columns'), t('measurement.preview.columns_value', {
+            count: p.columns,
+            list: p.columnList.map((c) => `${c.strip_labels?.[0] ?? '?'}–${c.strip_labels?.[1] ?? '?'}`).join(' · '),
+          }), 'columns')
+          : p.nBlocks > 1 && row(t('measurement.preview.blocks'), p.nBlocks, 'blocks')}
         {row(t('measurement.preview.size'), t('measurement.preview.size_value', { w: Math.round(p.widthMm), h: Math.round(p.lengthMm) }), 'size')}
         {p.rollLengthMm != null && row(t('measurement.preview.roll'), t('measurement.preview.roll_value', { mm: Math.round(p.rollLengthMm) }), 'roll_length')}
         {row(t('measurement.preview.resident'),

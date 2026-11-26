@@ -281,7 +281,8 @@ class ExternalMeasureService:
         geom = desc.get("geometry") or {}
         ctx = {"model": model, "filter_options": options, "filter_required": bool(options),
                "filter_locked": locked,
-               "chart": {"patch_count": geom.get("patch_count"), "n_strips": geom.get("total_strips")},
+               "chart": {"patch_count": geom.get("patch_count"), "n_strips": geom.get("total_strips"),
+                         "map": strip_map(desc)},
                "engine": engine, "lock_scope": self.lock_scope()}
         self._ctx_cache[chart_id] = (now, ctx)
         return ctx
@@ -681,6 +682,26 @@ def session_publishable(s: Session) -> bool:
     eng = s.data["engine"]
     return (eng.get("origin") == ORIGIN_APPROVED and eng.get("source") == "bundle"
             and fgk.trusted_build(eng.get("sha256")))
+
+
+def strip_map(desc: dict) -> Optional[dict]:
+    """Where each strip lies on the printed chart (the generator's own figures, mm from the
+    chart's top-left), for the interface to show the strip chartread asks for: its column
+    when pages stand side by side across the roll. None for a chart that records none."""
+    geom, comp = desc.get("geometry") or {}, desc.get("composition") or {}
+    strips = desc.get("strips") or []
+    if not strips or not geom.get("tiff_w_mm") or not geom.get("tiff_h_mm"):
+        return None
+    try:
+        return {"w_mm": float(geom["tiff_w_mm"]), "h_mm": float(geom["tiff_h_mm"]),
+                "columns": int(comp.get("columns") or 1),
+                "column_list": [{k: c.get(k) for k in ("column", "row", "strip_labels", "x_mm", "w_mm")}
+                                for c in comp.get("column_list") or []],
+                "strips": [{"label": str(s["label"]), "column": int(s.get("column") or 1),
+                            "x_mm": [float(v) for v in s["x_mm"]], "y_mm": [float(v) for v in s["y_mm"]]}
+                           for s in strips]}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def build_record(s: Session, v) -> dict:

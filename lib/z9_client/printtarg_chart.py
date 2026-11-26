@@ -40,6 +40,13 @@ Roll composition ("roll_layout"):
     ``MAX_PAGE_LENGTH_MM`` the strips are split evenly over several pages, each turned
     and stacked along the roll. The page width only changes printtarg's pagination:
     with the same random start, the .ti2 data rows are the same at any width.
+    Pages side by side (``LayoutPreset.side_by_side``, the i1Pro family on the 24" roll):
+    printtarg lays one block of strips per page and never two side by side, so freeglaz
+    asks it for as many pages as fit across the roll (``column_count``: printable width
+    over strip length, nothing else) and lays the turned pages next to each other, left to
+    right in printtarg's order. Each column is a whole printtarg page (margins, label,
+    lead-in, run-off), so it can be cut out and read on its own; the .ti2 data rows, the
+    patches, the strip length and the reading order are those of one column.
   - ``pages`` (previous behaviour, kept to go back): printtarg's nominal pages stacked
     top to bottom, unturned.
 
@@ -177,6 +184,10 @@ class LayoutPreset:
     page_w_mm: float
     page_h_mm: float
     unlimited_strip: bool         # printtarg -P (strip length follows the page height)
+    # Pages side by side across the roll (transverse layout): offered for this combination.
+    # How many fit is computed (column_count), never typed in: it depends on the printable
+    # width of the media and on the page height (the strip length once turned) only.
+    side_by_side: bool = False
 
 
 def is_sheet(media_key: str) -> bool:
@@ -240,10 +251,36 @@ PRESETS: dict[tuple[str, str], LayoutPreset] = {
     ("colormunki", "a4"): LayoutPreset(_sheet_block_mm("a4"), 190.0, False),
     ("i1studio", "roll24"): LayoutPreset(610.0, 580.0, False),
     ("i1studio", "a4"): LayoutPreset(_sheet_block_mm("a4"), 190.0, False),
-    **{(k, "roll24"): LayoutPreset(610.0, 265.0, False) for k in ("i1pro3", "i1pro2", "i1pro")},
+    # side by side: two 265 mm columns across the 600 mm the 24" roll prints (column_count)
+    **{(k, "roll24"): LayoutPreset(610.0, 265.0, False, side_by_side=True) for k in ("i1pro3", "i1pro2", "i1pro")},
     **{(k, "a4"): LayoutPreset(_sheet_block_mm("a4"), 190.0, False) for k in ("i1pro3", "i1pro2", "i1pro")},
 }
 SUPPORTED_MEDIA = ("roll24", "a4")
+
+
+def column_count(printable_w_mm: float, block_w_mm: float, *, gap_mm: float = 0.0) -> int:
+    """How many blocks of ``block_w_mm`` fit side by side across ``printable_w_mm``, with
+    ``gap_mm`` between two of them (at least one). Pure geometry: no instrument, no media
+    name. In the transverse layout a block is a turned printtarg page, so its width across
+    the roll is the page height (the strip length, the page margins included by -M)."""
+    if block_w_mm <= 0:
+        raise ValueError("block width must be positive")
+    return max(1, int(math.floor((printable_w_mm + gap_mm + 1e-9) / (block_w_mm + gap_mm))))
+
+
+def layout_columns(instrument: str, media_key: str, side_by_side: Optional[bool] = None, *,
+                   page_h_mm: Optional[float] = None) -> int:
+    """Columns of turned pages a chart uses: 1, or (combination offering it, ``side_by_side``
+    not False) as many as the printable width takes. ``side_by_side=True`` where it is not
+    offered is refused, never approximated."""
+    preset = PRESETS[(instrument, media_key)]
+    if side_by_side and not preset.side_by_side:
+        raise PrinttargChartError("side_by_side_unsupported",
+                                  f"pages side by side are not offered for {instrument} on {media_key}")
+    if side_by_side is False or not preset.side_by_side:
+        return 1
+    return column_count(printable_width_mm(media_key),
+                        float(page_h_mm) if page_h_mm is not None else preset.page_h_mm)
 
 # Loaded media accepted for a chart laid out for a given format (print route). A sheet chart
 # goes on a sheet of its format, a roll chart on a roll; the print pipeline's printable-area
@@ -301,7 +338,10 @@ def supported_options() -> dict:
              "validation": {"status": "physical" if spec.read_for_real else "experimental",
                             "read_for_real": list(spec.read_for_real)},
              "presets": [{"media_key": media, "page_w_mm": p.page_w_mm, "page_h_mm": p.page_h_mm,
-                          "unlimited_strip": p.unlimited_strip}
+                          "unlimited_strip": p.unlimited_strip,
+                          # pages side by side across the roll: offered, and how many fit
+                          "side_by_side": p.side_by_side,
+                          "columns": layout_columns(inst, media) if p.side_by_side else 1}
                          for (inst, media), p in PRESETS.items()
                          if inst == spec.key and media in SUPPORTED_MEDIA],
              # printtarg -a / -h as offered; the geometry is printtarg's, the size reductions and
@@ -746,17 +786,24 @@ class _LayoutProber:
 
 
 def plan_transverse_pages(prober: _LayoutProber, start_w_mm: int, *,
-                          max_page_mm: int = MAX_PAGE_LENGTH_MM) -> dict:
+                          max_page_mm: int = MAX_PAGE_LENGTH_MM, columns: int = 1) -> dict:
     """Page width and page count for the transverse composition.
 
     All the strips on ONE page when it is at most ``max_page_mm`` long; otherwise the
     strips are spread evenly over k pages (ceil(S / k) per page), so that no page is
-    left nearly empty. Every width returned has been checked by a printtarg probe."""
+    left nearly empty. Every width returned has been checked by a printtarg probe.
+
+    ``columns`` > 1: the pages are laid side by side across the roll, so the strips are
+    spread evenly over at least that many pages (whole rows of ``columns`` pages when
+    ``max_page_mm`` asks for more). printtarg's own pagination: with the same random start
+    the .ti2 data rows are the same at any page width."""
     floor_w = math.ceil(2 * PRINTTARG_MARGIN_MM)      # a page of margins holds no strip
     r0 = prober.rows(start_w_mm)
     total = prober.total_strips
     if r0 == 0 or not total:
         raise PrinttargChartError("printtarg_failed", prober.last_error or "layout probe failed")
+    if columns > 1:
+        return _plan_columns(prober, start_w_mm, r0, total, max_page_mm, columns, floor_w)
     if r0 >= total:
         return {"strips_total": total, "pages": 1, "strips_per_page": total,
                 "page_w_mm": prober.smallest_width(total, floor_w, start_w_mm)}
@@ -1073,16 +1120,35 @@ def _rotated_rows_reference(src, rotation: Optional[str], r0: int, r1: int):
     return src[:, w - r1:w - r0, :3][:, ::-1].transpose(1, 0, 2)
 
 
+def _plan_columns(prober: _LayoutProber, start_w_mm: int, r0: int, total: int,
+                  max_page_mm: int, columns: int, floor_w: int) -> dict:
+    """plan_transverse_pages for pages side by side (see there)."""
+    k = min(int(columns), total)                      # never an empty column
+    r_max = prober.rows(max_page_mm)
+    if r_max == 0:
+        raise PrinttargChartError("printtarg_failed", prober.last_error or "layout probe failed")
+    pages = max(k, math.ceil(total / r_max))
+    pages = k * math.ceil(pages / k)                  # whole rows of k columns
+    per_page = math.ceil(total / pages)
+    page_w = prober.smallest_width(per_page, floor_w, start_w_mm if r0 >= per_page else max_page_mm)
+    n_pages = math.ceil(total / prober.rows(page_w))
+    return {"strips_total": total, "pages": n_pages, "strips_per_page": per_page,
+            "page_w_mm": page_w, "columns": min(k, n_pages)}
+
+
 def stack_pages(pages: list[Path], out_path: Path, *, dpi: int, gap_px: int,
                 icc_bytes: bytes, rotation: Optional[str] = None,
-                chunk_bytes: int = 64 << 20) -> dict:
-    """Compose page TIFFs top to bottom into ONE 16-bit TIFF (pixel copy).
+                chunk_bytes: int = 64 << 20, columns: int = 1) -> dict:
+    """Compose page TIFFs into ONE 16-bit TIFF (pixel copy).
 
     Each page is optionally turned by 90° (``rotation``), then copied as is, in
-    printtarg's order, with ``gap_px`` white rows between pages. No resampling, no
-    cropping, no colour change. The output carries an isotropic resolution in inches
-    and the given ICC profile (pixels untouched). Written through a memory map in
-    blocks, then re-read and compared to the pages with an independent formula."""
+    printtarg's order: top to bottom with ``gap_px`` white rows between pages, or, with
+    ``columns`` > 1, in rows of ``columns`` pages side by side, left to right (pages touch:
+    each carries its own margin), the rows top to bottom with ``gap_px`` between them. What
+    no page covers is white. No resampling, no cropping, no colour change. The output
+    carries an isotropic resolution in inches and the given ICC profile (pixels untouched).
+    Written through a memory map in blocks, then re-read and compared to the pages with an
+    independent formula."""
     import tifffile
     out_path = Path(out_path)
     if out_path.exists():
@@ -1091,53 +1157,65 @@ def stack_pages(pages: list[Path], out_path: Path, *, dpi: int, gap_px: int,
     if any(s.ndim != 3 or s.shape[2] < 3 or s.dtype != np.uint16 for s in srcs):
         raise PrinttargChartError("page_format_unexpected", "pages are not 16-bit RGB")
     blocks = [rotated_view(s, rotation) for s in srcs]
-    width = blocks[0].shape[1]
-    if any(b.shape[1] != width for b in blocks):
+    cols = max(1, min(int(columns), len(blocks)))
+    bw = blocks[0].shape[1]
+    if any(b.shape[1] != bw for b in blocks):
         raise PrinttargChartError("page_format_unexpected", "pages differ in size")
-    height = sum(b.shape[0] for b in blocks) + gap_px * (len(blocks) - 1)
+    if cols > 1 and any(b.shape[0] != blocks[0].shape[0] for b in blocks):
+        raise PrinttargChartError("page_format_unexpected", "pages differ in size")
+    places, y = [], 0                                   # (x, y) of each block
+    for i, blk in enumerate(blocks):
+        col = i % cols
+        if i and col == 0:
+            y += blocks[i - 1].shape[0] + gap_px
+        places.append((col * bw, y))
+    width = cols * bw
+    height = places[-1][1] + blocks[-1].shape[0]
     rows_per_chunk = max(1, chunk_bytes // (width * 6))
 
     out = tifffile.memmap(
         out_path, shape=(height, width, 3), dtype=np.uint16, photometric="rgb",
         resolution=(dpi, dpi), resolutionunit="INCH",
         extratags=[(34675, "B", len(icc_bytes), icc_bytes, False)])
-    offsets, y = [], 0
     try:
-        for i, blk in enumerate(blocks):
-            h = blk.shape[0]
+        for r0 in range(0, height, rows_per_chunk):        # white first: gaps, empty cells
+            out[r0:min(height, r0 + rows_per_chunk)] = WHITE16
+        for blk, (x0, y0) in zip(blocks, places):
+            h, w = blk.shape[0], blk.shape[1]
             for r0 in range(0, h, rows_per_chunk):
                 r1 = min(h, r0 + rows_per_chunk)
-                out[y + r0:y + r1] = blk[r0:r1, :, :3]
-            offsets.append(y)
-            y += h
-            if i < len(blocks) - 1:
-                out[y:y + gap_px] = WHITE16
-                y += gap_px
+                out[y0 + r0:y0 + r1, x0:x0 + w] = blk[r0:r1, :, :3]
         out.flush()
     finally:
         del out
 
     chk = tifffile.memmap(out_path, mode="r")
     try:
-        for src, blk, y0 in zip(srcs, blocks, offsets):
-            h = blk.shape[0]
+        covered = np.zeros((height, cols), dtype=bool)       # rows of each column with a page
+        for src, blk, (x0, y0) in zip(srcs, blocks, places):
+            h, w = blk.shape[0], blk.shape[1]
+            covered[y0:y0 + h, x0 // bw] = True
             for r0 in range(0, h, rows_per_chunk):
                 r1 = min(h, r0 + rows_per_chunk)
-                if not np.array_equal(chk[y0 + r0:y0 + r1],
+                if not np.array_equal(chk[y0 + r0:y0 + r1, x0:x0 + w],
                                       _rotated_rows_reference(src, rotation, r0, r1)):
                     raise PrinttargChartError("stack_verify_failed", f"block rows {r0}-{r1}")
-        for y0, blk in zip(offsets[:-1], blocks[:-1]):
-            g0 = y0 + blk.shape[0]
-            if not bool((chk[g0:g0 + gap_px] == WHITE16).all()):
-                raise PrinttargChartError("stack_verify_failed", "gap not white")
+        for c in range(cols):
+            free = np.flatnonzero(~covered[:, c])
+            for r0 in range(0, len(free), rows_per_chunk):
+                rows = free[r0:r0 + rows_per_chunk]
+                if not bool((chk[rows, c * bw:(c + 1) * bw] == WHITE16).all()):
+                    raise PrinttargChartError("stack_verify_failed", "gap not white")
     finally:
         del chk
     with tifffile.TiffFile(out_path) as tif:
         tag = tif.pages[0].tags.get(34675)
         if tag is None or bytes(tag.value) != icc_bytes:
             raise PrinttargChartError("stack_verify_failed", "ICC profile not embedded")
-    return {"width_px": width, "height_px": height, "offsets_px": offsets,
+    return {"width_px": width, "height_px": height, "offsets_px": [y0 for _, y0 in places],
+            "x_offsets_px": [x0 for x0, _ in places], "columns": cols,
             "block_heights_px": [int(b.shape[0]) for b in blocks],
+            "block_widths_px": [int(b.shape[1]) for b in blocks],
             "page_shapes_px": [[int(s.shape[1]), int(s.shape[0])] for s in srcs]}
 
 
@@ -1149,7 +1227,8 @@ def verify_composed_chart(chart, blocks: list[dict], pages_patches: list[list[di
     printtarg's orientation. A mirrored, transposed or wrongly turned block fails."""
     reports = []
     for blk, patches, labels in zip(blocks, pages_patches, pages_labels):
-        sub = chart[blk["y_px"]:blk["y_px"] + blk["h_px"]]
+        x0 = blk.get("x_px", 0)
+        sub = chart[blk["y_px"]:blk["y_px"] + blk["h_px"], x0:x0 + blk.get("w_px", chart.shape[1] - x0)]
         inv = {"cw": "ccw", "ccw": "cw"}.get(blk["rotation"])
         reports.append(verify_page_patches(rotated_view(sub, inv), patches, labels,
                                            steps=steps, dpi=dpi, multiplicity=multiplicity))
@@ -1161,21 +1240,24 @@ def strips_in_chart(blocks: list[dict], page_reports: list[dict],
                     dpi: int) -> list[dict]:
     """Where each strip lies in the composed chart (mm from the chart's top-left),
     from the located patches of each page (no edge detection). Turned clockwise, a page
-    column x becomes chart row y0 + x and a page row r becomes chart column H-1-r."""
+    column x becomes chart row y0 + x and a page row r becomes chart column X0 + H-1-r
+    (X0: the block's left edge, 0 unless pages stand side by side)."""
     out = []
     for blk, rep, labels, hp in zip(blocks, page_reports, pages_labels, page_h_px):
         half = rep["_strip_pitch_px"] / 2
         areas = rep.get("_strip_areas_px") or [rep["_patch_area_px"]] * len(labels)
+        bx = blk.get("x_px", 0)
         for lab, cx, (top, bottom) in zip(labels, rep["_strip_centers_px"], areas):
             if blk["rotation"] == "cw":
-                y, x0, x1 = blk["y_px"] + cx, hp - 1 - bottom, hp - 1 - top
+                y, x0, x1 = blk["y_px"] + cx, bx + hp - 1 - bottom, bx + hp - 1 - top
                 side = "right"
             elif blk["rotation"] == "ccw":
                 y = blk["y_px"] + blk["h_px"] - 1 - cx
-                x0, x1, side = top, bottom, "left"
+                x0, x1, side = bx + top, bx + bottom, "left"
             else:
-                y, x0, x1, side = None, cx - half, cx + half, "top"
-            entry = {"label": lab, "block": blk["page"], "patch_1_side": side}
+                y, x0, x1, side = None, bx + cx - half, bx + cx + half, "top"
+            entry = {"label": lab, "block": blk["page"], "column": blk.get("column", 1),
+                     "patch_1_side": side}
             if y is not None:
                 entry.update(y_mm=[round(_mm(y - half, dpi), 2), round(_mm(y + half, dpi), 2)],
                              x_mm=[round(_mm(x0, dpi), 2), round(_mm(x1, dpi), 2)])
@@ -1185,6 +1267,28 @@ def strips_in_chart(blocks: list[dict], page_reports: list[dict],
                                    round(_mm(blk["y_px"] + bottom, dpi), 2)])
             out.append(entry)
     return out
+
+
+def _strips_in_order(strips: list[dict], blocks: list[dict], tiff_w_mm: float, tiff_h_mm: float) -> bool:
+    """The strips of each block follow one another top to bottom, the blocks keep printtarg's
+    order (left to right, then down), and every strip lies inside its block and the chart."""
+    by_block = {b["page"]: b for b in blocks}
+    seen, last_block = {}, 0
+    for st in strips:
+        b = by_block.get(st["block"])
+        if b is None or st["block"] < last_block:
+            return False
+        last_block = st["block"]
+        y0, y1 = st["y_mm"]
+        x0, x1 = st["x_mm"]
+        if y0 < seen.get(st["block"], -1.0):
+            return False
+        seen[st["block"]] = y0
+        if (y0 < b["y_mm"] - 0.5 or y1 > b["y_mm"] + b["h_mm"] + 0.5
+                or x0 < b.get("x_mm", 0.0) - 0.5 or x1 > b.get("x_mm", 0.0) + b.get("w_mm", tiff_w_mm) + 0.5
+                or y0 < 0 or x0 < 0 or y1 > tiff_h_mm + 0.5 or x1 > tiff_w_mm + 0.5):
+            return False
+    return True
 
 
 def write_preview(tiff_path: Path, out_png: Path, max_width: int = 1200) -> None:
@@ -1211,6 +1315,7 @@ class PrinttargChartResult:
     tiff_h_mm: float
     roll_layout: str = ROLL_LAYOUT_TRANSVERSE
     warnings: list = field(default_factory=list)
+    columns: int = 1                       # pages side by side across the roll
 
 
 def printable_width_mm(media_key: str) -> float:
@@ -1230,14 +1335,16 @@ def _public(report: dict) -> dict:
 def _plan_transverse(exe: str, probe_dir: Path, ti1: Path, *, instrument: str, page_h: float,
                      unlimited: bool, seed: int, nominal_w: float, max_page_length_mm: int,
                      sheet_limits: Optional[dict], timeout: float, patch_scale: float,
-                     high_density: bool) -> tuple[dict, _LayoutProber]:
-    """The transverse plan (page width, pages, strips per page) from printtarg's own probes,
-    with the chart's layout options. Shared by the generator and the estimate."""
+                     high_density: bool, columns: int = 1) -> tuple[dict, _LayoutProber]:
+    """The transverse plan (page width, pages, strips per page, columns) from printtarg's own
+    probes, with the chart's layout options. Shared by the generator and the estimate."""
     prober = _LayoutProber(exe, probe_dir, ti1, instrument=instrument, page_h_mm=page_h,
                            unlimited_strip=unlimited, random_start=seed, margin_in_tiff=True,
                            timeout=timeout, patch_scale=patch_scale, high_density=high_density)
     plan = plan_transverse_pages(prober, min(int(round(nominal_w)), int(max_page_length_mm)),
-                                 max_page_mm=int(max_page_length_mm))
+                                 max_page_mm=int(max_page_length_mm), columns=columns)
+    plan.setdefault("columns", 1)
+    plan["columns_available"] = int(columns)
     if sheet_limits is not None and plan["pages"] != 1:
         raise PrinttargChartError(
             "too_many_strips_for_sheet",
@@ -1282,11 +1389,13 @@ def estimate_printtarg_layout(*, instrument: str, media_key: str, n_patches: Opt
                               patch_scale: Optional[float] = None, high_density: bool = False,
                               printtarg_path: str = "printtarg",
                               max_page_length_mm: int = MAX_PAGE_LENGTH_MM,
-                              timeout: float = PRINTTARG_TIMEOUT_S) -> dict:
+                              timeout: float = PRINTTARG_TIMEOUT_S,
+                              side_by_side: Optional[bool] = None) -> dict:
     """What orchestrate_printtarg_chart would lay out, BEFORE any TIFF: the same preset, the
     same printtarg options and the same transverse plan, from printtarg layout probes
     (PostScript, in a throw-away folder). From the user's .ti1 when given, else from a count.
-    Returns strips, blocks, chart size and roll consumed; nothing is kept on disk."""
+    Returns strips, blocks (columns side by side, rows of them), chart size and roll consumed;
+    nothing is kept on disk."""
     import tempfile
     from .argyll import ArgyllNotFound, resolve_argyll_binary
 
@@ -1307,6 +1416,7 @@ def estimate_printtarg_layout(*, instrument: str, media_key: str, n_patches: Opt
     if preset.page_h_mm > printable_w:
         raise PrinttargChartError("page_too_wide",
                                   f"{preset.page_h_mm:.1f} mm > printable {printable_w:.1f} mm")
+    columns = layout_columns(instrument, media_key, side_by_side)
     try:
         exe = resolve_argyll_binary(printtarg_path)
     except ArgyllNotFound as e:
@@ -1325,9 +1435,11 @@ def estimate_printtarg_layout(*, instrument: str, media_key: str, n_patches: Opt
             exe, work, ti1, instrument=instrument, page_h=preset.page_h_mm,
             unlimited=preset.unlimited_strip, seed=1, nominal_w=preset.page_w_mm,
             max_page_length_mm=max_page_length_mm, sheet_limits=limits, timeout=timeout,
-            patch_scale=scale, high_density=hd)
+            patch_scale=scale, high_density=hd, columns=columns)
     margins = _margins(media_key)
-    chart_h = plan["pages"] * plan["page_w_mm"]           # blocks stacked without a gap
+    cols = plan["columns"]
+    grid_rows = math.ceil(plan["pages"] / cols)
+    chart_h = grid_rows * plan["page_w_mm"]               # blocks touching, rows of columns
     if sheet and chart_h > limits["max_h_mm"]:
         raise PrinttargChartError("too_many_strips_for_sheet",
                                   f"{chart_h:.1f} mm > {limits['max_h_mm']:.1f} mm on the sheet")
@@ -1337,8 +1449,9 @@ def estimate_printtarg_layout(*, instrument: str, media_key: str, n_patches: Opt
         "patch_scale": scale, "high_density": hd,
         "patches_per_strip": prober.steps_in_pass, "total_strips": plan["strips_total"],
         "n_pages": plan["pages"], "strips_per_page": plan["strips_per_page"],
+        "columns": cols, "grid_rows": grid_rows, "side_by_side_offered": preset.side_by_side,
         "strip_length_mm": preset.page_h_mm,
-        "chart_w_mm": preset.page_h_mm, "chart_h_mm": round(chart_h, 1),
+        "chart_w_mm": cols * preset.page_h_mm, "chart_h_mm": round(chart_h, 1),
         "roll_length_mm": None if sheet else round(chart_h + margins["top"] + margins["bottom"], 1),
         "patch_geometry": patch_geometry(instrument, scale, hd),
         "probes": len(prober.log),
@@ -1368,6 +1481,7 @@ def orchestrate_printtarg_chart(
     timeout: float = PRINTTARG_TIMEOUT_S,
     patch_scale: Optional[float] = None,
     high_density: bool = False,
+    side_by_side: Optional[bool] = None,
 ) -> PrinttargChartResult:
     """Generate an external-instrument chart (printtarg + composed TIFF + chart.json).
 
@@ -1410,6 +1524,11 @@ def orchestrate_printtarg_chart(
     if across_mm > printable_w:
         raise PrinttargChartError("page_too_wide",
                                   f"{across_mm:.1f} mm > printable {printable_w:.1f} mm")
+    # Pages side by side across the roll (transverse only): as many as the printable width
+    # takes, each a whole printtarg page (it can be cut out and read on its own).
+    if not transverse and side_by_side:
+        raise PrinttargChartError("side_by_side_unsupported", "pages side by side need the transverse layout")
+    columns = layout_columns(instrument, media_key, side_by_side, page_h_mm=page_h) if transverse else 1
 
     ti1_path = Path(ti1_path)
     ti1_patches = read_ti1_patches(ti1_path)
@@ -1448,7 +1567,7 @@ def orchestrate_printtarg_chart(
                 exe, probe_dir, work / f"{base}.ti1", instrument=instrument, page_h=page_h,
                 unlimited=unlimited, seed=seed, nominal_w=nominal_w,
                 max_page_length_mm=max_page_length_mm, sheet_limits=limits, timeout=timeout,
-                patch_scale=scale, high_density=hd)
+                patch_scale=scale, high_density=hd, columns=columns)
             page_w = float(layout_search["page_w_mm"])
             shutil.rmtree(probe_dir)
 
@@ -1507,13 +1626,18 @@ def orchestrate_printtarg_chart(
         gap_px = 0 if transverse else math.ceil(_px(2 * PRINTTARG_MARGIN_MM, dpi) - 1e-9)
         icc_bytes = ref_icc.read_bytes()
         tiff_path = chart_dir / "chart.tif"
+        cols = layout_search["columns"] if transverse else 1
         stacked = stack_pages(pages, tiff_path, dpi=dpi, gap_px=gap_px, icc_bytes=icc_bytes,
-                              rotation=rot)
+                              rotation=rot, columns=cols)
         blocks = [{"page": i + 1, "file": f"printtarg/{pg.name}", "rotation": rot,
+                   "column": i % stacked["columns"] + 1, "row": i // stacked["columns"] + 1,
+                   "strip_labels": per_page[i]["strip_labels"],
+                   "x_px": x0, "w_px": w, "x_mm": round(_mm(x0, dpi), 3), "w_mm": round(_mm(w, dpi), 3),
                    "y_px": y0, "h_px": h, "y_mm": round(_mm(y0, dpi), 3),
                    "h_mm": round(_mm(h, dpi), 3)}
-                  for i, (pg, y0, h) in enumerate(zip(pages, stacked["offsets_px"],
-                                                      stacked["block_heights_px"]))]
+                  for i, (pg, x0, w, y0, h) in enumerate(zip(
+                      pages, stacked["x_offsets_px"], stacked["block_widths_px"],
+                      stacked["offsets_px"], stacked["block_heights_px"]))]
         tiff_w_mm = _mm(stacked["width_px"], dpi)
         tiff_h_mm = _mm(stacked["height_px"], dpi)
         if tiff_w_mm > printable_w:
@@ -1533,11 +1657,7 @@ def orchestrate_printtarg_chart(
             raise PrinttargChartError("stack_verify_failed", "patches lost in composition")
         strips = strips_in_chart(blocks, reports, pages_labels,
                                  page_h_px=[m["height_px"] for m in metas], dpi=dpi)
-        ys = [st["y_mm"][0] for st in strips]
-        if transverse and (ys != sorted(ys) or ys[0] < 0
-                           or max(st["y_mm"][1] for st in strips) > tiff_h_mm + 0.5
-                           or min(st["x_mm"][0] for st in strips) < 0
-                           or max(st["x_mm"][1] for st in strips) > tiff_w_mm + 0.5):
+        if transverse and not _strips_in_order(strips, blocks, tiff_w_mm, tiff_h_mm):
             raise PrinttargChartError("strip_geometry_unexpected", "strips out of order or bounds")
 
         preview = chart_dir / "chart_preview.png"
@@ -1550,6 +1670,9 @@ def orchestrate_printtarg_chart(
         if located < len(ti1_patches):
             warnings.append(f"{len(ti1_patches) - located} patch(es) not located from pixels "
                             "(duplicate or white RGB); their place is printtarg's.")
+        columns_out = [{"column": b["column"], "row": b["row"], "page": b["page"],
+                        "strip_labels": b["strip_labels"], "x_mm": b["x_mm"], "w_mm": b["w_mm"]}
+                       for b in blocks]
         descriptor = {
             "schema_version": SCHEMA_VERSION,
             "chart_id": chart_id,
@@ -1614,6 +1737,11 @@ def orchestrate_printtarg_chart(
                 "strip_order": "top_to_bottom" if transverse else "left_to_right",
                 "patch_1_side": strips[0]["patch_1_side"],
                 "gap_px": gap_px, "gap_mm": round(_mm(gap_px, dpi), 3),
+                # pages side by side: each column is one whole printtarg page (its own margins,
+                # label, lead-in and run-off), read in label order, left to right, then down
+                "columns": stacked["columns"], "grid_rows": math.ceil(len(blocks) / stacked["columns"]),
+                "column_order": "left_to_right", "column_gap_mm": 0.0,
+                "column_list": columns_out,
                 "blocks": blocks,
             },
             "strips": strips,
@@ -1653,4 +1781,4 @@ def orchestrate_printtarg_chart(
         tiff_path=str(tiff_path), n_patches=len(ti1_patches), n_pages=ti2.n_pages,
         steps_in_pass=ti2.steps_in_pass, total_strips=ti2.total_strips,
         tiff_w_mm=tiff_w_mm, tiff_h_mm=tiff_h_mm, roll_layout=roll_layout,
-        warnings=warnings)
+        warnings=warnings, columns=stacked["columns"])

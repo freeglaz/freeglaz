@@ -165,7 +165,7 @@ def test_the_interface_context_and_summary(lab):
     ctx = s["context"]
     assert (s["state"], s["actions"], s["last_session"]) == ("none", ["create"], None)
     assert (ctx["model"], ctx["filter_options"], ctx["filter_required"]) == ("colormunki", [], False)
-    assert ctx["chart"] == {"patch_count": 130, "n_strips": 5}
+    assert ctx["chart"] == {"patch_count": 130, "n_strips": 5, "map": None}   # no strip positions recorded
     assert ctx["engine"] == {"ok": False, "code": "engine_missing"}
     assert ctx["presence"]["status"] == "present" and ctx["lock_scope"] == "user"
     lab.engine(button_ms=20)

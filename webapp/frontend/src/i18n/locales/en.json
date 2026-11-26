@@ -2014,7 +2014,10 @@
       "patches_value": "{{l}} × {{w}} mm (long × wide, measured on the chart)",
       "option_high_density": "high density, strips shifted by {{s}} mm",
       "option_scale": "size {{pct}} %",
-      "not_read_yet": "not yet read with the instrument"
+      "not_read_yet": "not yet read with the instrument",
+      "columns": "Columns",
+      "columns_value_one": "{{count}} column: {{list}}",
+      "columns_value_other": "{{count}} columns side by side, read left to right: {{list}} (each can be cut out and read on its own)"
     },
     "side": {
       "right": "right",
@@ -2116,11 +2119,19 @@
       "loading": "printtarg is computing…",
       "value_roll": "{{patches}} patches: {{strips}} strips of {{per}}, {{blocks}} block(s), {{w}} × {{h}} mm, about {{roll}} mm of roll.",
       "value_sheet": "{{patches}} patches: {{strips}} strips of {{per}}, {{w}} × {{h}} mm on the sheet.",
-      "needs_count": "Give the number of patches (-f N) to estimate the paper before creating the chart."
+      "needs_count": "Give the number of patches (-f N) to estimate the paper before creating the chart.",
+      "value_roll_columns": "{{patches}} patches: {{strips}} strips of {{per}}, in {{cols}} columns side by side, {{w}} × {{h}} mm, about {{roll}} mm of roll."
     },
     "validation_media": {
       "a4": "A4",
       "roll24": "24\" roll"
+    },
+    "columns": {
+      "label": "Layout on the roll",
+      "side_by_side": "{{count}} columns side by side",
+      "one": "One column",
+      "side_by_side_desc": "printtarg's pages are laid side by side across the roll, unchanged: same patches, same strips, same .ti2, same reading order (left column first). Each column is a whole page with its margins and letters: it can be cut out and read on its own.",
+      "one_desc": "printtarg's pages are laid one after the other along the roll, as before columns: more roll, one strip of paper."
     }
   },
   "external_measure": {
@@ -2260,7 +2271,13 @@
         "current": "expected",
         "acquired": "read, saving",
         "pending": "to read"
-      }
+      },
+      "column": "Column {{column}}",
+      "column_short": "{{column}}",
+      "in_column_one": "column {{column}}",
+      "in_column_other": "column {{column}} of {{count}}",
+      "locator": "On the chart",
+      "locator_current": "Strip {{pass}}, column {{column}}"
     },
     "warning": {
       "misread": "Misread ({{reason}}).",

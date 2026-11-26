@@ -95,6 +95,27 @@ export function stripMap(snap) {
   }));
 }
 
+/** Where the strips lie on the printed chart (the generator's figures), for the locator and
+ *  the columns: {w, h, columns, columnList, strips: [{label, column, x: [x0, x1], y: [y0, y1], status}]}
+ *  or null when the chart records none. Statuses are stripMap's. */
+export function chartLocator(snap) {
+  const map = snap?.context?.chart?.map;
+  if (!map || !Array.isArray(map.strips) || !map.strips.length || !(map.w_mm > 0) || !(map.h_mm > 0)) return null;
+  const status = new Map(stripMap(snap).map((c) => [c.label, c.status]));
+  return {
+    w: map.w_mm, h: map.h_mm, columns: map.columns || 1, columnList: map.column_list || [],
+    strips: map.strips.map((s) => ({ label: s.label, column: s.column || 1, x: s.x_mm, y: s.y_mm,
+                                     status: status.get(s.label) || 'pending' })),
+  };
+}
+
+/** The column of a strip on a chart whose pages stand side by side, or null (one column). */
+export function stripColumn(snap, label) {
+  const loc = chartLocator(snap);
+  if (!loc || loc.columns < 2 || label == null) return null;
+  return loc.strips.find((s) => s.label === label)?.column ?? null;
+}
+
 // Problems shown as a banner. Every message says how many strips stay saved.
 const RUN_ERRORS = ['instrument_lost', 'output_flood', 'engine_spinning', 'engine_timeout', 'counts_diverge',
   'engine_not_checkpointing', 'instrument_not_spectral', 'instrument_unit_changed', 'start_failed', 'fatal',

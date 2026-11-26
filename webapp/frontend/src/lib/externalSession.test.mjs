@@ -5,7 +5,7 @@
 import {
   STEPS, allowed, canCreate, commandBody, conditionChoices, createPresenceWatch, createSnapshotReader, durability,
   isStale, newer, presenceState, problem, progress, promptView, publishChecks, recentEvents, startBlock, stepOf,
-  stripMap, watchesPresence,
+  stripMap, watchesPresence, chartLocator, stripColumn,
 } from './externalSession.js';
 
 let pass = 0, fail = 0;
@@ -73,6 +73,29 @@ assert(m.length === 77 && m.filter((c) => c.status === 'saved').length === 30, '
 assert(m.find((c) => c.label === 'AE').status === 'current', 'the strip chartread asks for is current');
 const m2 = stripMap(snap({ state: 'saving', running: true, acquired_not_saved: 'AE', pass: 'AE' }));
 assert(m2.find((c) => c.label === 'AE').status === 'acquired', 'read but not saved yet: acquired');
+
+console.log('Test 6b — where the strips lie: pages side by side across the roll');
+{
+  const labels = ['A', 'B', 'C', 'D'];
+  const twoCols = (over = {}) => ({
+    seq: 3, state: 'ready', running: true, actions: [], prompt: { kind: 'ready', pass: 'C' },
+    session: { pass_labels: labels, passes: ['A', 'B'], passes_saved: 2 },
+    context: { chart: { map: {
+      w_mm: 530, h_mm: 30, columns: 2,
+      column_list: [{ column: 1, row: 1, strip_labels: ['A', 'B'], x_mm: 0, w_mm: 265 },
+                    { column: 2, row: 1, strip_labels: ['C', 'D'], x_mm: 265, w_mm: 265 }],
+      strips: labels.map((l, i) => ({ label: l, column: i < 2 ? 1 : 2, x_mm: i < 2 ? [11, 241] : [276, 506],
+                                      y_mm: [6 + 8 * (i % 2), 14 + 8 * (i % 2)] })),
+    } } }, ...over });
+  const loc = chartLocator(twoCols());
+  assert(loc.columns === 2 && loc.strips.length === 4 && loc.w === 530, 'the generator\'s map, as is');
+  assert(loc.strips.map((s) => s.status).join() === 'saved,saved,current,pending', 'statuses are the strip map\'s');
+  assert(stripColumn(twoCols(), 'C') === 2 && stripColumn(twoCols(), 'A') === 1, 'the column of a strip');
+  const oneCol = twoCols();
+  oneCol.context.chart.map.columns = 1;
+  assert(stripColumn(oneCol, 'C') === null, 'one column: no column to name');
+  assert(chartLocator(snap()) === null && stripColumn(snap(), 'A') === null, 'a chart without positions: nothing');
+}
 
 console.log('Test 7 — problems always come with the saved counts');
 const lost = problem(snap({ state: 'stopping', running: true, error: { kind: 'instrument_lost' } }));

@@ -232,6 +232,60 @@ def test_brighteners_are_compensated_only_from_an_m0_reading_under_a_uv_lamp():
     assert ps.fwa_gate([_ident("i1pro3", argv=("chartread", "-F", "u", "c"), flt="UVCUT")])["reason"] == "condition_not_m0"
 
 
+def _scan_folder(tmp_path, chart_id, model, units):
+    """A chart whose scans were read with ``model``; ``units`` = {scan name: unit fingerprint,
+    None for a record without one, or "no record" for a hand-dropped ti3}."""
+    from lib.z9_client import build_inputs as bi
+    d = tmp_path / chart_id / "measurements"
+    d.mkdir(parents=True)
+    for name, unit in units.items():
+        data = _ti3(mi.INSTRUMENT_MODELS[model].reported_names[0])
+        (d / name).write_bytes(data)
+        if unit != "no record":
+            mi.record_path(d / name).write_text(json.dumps({
+                "schema": mi.RECORD_SCHEMA, "schema_version": 1,
+                "ti3": {"name": name, "sha256": hashlib.sha256(data).hexdigest()}, "method": "external",
+                "instrument": {"model": model, "serial": None, "unit_fingerprint": unit},
+                "acquisition": {"tool": "chartread", "argv": ["chartread-fgK", "-v", "-K", "c"]},
+                "chart": {"chart_id": chart_id}, "raw_files": []}), encoding="utf-8")
+    return bi.ChartSnapshot(chart_id=chart_id, chart_dir=d.parent, raw_scans=tuple(sorted(units)),
+                            roles={}, rejected={})
+
+
+@pytest.mark.parametrize("model", ["i1pro2", "i1pro"])
+@pytest.mark.parametrize("units, code, difference", [
+    ({"a.ti3": "aaaaaaaaaaaaaaaa", "b.ti3": "aaaaaaaaaaaaaaaa"}, None, None),
+    ({"a.ti3": "aaaaaaaaaaaaaaaa", "b.ti3": "bbbbbbbbbbbbbbbb"}, "measurement_identity_incompatible", "unit_differs"),
+    ({"a.ti3": "aaaaaaaaaaaaaaaa", "b.ti3": None}, "measurement_identity_insufficient", "unit_unknown"),
+    ({"a.ti3": "aaaaaaaaaaaaaaaa", "b.ti3": "no record"}, "measurement_identity_insufficient", "unit_unknown"),
+    ({"a.ti3": "no record", "b.ti3": "no record"}, "measurement_identity_insufficient", "unit_unknown"),
+])
+def test_an_average_needs_the_same_known_unit(tmp_path, model, units, code, difference):
+    """The build itself (plan_inputs), not only the rule: an unknown unit is never averaged with
+    a known one, nor two unknown units together, since their UV filters may differ."""
+    from lib.z9_client import build_inputs as bi
+    snap = _scan_folder(tmp_path, "CHT-A", model, units)
+    request = bi.BuildRequest(base="average")
+    if code is None:
+        assert bi.plan_inputs(snap, [], request).identity_decision.compatible
+        return
+    with pytest.raises(bi.MeasurementIdentityError) as e:
+        bi.plan_inputs(snap, [], request)
+    assert e.value.code == code
+    assert {d.code for _, _, c in e.value.decision.conflicts for d in c.differences} == {difference}
+
+
+@pytest.mark.parametrize("model", ["i1pro2", "i1pro"])
+def test_another_chart_of_an_unknown_unit_is_not_combined(tmp_path, model):
+    from lib.z9_client import build_inputs as bi
+    cur = _scan_folder(tmp_path, "CHT-A", model, {"a.ti3": "aaaaaaaaaaaaaaaa"})
+    extra = _scan_folder(tmp_path, "CHT-B", model, {"x.ti3": "no record"})
+    with pytest.raises(bi.MeasurementIdentityError) as e:
+        bi.plan_inputs(cur, [extra], bi.BuildRequest(base="last"))
+    assert e.value.code == "measurement_identity_insufficient"
+    assert "remove_extra_chart" in e.value.remedies
+
+
 # ─── USB presence (never opened) ────────────────────────────────────────────
 def _dev(vid, pid):
     return U.UsbDevice(vid, pid, "1-1")

@@ -206,6 +206,11 @@ async def start_print(
     state = store.create(job_id, body.file_id, body.params)
     timing = getattr(request.app.state, "mock_timing", None)
     use_mock = getattr(request.app.state, "use_mock_print", False) or z9 is None
+    control = None
+    if not use_mock:
+        from lib.z9_client.printing import PrintControl
+        control = PrintControl()
+        store.attach_control(job_id, control)
 
     async def _runner() -> None:
         try:
@@ -221,6 +226,7 @@ async def start_print(
                     sink=lambda e: store.publish(job_id, e),
                     z9=z9,
                     capabilities_cache=request.app.state.capabilities_cache,
+                    control=control,
                 )
         except asyncio.CancelledError:
             current = store.get(job_id)
@@ -266,19 +272,25 @@ def cancel_print_job(
 ) -> dict:
     """Cancel a running job on the webapp worker side.
 
-    Three branches depending on the worker state and the Z9 activity:
+    Branches depending on the worker state and the Z9 activity:
 
-    1. **Non-terminal worker** (PREPARING / PREFLIGHT / RENDERING / SENDING):
-       ``Task.cancel()`` — the worker receives ``CancelledError`` and publishes
-       a CANCELLED ``JobEvent`` via its ``_runner`` handler. On the Z9 side:
-       if we are before the PRN is sent, nothing has left the machine. If we
-       are during the send, the ``nc 9100`` is interrupted and the Z9 may
-       show a partial job (rare case — the send takes a few seconds).
+    1. **Non-terminal real worker, before transmission**: the job's
+       ``PrintControl`` accepts the cancellation; the worker thread stops at its
+       next check, nothing reaches the printer, and the worker publishes
+       ``CANCELLED`` once it has actually stopped. 202 ``cancelling``.
+
+    1b. **Non-terminal real worker, transmission begun**: ``PrintControl``
+       refuses (the check and the start of transmission share one lock, so there is
+       no race). 409 ``transmission_in_progress``: the job is not interrupted, it
+       is never resent, and once the Z9 has it, it is cancelled from the job queue
+       or the front panel. Never reported as cancelled while it is being sent.
+
+    1c. **Mock worker** (no control): ``Task.cancel()`` as before.
 
     2. **Worker finished DONE** (PRN sent) **but Z9 active** (Processing
-       / Drying / etc.): no way to cancel remotely without investigating a
-       LEDM endpoint (cf. bug B6 in the roadmap). We respond 409 with a
-       clear UX message inviting the user to use the Z9 front panel.
+       / Drying / etc.): 409 ``post_send_no_remote_cancel``, inviting the user to
+       cancel it from the job queue (``/api/jobs/{uuid}/cancel``) or the front
+       panel.
 
     3. **Everything terminal and Z9 idle** (already cancelled / failed /
        done idle): silent 200, the UI can clean up its jobId.
@@ -305,10 +317,9 @@ def cancel_print_job(
                 detail={
                     "code": "post_send_no_remote_cancel",
                     "message": (
-                        "The print is in progress on the Z9. "
-                        "Cancel it from the printer front panel. "
-                        "(Remote cancel via LEDM is not yet "
-                        "implemented in freeglaz — cf. bug B6.)"
+                        "The Z9 has received the print and is working on it. "
+                        "Cancel it from the job queue or from the printer "
+                        "front panel."
                     ),
                     "z9_activity": activity,
                 },
@@ -316,8 +327,26 @@ def cancel_print_job(
         # Case 3 — everything is already quiet, silent OK
         return {"ok": True, "already_terminal": True, "status": state.status.value}
 
-    # Case 1 — non-terminal worker, we cancel the task. The CANCELLED event
-    # will be published asynchronously by the _runner handler.
+    control = store.get_control(job_id)
+    if control is not None:
+        if control.cancel():
+            # Case 1 — accepted before transmission: the worker publishes
+            # CANCELLED when its thread has stopped. Nothing is sent.
+            return {"ok": True, "status": "cancelling"}
+        # Case 1b — transmission has begun: refuse, never claim a cancellation.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "transmission_in_progress",
+                "message": (
+                    "The job is being sent to the Z9 and can no longer be cancelled "
+                    "from here. It will not be resent. Once the Z9 has received it, "
+                    "cancel it from the job queue or from the printer front panel."
+                ),
+            },
+        )
+    # Case 1c — mock worker: cancel the task. The CANCELLED event is published
+    # asynchronously by the _runner handler.
     cancelled = store.cancel_job(job_id)
     return {"ok": cancelled, "status": "cancelling"}
 

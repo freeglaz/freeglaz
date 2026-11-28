@@ -195,7 +195,7 @@
     "toast_error": "L'impression a échoué",
     "toast_error_generic": "L'imprimante a signalé une erreur sans détail supplémentaire.",
     "modal_cancel_title": "Annuler ce tirage ?",
-    "modal_cancel_message": "Le worker webapp sera interrompu. Si le PRN a déjà été envoyé à la Z9, l'impression peut continuer côté machine — utilisez alors le panneau front pour annuler.",
+    "modal_cancel_message": "Avant l'envoi, le tirage est annulé et rien ne part vers la Z9. Une fois l'envoi commencé, freeglaz ne peut plus l'annuler (il n'est jamais renvoyé) : annulez-le depuis la file d'attente ou le panneau de l'imprimante.",
     "modal_cancel_confirm": "Annuler le tirage",
     "modal_cancel_keep": "Continuer",
     "modal_print_confirm_title": "Lancer l'impression ?",

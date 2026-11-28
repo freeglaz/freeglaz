@@ -57,6 +57,7 @@ import os
 import re
 import socket
 import subprocess
+import threading
 import uuid
 import zlib
 from dataclasses import dataclass, field
@@ -613,6 +614,52 @@ class PrintJob:
             )
 
 
+CANCELLED_BEFORE_SEND = "Print cancelled before sending: nothing was sent to the printer"
+
+
+class PrintControl:
+    """Cooperative cancellation of one print, shared by the worker and the cancel request.
+
+    Until ``begin_transmission()``, ``cancel()`` is accepted: the pipeline stops at its
+    next check and no byte reaches the printer. ``begin_transmission()`` is the point of
+    no return, taken under the same lock as ``cancel()``: once it has succeeded,
+    ``cancel()`` is refused, so a cancellation is never reported as successful while the
+    job is being sent. A job is never resent automatically.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._transmitting = False
+
+    def cancel(self) -> bool:
+        """Request cancellation. False when the transmission has already begun."""
+        with self._lock:
+            if self._transmitting:
+                return False
+            self._cancelled = True
+            return True
+
+    def is_set(self) -> bool:
+        """True once a cancellation has been accepted."""
+        return self._cancelled
+
+    @property
+    def transmitting(self) -> bool:
+        return self._transmitting
+
+    def check(self) -> None:
+        if self._cancelled:
+            raise Z9PrintCancelled(CANCELLED_BEFORE_SEND)
+
+    def begin_transmission(self) -> None:
+        """Atomically pass the point of no return, or raise if cancelled before it."""
+        with self._lock:
+            if self._cancelled:
+                raise Z9PrintCancelled(CANCELLED_BEFORE_SEND)
+            self._transmitting = True
+
+
 @dataclass
 class PrintResult:
     """Result of a send to the Z9."""
@@ -953,15 +1000,19 @@ class PrintOps:
              work_dir: Optional[Union[str, Path]] = None,
              on_progress: Optional[Callable[[str, dict], None]] = None,
              skip_preflight: bool = False,
-             cancel_event=None) -> PrintResult:
+             control: Optional[PrintControl] = None) -> PrintResult:
         """
         Full pipeline: validate -> PDF/X-4 -> preflight -> PRN -> 9100.
 
         With ``job.pdl == "PCL3GUI"`` (experimental): validate -> raster PRN (streamed
         to disk) -> decoding check -> 9100, stages "validate", "raster", "raster_check",
-        "send", "sending", "done". ``cancel_event`` (a ``threading.Event``) stops that
-        path before transmission; once the first byte is sent, the job is not
-        interrupted and never resent automatically. The PDF path ignores it.
+        "send", "sending", "done".
+
+        ``control`` (a ``PrintControl``) makes the job cancellable until transmission,
+        on both paths: a cancelled job raises ``Z9PrintCancelled`` at the next stage
+        boundary (inside the raster loops for PCL3GUI), sends nothing and removes the
+        files this run wrote. Transmission starts with ``control.begin_transmission()``;
+        from then on the job is neither interrupted nor ever resent automatically.
 
         :param job: PrintJob (validated automatically at the start)
         :param work_dir: directory for intermediate PDF/PRN. If None, uses
@@ -1001,28 +1052,46 @@ class PrintOps:
         prn_path = work_dir / f"{base}.prn"
 
         if job.pdl == PDL_PCL3GUI:
-            return self._send_pcl3gui(job, prn_path, progress, result, start, cancel_event)
+            return self._send_pcl3gui(job, prn_path, progress, result, start, control)
 
-        # 1. PDF/X-4 (unless the user provided an already-built PDF)
-        if job.tiff_path:
-            progress("pdf", output=pdf_path)
-            self.build_pdfx4(job, pdf_path)
-        else:
-            pdf_path = Path(job.pdf_path)
+        def checkpoint():
+            if control is not None:
+                control.check()
 
-        result.pdf_path = pdf_path
+        try:
+            checkpoint()
+            # 1. PDF/X-4 (unless the user provided an already-built PDF)
+            if job.tiff_path:
+                progress("pdf", output=pdf_path)
+                self.build_pdfx4(job, pdf_path)
+            else:
+                pdf_path = Path(job.pdf_path)
 
-        # 2. Preflight (unless explicitly skipped)
-        if not skip_preflight:
-            progress("preflight", pdf=pdf_path)
-            report = self.preflight_or_raise(pdf_path)
-            result.preflight = report
+            result.pdf_path = pdf_path
 
-        # 3. PRN
-        progress("prn", pdf=pdf_path, output=prn_path)
-        self.build_prn(job, pdf_path, prn_path)
-        result.prn_path = prn_path
-        result.prn_size_bytes = prn_path.stat().st_size
+            # 2. Preflight (unless explicitly skipped)
+            checkpoint()
+            if not skip_preflight:
+                progress("preflight", pdf=pdf_path)
+                report = self.preflight_or_raise(pdf_path)
+                result.preflight = report
+
+            # 3. PRN
+            checkpoint()
+            progress("prn", pdf=pdf_path, output=prn_path)
+            self.build_prn(job, pdf_path, prn_path)
+            result.prn_path = prn_path
+            result.prn_size_bytes = prn_path.stat().st_size
+
+            # Point of no return: after this, a cancel request is refused.
+            if control is not None:
+                control.begin_transmission()
+        except Z9PrintCancelled:
+            # Remove what this run wrote, never a PDF the user provided.
+            if job.tiff_path:
+                Path(pdf_path).unlink(missing_ok=True)
+            prn_path.unlink(missing_ok=True)
+            raise
 
         # 4. Send
         progress("send", prn=prn_path, host=self._client.host)
@@ -1035,7 +1104,7 @@ class PrintOps:
         return result
 
     def _send_pcl3gui(self, job: PrintJob, prn_path: Path, progress, result: PrintResult,
-                      start: float, cancel_event) -> PrintResult:
+                      start: float, control: Optional[PrintControl]) -> PrintResult:
         """PCL3GUI branch of ``send``: streamed raster PRN, decoding check, transmission."""
         import time
         from . import pcl3gui
@@ -1049,7 +1118,7 @@ class PrintOps:
             job_uuid=ident["job_uuid"],
             job_name=f"{ident['job_filename']} PCL3GUI (1 page) - freeglaz",
             on_progress=lambda d, t: progress("raster", output=prn_path, done=d, total=t),
-            cancel=cancel_event,
+            cancel=control,
         )
         result.prn_path = prn_path
         result.prn_size_bytes = build.size
@@ -1057,12 +1126,17 @@ class PrintOps:
         # Safety check in place of the PDF preflight: the PRN must decode back to
         # exactly the rows that were encoded, under the expected header.
         progress("raster_check", prn=prn_path)
-        pcl3gui.verify_prn(
-            build, cancel=cancel_event,
-            on_progress=lambda d, t: progress("raster_check", prn=prn_path, done=d, total=t),
-        )
-        if cancel_event is not None and cancel_event.is_set():
-            raise Z9PrintCancelled("Print cancelled before sending: nothing was sent to the printer")
+        try:
+            pcl3gui.verify_prn(
+                build, cancel=control,
+                on_progress=lambda d, t: progress("raster_check", prn=prn_path, done=d, total=t),
+            )
+            # Point of no return: after this, a cancel request is refused.
+            if control is not None:
+                control.begin_transmission()
+        except Z9PrintCancelled:
+            prn_path.unlink(missing_ok=True)
+            raise
 
         # From here on the job leaves the machine: no cancellation, no automatic resend.
         progress("send", prn=prn_path, host=self._client.host)

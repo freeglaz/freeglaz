@@ -91,6 +91,7 @@ ProgressFn = Callable[[int, int], None]
 
 
 def _check_cancel(cancel) -> None:
+    """``cancel``: a ``printing.PrintControl`` (or anything with ``is_set()``)."""
     if cancel is not None and cancel.is_set():
         raise Z9PrintCancelled("Print cancelled before sending: nothing was sent to the printer")
 

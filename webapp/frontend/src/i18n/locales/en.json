@@ -195,7 +195,7 @@
     "toast_error": "Print failed",
     "toast_error_generic": "The printer reported an error with no further detail.",
     "modal_cancel_title": "Cancel this job?",
-    "modal_cancel_message": "The webapp worker will be interrupted. If the PRN has already been sent to the Z9, printing may continue on the machine — use the front panel to cancel in that case.",
+    "modal_cancel_message": "Before sending, the job is cancelled and nothing reaches the Z9. Once sending has begun, freeglaz can no longer cancel it (it is never resent): cancel it from the job queue or the printer front panel.",
     "modal_cancel_confirm": "Cancel job",
     "modal_cancel_keep": "Continue",
     "modal_print_confirm_title": "Start printing?",

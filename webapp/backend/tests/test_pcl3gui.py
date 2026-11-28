@@ -25,7 +25,7 @@ from lib.z9_client import Z9Client, pcl3gui
 from lib.z9_client.exceptions import (
     Z9GeometryError, Z9PrintCancelled, Z9PrintError, Z9SendError,
 )
-from lib.z9_client.printing import PrintJob, pjl_geometry
+from lib.z9_client.printing import PrintControl, PrintJob, pjl_geometry
 
 PAPER = "0123456789ABCDEF0123456789ABCDEF"
 IDENT = dict(username="tester", timestamp="20261128000000",
@@ -431,17 +431,18 @@ def test_send_streams_the_verified_prn(tmp_path):
 def test_send_cancelled_before_transmission_sends_nothing(tmp_path):
     sink = _Sink()
     tif = write_tiff(tmp_path / "in.tif", golden_image())
-    cancel = threading.Event()
+    control = PrintControl()
 
     def on_progress(stage, data):
         if stage == "raster_check":
-            cancel.set()
+            assert control.cancel()
 
     with pytest.raises(Z9PrintCancelled):
         _ops_to(sink).send(make_job(tif, 300, 250), work_dir=tmp_path / "spool",
-                           on_progress=on_progress, cancel_event=cancel)
+                           on_progress=on_progress, control=control)
     sink.srv.close()
     assert sink.connections == 0 and not sink.data
+    assert list((tmp_path / "spool").iterdir()) == []
 
 
 def test_interrupted_transmission_is_reported_and_never_retried(tmp_path):

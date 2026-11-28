@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import ImageCms
 
+from lib.z9_client.printing import PrintControl
 from webapp.backend.tests.test_pcl3gui import golden_image, write_tiff
 
 
@@ -121,8 +122,8 @@ def _run_worker(monkeypatch, tmp_path, send, params=None, model="HP DesignJet Z9
 def test_worker_pcl3gui_spool_on_disk_progress_and_cleanup(monkeypatch, tmp_path):
     seen = {}
 
-    def send(job, on_progress=None, work_dir=None, cancel_event=None, **_):
-        seen.update(pdl=job.pdl, work_dir=Path(work_dir), cancel=cancel_event,
+    def send(job, on_progress=None, work_dir=None, control=None, **_):
+        seen.update(pdl=job.pdl, work_dir=Path(work_dir), control=control,
                     max_detail=job.max_detail)
         assert Path(work_dir).is_dir()
         on_progress("raster", {"done": 50, "total": 100})
@@ -132,7 +133,7 @@ def test_worker_pcl3gui_spool_on_disk_progress_and_cleanup(monkeypatch, tmp_path
 
     _fid, events, coro = _run_worker(monkeypatch, tmp_path, send)
     asyncio.run(coro)
-    assert seen["pdl"] == "PCL3GUI" and isinstance(seen["cancel"], threading.Event)
+    assert seen["pdl"] == "PCL3GUI" and isinstance(seen["control"], PrintControl)
     assert seen["work_dir"].parent == tmp_path / "spool"
     assert not seen["work_dir"].exists()                     # removed after the job
     progress = [(e.stage.value, e.progress) for e in events]
@@ -140,7 +141,7 @@ def test_worker_pcl3gui_spool_on_disk_progress_and_cleanup(monkeypatch, tmp_path
     assert ("sending", 95) in progress and progress[-1] == ("done", 100)
 
 
-def test_worker_pdf_path_call_unchanged(monkeypatch, tmp_path):
+def test_worker_pdf_path_gets_only_the_control(monkeypatch, tmp_path):
     seen = {}
 
     def send(job, on_progress=None, **kw):
@@ -148,7 +149,8 @@ def test_worker_pdf_path_call_unchanged(monkeypatch, tmp_path):
 
     _fid, events, coro = _run_worker(monkeypatch, tmp_path, send, params={})
     asyncio.run(coro)
-    assert seen == {"kw": {}, "pdl": "PDF"}
+    assert seen["pdl"] == "PDF" and list(seen["kw"]) == ["control"]
+    assert isinstance(seen["kw"]["control"], PrintControl)
     assert not (tmp_path / "spool").exists()
 
 
@@ -162,11 +164,11 @@ def test_worker_pcl3gui_refused_on_z9pro(monkeypatch, tmp_path):
     assert "Z9 (base model) only" in events[-1].message
 
 
-def test_worker_cancel_sets_the_thread_event(monkeypatch, tmp_path):
+def test_worker_task_cancel_cancels_the_control(monkeypatch, tmp_path):
     started, release, seen = threading.Event(), threading.Event(), {}
 
-    def send(job, on_progress=None, work_dir=None, cancel_event=None, **_):
-        seen["cancel"] = cancel_event
+    def send(job, on_progress=None, work_dir=None, control=None, **_):
+        seen["cancel"] = control
         started.set()
         release.wait(5)
 

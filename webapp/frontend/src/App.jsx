@@ -468,10 +468,10 @@ export default function App() {
     setConfirmingCancel(false);
     if (!jobId) return;
     const result = await postPrintCancel(jobId);
-    if (result.code === 'post_send_no_remote_cancel') {
-      // Backend returns 409 — the print has gone through on the Z9, nothing left to
-      // cancel remotely. Displays a clear message, keeps jobId so as not to
-      // break the UI while the Z9 is still printing.
+    if (result.code === 'post_send_no_remote_cancel' || result.code === 'transmission_in_progress') {
+      // Backend returns 409 — the job is being sent (it is never interrupted or
+      // resent) or the Z9 already has it: freeglaz can no longer cancel it locally.
+      // Displays the message, keeps jobId so the UI keeps following the job.
       setCancelNotice(result.message);
       return;
     }

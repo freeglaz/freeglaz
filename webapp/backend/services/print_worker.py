@@ -45,7 +45,6 @@ import asyncio
 import logging
 import os
 import shutil
-import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -54,9 +53,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from lib.z9_client import Z9Client, Z9Error
-from lib.z9_client.exceptions import Z9PrintError
+from lib.z9_client.exceptions import Z9PrintCancelled, Z9PrintError
 from lib.z9_client.printing import PrintJob as LibPrintJob
-from lib.z9_client.printing import fetch_resident_icc
+from lib.z9_client.printing import PrintControl, fetch_resident_icc
 
 from webapp.backend.models import JobEvent, JobStage, PrintParams
 
@@ -299,13 +298,21 @@ async def run_real_job(
     *,
     z9: Z9Client,
     capabilities_cache: dict,
+    control: Optional[PrintControl] = None,
 ) -> None:
     """Real print pipeline via ``PrintOps.send``.
 
     All Z9 exceptions (``Z9PrintError`` and family) are caught and turned
     into a ``JobStage.ERROR`` event rather than propagated: we never crash
     the server, we let the UI show the error via SSE.
+
+    ``control`` is the job's ``PrintControl``, held by the job store so that the
+    cancel route can stop the job before transmission (both print paths). A job
+    stopped that way ends with a ``CANCELLED`` event once the worker thread has
+    actually stopped, and nothing was sent.
     """
+    if control is None:
+        control = PrintControl()
     # Lazy import to avoid a services↔routes cycle at initial load.
     from webapp.backend.routes.status import build_loaded_paper
     from lib.z9_client import printer_model
@@ -359,9 +366,8 @@ async def run_real_job(
 
         job = _build_lib_job(source, params, loaded, geometry, original_filename=original_name)
 
-        send_kwargs: dict[str, Any] = {}
+        send_kwargs: dict[str, Any] = {"control": control}
         spool_dir: Optional[Path] = None
-        cancel_evt = threading.Event()
         if job.pdl == "PCL3GUI":
             # Experimental path: Z9 base on sheet only (notes 181-184). Refused with the
             # reasons spelled out, before anything is built.
@@ -376,7 +382,7 @@ async def run_real_job(
             _purge_pcl3gui_spool(root)
             spool_dir = root / uuid.uuid4().hex
             spool_dir.mkdir(parents=True, exist_ok=False)
-            send_kwargs = {"work_dir": spool_dir, "cancel_event": cancel_evt}
+            send_kwargs["work_dir"] = spool_dir
 
         # ─── Embed the live RESIDENT profile, read FRESH at the print go ──
         # freeglaz never converts values: it embeds the resident of the loaded
@@ -422,9 +428,9 @@ async def run_real_job(
                 z9.print.send, job, on_progress=on_progress, **send_kwargs,
             )
         except asyncio.CancelledError:
-            # The worker thread keeps running: tell it to stop. The PCL3GUI path stops
-            # before transmission; once sending has started it completes (never resent).
-            cancel_evt.set()
+            # Task cancelled (server shutdown): the worker thread keeps running, so tell
+            # it to stop. Refused once transmission has begun: it then completes.
+            control.cancel()
             raise
         except BaseException:
             if spool_dir is not None and captured_prn_path["path"] is None:
@@ -467,6 +473,8 @@ async def run_real_job(
             # PCL3GUI: the PRN was only needed for JobAcct5 (read above).
             shutil.rmtree(spool_dir, ignore_errors=True)
 
+    except Z9PrintCancelled as e:
+        sink(_evt(JobStage.CANCELLED, 0, str(e), data={"code": "Z9PrintCancelled"}))
     except Z9PrintError as e:
         sink(_evt(JobStage.ERROR, 0, str(e),
                   data={"code": type(e).__name__}))

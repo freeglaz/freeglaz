@@ -141,3 +141,8 @@ class Z9SendError(Z9PrintError):
     timeout, etc.).
     """
     pass
+
+
+class Z9PrintCancelled(Z9PrintError):
+    """The job was cancelled before any byte was sent to the printer."""
+    pass

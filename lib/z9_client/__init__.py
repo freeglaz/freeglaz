@@ -43,6 +43,7 @@ from .exceptions import (
     Z9GeometryError,
     Z9PreflightError,
     Z9SendError,
+    Z9PrintCancelled,
 )
 from .events import LEDMEventReader
 from .printing import PrintJob, PrintOps, PrintResult, TiffInfo
@@ -70,6 +71,7 @@ __all__ = [
     "Z9GeometryError",
     "Z9PreflightError",
     "Z9SendError",
+    "Z9PrintCancelled",
     "LEDMEventReader",
     "PrintJob",
     "PrintOps",

@@ -71,7 +71,7 @@ from tifffile import TiffFile
 
 from .exceptions import (
     Z9Error, Z9GeometryError, Z9PaperError, Z9PreflightError,
-    Z9PrintError, Z9SendError,
+    Z9PrintCancelled, Z9PrintError, Z9SendError,
 )
 from .preflight import PreflightReport, preflight_pdfx4
 
@@ -169,6 +169,13 @@ RIGHTMARGIN_PJL = 142
 # refused with "z9pro_roll" (see PrintJob.validate).
 PAGE_LAYOUT_PAPERWIDTH = "paperwidth"
 PAGE_LAYOUT_Z9PRO_ROLL = "z9pro_roll"
+
+# Page description language sent to the Z9. PDF (PDF/X-4 through APPE) is the default
+# and only validated path for every printer; PCL3GUI (8-bit raster, see pcl3gui.py) is an
+# experimental path validated on the Z9 base model, on sheets.
+PDL_PDF = "PDF"
+PDL_PCL3GUI = "PCL3GUI"
+ALLOWED_PDL = (PDL_PDF, PDL_PCL3GUI)
 ALLOWED_PAGE_LAYOUT = (PAGE_LAYOUT_PAPERWIDTH, PAGE_LAYOUT_Z9PRO_ROLL)
 
 # Default rendering intent (ignored when COLORSPACE=DEVICECALIBRATED)
@@ -447,6 +454,7 @@ class PrintJob:
     # Job
     copies: int = 1
     username: str = ""                   # PJL JobAttribute JobAcct1
+    pdl: str = PDL_PDF                   # PDF | PCL3GUI (experimental, see pcl3gui.py)
     # Original filename (uploaded by the user, before internal renaming to
     # /tmp/.../source.<ext>). Optional: if provided, it is used as-is as the
     # base of the PJL JOB NAME; otherwise build_prn falls back to
@@ -553,6 +561,11 @@ class PrintJob:
             errors.append(f"Image too small: {self.image_w_mm:.1f}×{self.image_h_mm:.1f} mm (min 10mm)")
         if self.copies < 1:
             errors.append(f"copies must be >= 1 (current: {self.copies})")
+        if self.pdl not in ALLOWED_PDL:
+            errors.append(f"invalid pdl '{self.pdl}' (expected: {ALLOWED_PDL})")
+        elif self.pdl == PDL_PCL3GUI:
+            from . import pcl3gui
+            errors.extend(pcl3gui.static_issues(self))
 
         # Geometry: offsets and overflows per the mechanical margins
         # specific to the media_source (MANUALFEED/ROLL)
@@ -841,7 +854,8 @@ class PrintOps:
     # -- Step 4: send to port 9100 -------------------------------
 
     def send_raw(self, prn_path: Union[str, Path], timeout: int = 600,
-                 port: int = 9100) -> int:
+                 port: int = 9100,
+                 on_sent: Optional[Callable[[int, int], None]] = None) -> int:
         """
         Send a raw PRN to port 9100 (JetDirect) over a plain Python socket,
         guaranteeing that EVERY byte is delivered even under Z9 backpressure.
@@ -868,6 +882,7 @@ class PrintOps:
                         (a 1.5GB job can take minutes under backpressure). This
                         is a per-operation stall guard, NOT a global cap that
                         would cut a legitimate in-progress transfer.
+        :param on_sent: optional ``callback(bytes_sent, total)`` after each chunk
         :return: 0 on success (historical contract: callers test ``rc == 0``)
         :raises Z9SendError: connection refused, incomplete transfer, or I/O error
         """
@@ -902,6 +917,8 @@ class PrintOps:
                             n = s.send(view, _MSG_NOSIGNAL)
                             view = view[n:]
                             sent += n
+                        if on_sent is not None:
+                            on_sent(sent, total)
                 if sent != total:
                     raise Z9SendError(
                         f"Incomplete transfer: {sent}/{total} bytes sent to the Z9"
@@ -928,9 +945,16 @@ class PrintOps:
     def send(self, job: PrintJob,
              work_dir: Optional[Union[str, Path]] = None,
              on_progress: Optional[Callable[[str, dict], None]] = None,
-             skip_preflight: bool = False) -> PrintResult:
+             skip_preflight: bool = False,
+             cancel_event=None) -> PrintResult:
         """
         Full pipeline: validate -> PDF/X-4 -> preflight -> PRN -> 9100.
+
+        With ``job.pdl == "PCL3GUI"`` (experimental): validate -> raster PRN (streamed
+        to disk) -> decoding check -> 9100, stages "validate", "raster", "raster_check",
+        "send", "sending", "done". ``cancel_event`` (a ``threading.Event``) stops that
+        path before transmission; once the first byte is sent, the job is not
+        interrupted and never resent automatically. The PDF path ignores it.
 
         :param job: PrintJob (validated automatically at the start)
         :param work_dir: directory for intermediate PDF/PRN. If None, uses
@@ -969,6 +993,9 @@ class PrintOps:
         pdf_path = work_dir / f"{base}.pdf"
         prn_path = work_dir / f"{base}.prn"
 
+        if job.pdl == PDL_PCL3GUI:
+            return self._send_pcl3gui(job, prn_path, progress, result, start, cancel_event)
+
         # 1. PDF/X-4 (unless the user provided an already-built PDF)
         if job.tiff_path:
             progress("pdf", output=pdf_path)
@@ -996,6 +1023,61 @@ class PrintOps:
         result.nc_returncode = rc
         result.sent = (rc == 0)
 
+        result.duration_seconds = time.time() - start
+        progress("done", result=result)
+        return result
+
+    def _send_pcl3gui(self, job: PrintJob, prn_path: Path, progress, result: PrintResult,
+                      start: float, cancel_event) -> PrintResult:
+        """PCL3GUI branch of ``send``: streamed raster PRN, decoding check, transmission."""
+        import time
+        from . import pcl3gui
+
+        g = pjl_geometry(job)
+        ident = pjl_job_identity(job)
+        progress("raster", output=prn_path)
+        build = pcl3gui.build_prn(
+            job, prn_path, g,
+            username=ident["username"], timestamp=ident["timestamp"],
+            job_uuid=ident["job_uuid"],
+            job_name=f"{ident['job_filename']} PCL3GUI (1 page) - freeglaz",
+            on_progress=lambda d, t: progress("raster", output=prn_path, done=d, total=t),
+            cancel=cancel_event,
+        )
+        result.prn_path = prn_path
+        result.prn_size_bytes = build.size
+
+        # Safety check in place of the PDF preflight: the PRN must decode back to
+        # exactly the rows that were encoded, under the expected header.
+        progress("raster_check", prn=prn_path)
+        pcl3gui.verify_prn(
+            build, cancel=cancel_event,
+            on_progress=lambda d, t: progress("raster_check", prn=prn_path, done=d, total=t),
+        )
+        if cancel_event is not None and cancel_event.is_set():
+            raise Z9PrintCancelled("Print cancelled before sending: nothing was sent to the printer")
+
+        # From here on the job leaves the machine: no cancellation, no automatic resend.
+        progress("send", prn=prn_path, host=self._client.host)
+        sent = {"n": 0}
+        tick = pcl3gui._Throttle(
+            lambda d, t: progress("sending", prn=prn_path, done=d, total=t), build.size)
+
+        def on_sent(n: int, total: int) -> None:
+            sent["n"] = n
+            tick(n)
+
+        try:
+            rc = self.send_raw(prn_path, on_sent=on_sent)
+        except Z9SendError as e:
+            if sent["n"] == 0:
+                raise Z9SendError(f"{e}. No byte of the job was sent.") from e
+            raise Z9SendError(
+                f"Transmission interrupted after {sent['n']} of {build.size} bytes ({e}). The Z9 "
+                "may have received part of the job: check its front panel before printing "
+                "again. freeglaz never resends a job automatically.") from e
+        result.nc_returncode = rc
+        result.sent = (rc == 0)
         result.duration_seconds = time.time() - start
         progress("done", result=result)
         return result

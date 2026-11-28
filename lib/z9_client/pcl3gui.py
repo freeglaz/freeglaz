@@ -1,0 +1,959 @@
+# freeglaz - open toolkit for the HP DesignJet Z9
+# Copyright (C) 2026 The freeglaz contributors
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+"""
+Experimental PCL3GUI raster print path for the HP DesignJet Z9 (base model, sheet).
+
+The default path stays PDF/X-4 (``printing.py``). This one sends the image as an
+8-bit RGB raster in PCL3GUI, compression method 12, the way HP Click does for photos,
+under the same PJL page geometry as the PDF path (``printing.pjl_geometry``).
+
+Everything streams. The TIFF is read strip by strip (or tile row by tile row), each row
+is encoded against the previous one only, and the PRN is written to disk as it goes:
+memory stays bounded by one band of the source, whatever the print size. A 90/180/270
+rotation goes through a temporary 8-bit raster file next to the PRN, written band by
+band. Before sending, the PRN is decoded back (streaming too) and the decoded rows must
+hash to exactly the rows that were encoded, under the expected PJL header.
+
+Provenance. Original code. The row compression follows the mode-10 grammar as
+documented by the hpcups driver of HPLIP (``Mode10.cpp``, BSD-3-Clause, (c) HP), with
+new pixels as three raw bytes (method 12) and the job sequence as observed in PRN files
+produced by HP software. No HP code, binary or library is used or required. The PJL
+header reproduces the form physically validated on a Z9 (freeglaz notes 181-182).
+
+Pixels are never colour-converted: 8-bit samples go as they are, 16-bit samples are
+quantised explicitly to 8 bits (``R8 = (R16 + 128) // 257``, round to nearest), grey is
+replicated to R = G = B. The raster is declared DEVICECALIBRATED, like the PDF path's
+values interpreted in the loaded paper's resident profile.
+"""
+from __future__ import annotations
+
+import errno
+import hashlib
+import os
+import re
+import shutil
+import sys
+import time
+from array import array
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+import numpy as np
+from tifffile import TiffFile
+
+from .exceptions import Z9GeometryError, Z9PrintCancelled, Z9PrintError
+
+RESOLUTION_PPI = 600
+WHITE = 0xFFFFFF
+UEL = b"\x1b%-12345X"
+FOOTER = b"\x1b*rC\x0c\x1bE" + UEL + b"@PJL EOJ\n"
+
+# Validated scope (notes 181-184): Z9 base on sheet. Every other combination is refused
+# until it has been printed and checked.
+SUPPORTED_MEDIA_SOURCES = ("MANUALFEED",)
+SUPPORTED_QUALITY = ("HIGH",)
+SUPPORTED_RENDERMODE = ("COLOR",)
+
+# Resolution tolerance (pixels per inch) and size consistency tolerance (mm).
+PPI_TOLERANCE = 0.5
+SIZE_TOLERANCE_MM = 0.1
+# Largest decoded TIFF segment (strip, or row of tiles) held in memory at once.
+MAX_SEGMENT_BYTES = 128 * 1024 * 1024
+# Rows quantised at once: bounds the 32-bit intermediate to about this many bytes.
+QUANT_BAND_BYTES = 16 * 1024 * 1024
+# Target size of one band of 8-bit rows when rotating through the temporary raster.
+ROTATE_BAND_BYTES = 16 * 1024 * 1024
+# Disk estimate: PCL3GUI method 12 stays close to 3 bytes per pixel on photographs and
+# noise (measured 2.84-3.01 B/px, note 183); 3.1 B/px plus the row headers leaves room.
+EST_BYTES_PER_PIXEL = 3.1
+DISK_MARGIN_BYTES = 64 * 1024 * 1024
+PROGRESS_INTERVAL_S = 0.5
+
+assert array("I").itemsize == 4
+_LE = sys.byteorder == "little"
+
+ProgressFn = Callable[[int, int], None]
+
+
+def _check_cancel(cancel) -> None:
+    if cancel is not None and cancel.is_set():
+        raise Z9PrintCancelled("Print cancelled before sending: nothing was sent to the printer")
+
+
+class _Throttle:
+    """Calls ``fn(done, total)`` at most every PROGRESS_INTERVAL_S, and always at the end."""
+
+    def __init__(self, fn: Optional[ProgressFn], total: int):
+        self.fn, self.total, self.last = fn, total, 0.0
+
+    def __call__(self, done: int) -> None:
+        if self.fn is None:
+            return
+        now = time.monotonic()
+        if done >= self.total or now - self.last >= PROGRESS_INTERVAL_S:
+            self.last = now
+            self.fn(done, self.total)
+
+
+# --------------------------------------------------------------------------- TIFF source
+
+@dataclass
+class RasterInfo:
+    width: int
+    height: int
+    bits: int
+    samples: int
+    photometric: int
+    compression: int
+    xppi: Optional[float]
+    yppi: Optional[float]
+    unit: Optional[int]       # TIFF ResolutionUnit: 1 none, 2 inch, 3 centimetre
+
+
+def _ppi(value, unit: Optional[int]) -> Optional[float]:
+    if value is None:
+        return None
+    v = float(value[0]) / float(value[1]) if isinstance(value, tuple) else float(value)
+    if unit == 3:
+        return v * 2.54
+    if unit in (None, 2):   # TIFF default unit is the inch
+        return v
+    return None             # unit 1: no absolute unit
+
+
+class TiffRaster:
+    """A baseline RGB or grey TIFF read in bands, without loading the image.
+
+    Accepted: 8- or 16-bit unsigned samples, RGB (extra samples such as alpha are
+    dropped, as on the PDF path) or single-channel grey, chunky layout, strips or tiles,
+    any compression tifffile decodes without optional codecs (none, Deflate/ZIP, PackBits,
+    LZMA). Uncompressed strips are read row by row, so even a single huge strip stays
+    bounded in memory.
+    """
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self._tif = TiffFile(self.path)
+        try:
+            self._open()
+        except Exception:
+            self._tif.close()
+            raise
+
+    def _open(self) -> None:
+        page = self._tif.pages[0]
+        self._page = page
+        tags = page.tags
+        unit = int(tags[296].value) if 296 in tags else None
+        self.info = RasterInfo(
+            width=int(page.imagewidth), height=int(page.imagelength),
+            bits=int(page.bitspersample), samples=int(page.samplesperpixel),
+            photometric=int(page.photometric), compression=int(page.compression),
+            xppi=_ppi(tags[282].value if 282 in tags else None, unit),
+            yppi=_ppi(tags[283].value if 283 in tags else None, unit),
+            unit=unit,
+        )
+        problems = self.format_issues()
+        if problems:
+            raise Z9PrintError("TIFF not accepted by PCL3GUI: " + "; ".join(problems))
+        self._dtype = np.dtype(page.dtype).newbyteorder(self._tif.byteorder)
+        self._probe_codec()
+
+    def format_issues(self) -> list:
+        i, page = self.info, self._page
+        out = []
+        if i.bits not in (8, 16) or page.sampleformat != 1:
+            out.append(f"{i.bits}-bit samples (8- or 16-bit unsigned integers expected)")
+        if i.photometric == 2:
+            if i.samples < 3:
+                out.append(f"RGB with {i.samples} samples")
+        elif i.photometric == 1:
+            if i.samples != 1:
+                out.append(f"grey with {i.samples} samples (grey + alpha not supported)")
+        else:
+            out.append(f"photometric interpretation {i.photometric} (RGB or grey expected, "
+                       "no colour conversion is done)")
+        if i.samples > 1 and int(page.planarconfig) != 1:
+            out.append("separate colour planes (chunky RGB expected)")
+        if getattr(page, "imagedepth", 1) not in (0, 1):
+            out.append("volumetric TIFF")
+        if i.width < 1 or i.height < 1:
+            out.append("empty image")
+        return out
+
+    def _probe_codec(self) -> None:
+        """Decode the first segment now so an unsupported codec fails before any work."""
+        page = self._page
+        if self.info.compression == 1:
+            return
+        i = self.info
+        if page.is_tiled:
+            seg_bytes = int(page.tilelength) * i.width * i.samples * self._dtype.itemsize
+        else:
+            seg_bytes = min(int(page.rowsperstrip or i.height), i.height) * i.width * i.samples \
+                * self._dtype.itemsize
+        if seg_bytes > MAX_SEGMENT_BYTES:
+            raise Z9PrintError(
+                f"TIFF compressed in segments of {seg_bytes / 1e6:.0f} MB: too large to read "
+                "in bounded memory. Save it uncompressed, or compressed in strips or tiles.")
+        try:
+            self._decode(0)
+        except Z9PrintError:
+            raise
+        except Exception as e:  # noqa: BLE001 — tifffile raises ValueError for missing codecs
+            raise Z9PrintError(
+                f"TIFF compression {page.compression.name} cannot be read here ({e}). Save the "
+                "file uncompressed, or with ZIP/Deflate or PackBits compression.") from e
+
+    def close(self) -> None:
+        self._tif.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # -- band reading --------------------------------------------------------
+
+    def _decode(self, index: int) -> Optional[np.ndarray]:
+        page = self._page
+        count = page.databytecounts[index]
+        if not count:
+            return None
+        fh = self._tif.filehandle
+        fh.seek(page.dataoffsets[index])
+        data = fh.read(count)
+        seg, _indices, _shape = page.decode(data, index, jpegtables=page.jpegtables)
+        return seg
+
+    def bands(self, max_rows: int = 256) -> Iterator[tuple]:
+        """Yield ``(y0, band)`` in top-to-bottom order, ``band`` of shape (rows, width, samples)."""
+        page, i = self._page, self.info
+        W, H, S = i.width, i.height, i.samples
+        if page.is_tiled:
+            th, tw = int(page.tilelength), int(page.tilewidth)
+            across = -(-W // tw)
+            for ty in range(-(-H // th)):
+                y0 = ty * th
+                h = min(th, H - y0)
+                band = np.zeros((h, W, S), self._dtype.newbyteorder("="))
+                for tx in range(across):
+                    seg = self._decode(ty * across + tx)
+                    if seg is None:
+                        continue
+                    x0 = tx * tw
+                    w = min(tw, W - x0)
+                    band[:, x0:x0 + w] = seg.reshape(seg.shape[-3:])[:h, :w]
+                yield y0, band
+            return
+        rps = min(int(page.rowsperstrip or H), H)
+        if i.compression == 1:
+            # Uncompressed strips: read rows straight from the file, band by band.
+            row_bytes = W * S * self._dtype.itemsize
+            fh = self._tif.filehandle
+            step = max(1, min(max_rows, MAX_SEGMENT_BYTES // max(1, row_bytes)))
+            for s, (off, cnt) in enumerate(zip(page.dataoffsets, page.databytecounts)):
+                y_start = s * rps
+                rows = min(rps, H - y_start)
+                if rows <= 0:
+                    break
+                if cnt < rows * row_bytes:
+                    raise Z9PrintError(f"TIFF strip {s} is truncated")
+                for r0 in range(0, rows, step):
+                    n = min(step, rows - r0)
+                    fh.seek(off + r0 * row_bytes)
+                    buf = fh.read(n * row_bytes)
+                    if len(buf) != n * row_bytes:
+                        raise Z9PrintError("TIFF file is truncated")
+                    band = np.frombuffer(buf, self._dtype).reshape(n, W, S)
+                    yield y_start + r0, band
+            return
+        for s in range(len(page.dataoffsets)):
+            y0 = s * rps
+            if y0 >= H:
+                break
+            h = min(rps, H - y0)
+            seg = self._decode(s)
+            if seg is None:
+                band = np.zeros((h, W, S), self._dtype.newbyteorder("="))
+            else:
+                band = seg.reshape(seg.shape[-3:])[:h]
+            yield y0, band
+
+
+def quantize_rgb8(band: np.ndarray, bits: int) -> np.ndarray:
+    """(rows, width, samples) 8/16-bit -> contiguous (rows, width, 3) uint8, no colour change.
+
+    16-bit samples round to the nearest 8-bit value: ``(v + 128) // 257``, computed in
+    32 bits so that ``v + 128`` cannot overflow (65535 -> 255, 128 -> 0, 129 -> 1). It is
+    the exact inverse of the PDF path's 8 -> 16-bit promotion (``v * 257``).
+    """
+    rgb = np.repeat(band[..., :1], 3, axis=2) if band.shape[2] == 1 else band[..., :3]
+    if bits == 16:
+        wide = rgb.astype(np.uint32)      # one 32-bit temporary, updated in place
+        wide += 128
+        wide //= 257
+        return wide.astype(np.uint8)
+    return np.ascontiguousarray(rgb, dtype=np.uint8)
+
+
+# --------------------------------------------------------------------------- rows (rotation)
+
+def oriented_size(width: int, height: int, orientation: int) -> tuple:
+    return (height, width) if orientation in (90, 270) else (width, height)
+
+
+def _bands8(raster: TiffRaster, cancel) -> Iterator[tuple]:
+    """``(y0, rows)`` of quantised 8-bit RGB, in slices small enough to bound memory."""
+    rows_q = max(1, QUANT_BAND_BYTES // (12 * raster.info.width))
+    for y0, band in raster.bands(max_rows=rows_q):
+        for r0 in range(0, band.shape[0], rows_q):
+            _check_cancel(cancel)
+            yield y0 + r0, quantize_rgb8(band[r0:r0 + rows_q], raster.info.bits)
+
+
+def _rows_direct(raster: TiffRaster, cancel) -> Iterator[bytes]:
+    stride = 3 * raster.info.width
+    for _y0, q in _bands8(raster, cancel):
+        b = q.tobytes()
+        for k in range(0, len(b), stride):
+            yield b[k:k + stride]
+
+
+def _pwrite_all(fd: int, buf, offset: int) -> None:
+    mv = memoryview(buf).cast("B")
+    while mv:
+        n = os.pwrite(fd, mv, offset)
+        mv, offset = mv[n:], offset + n
+
+
+def _rotate_to_spool(raster: TiffRaster, orientation: int, spool: Path, cancel,
+                     tick: Callable[[int], None]) -> tuple:
+    """Write the rotated 8-bit raster to ``spool`` (row-major RGB). Returns (W_out, H_out).
+
+    Same result as ``np.rot90(image, k=orientation // 90)`` on the whole image (the PDF
+    path), band by band with positioned writes: memory stays one band.
+    """
+    W, H = raster.info.width, raster.info.height
+    Wo, Ho = oriented_size(W, H, orientation)
+    k = orientation // 90
+    rows_per_band = max(1, ROTATE_BAND_BYTES // (3 * W))
+    fd = os.open(spool, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.ftruncate(fd, Wo * Ho * 3)
+        pending, y_pending = [], None
+        for y0, q in _bands8(raster, cancel):
+            if y_pending is None:
+                y_pending = y0
+            pending.append(q)
+            if sum(p.shape[0] for p in pending) < rows_per_band and y0 + q.shape[0] < H:
+                continue
+            blk = pending[0] if len(pending) == 1 else np.concatenate(pending, axis=0)
+            y0, h = y_pending, blk.shape[0]
+            pending, y_pending = [], None
+            if k == 2:
+                _pwrite_all(fd, np.ascontiguousarray(blk[::-1, ::-1]), (H - y0 - h) * 3 * W)
+            else:
+                rot = np.ascontiguousarray(np.rot90(blk, k))      # (W, h, 3)
+                del blk
+                col = y0 if k == 1 else H - y0 - h                # first output column
+                mv = memoryview(rot).cast("B")
+                rb = 3 * h
+                for r in range(Ho):                               # one output row per source column
+                    _pwrite_all(fd, mv[r * rb:(r + 1) * rb], (r * Wo + col) * 3)
+            tick(y0 + h)
+    finally:
+        os.close(fd)
+    return Wo, Ho
+
+
+def _rows_from_spool(spool: Path, Wo: int, Ho: int, cancel) -> Iterator[bytes]:
+    stride = 3 * Wo
+    with open(spool, "rb", buffering=1 << 22) as f:
+        for y in range(Ho):
+            if y % 64 == 0:
+                _check_cancel(cancel)
+            rb = f.read(stride)
+            if len(rb) != stride:
+                raise Z9PrintError("temporary raster truncated")
+            yield rb
+
+
+# --------------------------------------------------------------------------- encoder
+
+def _row_to_ints(rb: bytes, w: int) -> list:
+    """3*w RGB bytes -> w integers R<<16|G<<8|B."""
+    buf = bytearray(4 * w)
+    buf[1::4] = rb[0::3]
+    buf[2::4] = rb[1::3]
+    buf[3::4] = rb[2::3]
+    a = array("I")
+    a.frombytes(buf)
+    if _LE:
+        a.byteswap()
+    return a.tolist()
+
+
+def _ints_to_row(vals: list) -> bytes:
+    a = array("I", vals)
+    if _LE:
+        a.byteswap()
+    b4 = a.tobytes()
+    out = bytearray(3 * len(vals))
+    out[0::3] = b4[1::4]
+    out[1::3] = b4[2::4]
+    out[2::3] = b4[3::4]
+    return bytes(out)
+
+
+def _vli(out: bytearray, v: int) -> None:
+    while v >= 255:
+        out.append(255)
+        v -= 255
+    out.append(v)
+
+
+def encode_row(cur: list, seed: list, cache: int, rb: bytes) -> tuple:
+    """Encode one row (method 12) against the seed row. Returns (bytes, new cache).
+
+    ``cur``/``seed`` are 24-bit integers, ``rb`` the raw row bytes (new pixels are copied
+    from it). Sources of a run's first pixel: new (raw), west, north-east, cache (last
+    pixel written, kept across rows, reset at the start of the raster).
+    """
+    w = len(cur)
+    out = bytearray()
+    x = 0
+    while x < w:
+        s = 0
+        while x + s < w - 1 and cur[x + s] == seed[x + s]:
+            s += 1
+        x0 = x + s
+        p = cur[x0]
+        n = 1
+        while x0 + n < w and cur[x0 + n] == p:
+            n += 1
+        if p == cache:
+            src = 3
+        elif x0 + 1 < w and seed[x0 + 1] == p:
+            src = 2
+        elif x0 > 0 and cur[x0 - 1] == p:
+            src = 1
+        else:
+            src = 0
+        if n >= 2:
+            out.append(0x80 | (src << 5) | (min(s, 3) << 3) | min(n - 2, 7))
+            if s >= 3:
+                _vli(out, s - 3)
+            if src == 0:
+                out += rb[3 * x0:3 * x0 + 3]
+            if n - 2 >= 7:
+                _vli(out, n - 9)
+            cache = p
+            x = x0 + n
+        else:
+            j = x0 + 1
+            while j < w:
+                if j < w - 1 and (cur[j] == cur[j + 1] or cur[j] == seed[j]):
+                    break
+                j += 1
+            L = j - x0
+            out.append((src << 5) | (min(s, 3) << 3) | min(L - 1, 7))
+            if s >= 3:
+                _vli(out, s - 3)
+            # new pixels k = 1..L (k = 1 only when src == 0); a count byte follows
+            # pixel k = 8, 263, 518...
+            k0 = 1 if src == 0 else 2
+            if L - 1 >= 7:
+                b = 8
+                while b <= L:
+                    if b >= k0:
+                        out += rb[3 * (x0 + k0 - 1):3 * (x0 + b)]
+                    out.append(min(255, L - b))
+                    k0 = max(k0, b + 1)
+                    b += 255
+            if k0 <= L:
+                out += rb[3 * (x0 + k0 - 1):3 * (x0 + L)]
+            cache = cur[x0 + L - 1]
+            x = x0 + L
+    return bytes(out), cache
+
+
+def crd(res: int = RESOLUTION_PPI) -> bytes:
+    """Configure Raster Data, format 6: one 32-bit component, compression 12."""
+    r = res.to_bytes(2, "big")
+    return bytes([0x06, 0x1F, 0x00, 0x01]) + r + r + bytes([0x0C, 0x01, 0x20, 0x01])
+
+
+def raster_start(width: int, res: int = RESOLUTION_PPI) -> bytes:
+    return b"\x1bE\x1b*g12W" + crd(res) + b"\x1b*r%dS" % width + b"\x1b&u%dD" % res + b"\x1b*r1A"
+
+
+def build_pjl_header(job, geometry: dict, *, username: str, timestamp: str, job_uuid: str,
+                     job_name: str) -> bytes:
+    """PJL header in the form validated on the Z9 (HP Click layout, freeglaz geometry).
+
+    ``geometry`` is ``printing.pjl_geometry(job)``: the same page values as the PDF path.
+    """
+    g = geometry
+    lines = [
+        "@PJL SET STRINGCODESET=UTF8",
+        f'@PJL JOB NAME="{job_name}"',
+        "@PJL SET GLVERSION = 1.0",
+        f'@PJL SET JOBATTR = "JobAcct1={username}"',
+        f'@PJL SET JOBATTR = "JobAcct4={timestamp}"',
+        f'@PJL SET JOBATTR = "JobAcct5={job_uuid}"',
+        '@PJL SET JOBATTR = "JobAcct6=freeglaz"',
+        '@PJL SET JOBATTR = "JobAcct15=freeglaz"',
+        f"@PJL SET COPIES = {job.copies}",
+        f"@PJL SET CUTTER = {job.cutter}",
+        "@PJL SET JOBSOURCE = APPLICATION",
+        "@PJL SET MATCHEXACTMEDIA = OFF",
+        "@PJL SET MISMATCHACTION = HOLD",
+        "@PJL SET PRINTINGORDER = DIRECT",
+        f'@PJL SET TIMESTAMP = "{timestamp}"',
+        f'@PJL SET USERNAME = "{username}"',
+        f"@PJL SET PAPERWIDTH = {g['paperwidth']}",
+        f"@PJL SET PAPERLENGTH = {g['paperlength']}",
+        f"@PJL SET TOPMARGIN  = {g['topmargin']}",
+        f"@PJL SET LEFTMARGIN = {g['leftmargin']}",
+        f"@PJL SET BOTTOMMARGIN = {g['bottommargin_pjl']}",
+        f"@PJL SET RIGHTMARGIN = {g['rightmargin']}",
+        "@PJL SET COLORSPACE = DEVICECALIBRATED",
+        "@PJL SET CROPMARKS = OFF",
+        f"@PJL SET DRYTIME = {job.drytime}",
+        "@PJL SET ECONOMODE = OFF",
+        f"@PJL SET EFFECTIVEBOTTOMMARGIN = {g['ebm']}",
+        f"@PJL SET EFFECTIVELEFTMARGIN = {g['elm']}",
+        f"@PJL SET EFFECTIVELENGTH = {g['el']}",
+        f"@PJL SET EFFECTIVERIGHTMARGIN = {g['erm']}",
+        f"@PJL SET EFFECTIVETOPMARGIN = {g['etm']}",
+        f"@PJL SET EFFECTIVEWIDTH = {g['ew']}",
+        "@PJL SET EMULATEDPRINTER = NONE",
+        f"@PJL SET GLOSSENHANCER = {job.gloss}",
+        "@PJL SET MARGINLAYOUT = STANDARD",
+        "@PJL SET MARGINS = NORMAL",
+        f"@PJL SET MAXDETAIL = {job.max_detail}",
+        f'@PJL SET MEDIAID = "{job.paper_id}"',
+        f"@PJL SET MEDIASOURCE = {job.media_source}",
+        "@PJL SET NESTMODE = OFF",
+        f"@PJL SET PAGECOPIES = {job.copies}",
+        "@PJL SET PRINTAREA = FULLSIZE",
+        f"@PJL SET PRINTQUALITY = {job.quality}",
+        "@PJL SET RENDERINTENT = PERCEPTUAL",
+        f"@PJL SET RENDERMODE = {job.rendermode}",
+        "@PJL SET RET = ON",
+        "@PJL SET STARTPRINTING = IMMEDIATELY",
+        "@PJL SET UNIDIRECTIONAL = OFF",
+        "@PJL SET YCUTTER = OFF",
+        "@PJL ENTER LANGUAGE=PCL3GUI",
+    ]
+    return UEL + "".join(line + "\n" for line in lines).encode("utf-8")
+
+
+# --------------------------------------------------------------------------- job checks
+
+def static_issues(job) -> list:
+    """Reasons a job cannot take the PCL3GUI path, from its parameters alone."""
+    out = []
+    if not job.tiff_path:
+        out.append("PCL3GUI prints TIFF files only")
+    if job.media_source not in SUPPORTED_MEDIA_SOURCES:
+        out.append("PCL3GUI is validated on sheets only; roll printing awaits a physical test")
+    if job.page_layout != "paperwidth":
+        out.append(f"PCL3GUI does not support page layout '{job.page_layout}'")
+    if job.max_detail != "OFF":
+        out.append("PCL3GUI sends 600 ppi: Max Detail must be OFF")
+    if job.quality not in SUPPORTED_QUALITY:
+        out.append(f"PCL3GUI is validated in quality HIGH only (requested {job.quality})")
+    if job.rendermode not in SUPPORTED_RENDERMODE:
+        out.append(f"PCL3GUI is validated in colour only (requested {job.rendermode})")
+    if job.copies != 1:
+        out.append(f"PCL3GUI is validated for one copy only (requested {job.copies})")
+    return out
+
+
+def raster_issues(job, info: RasterInfo) -> list:
+    """Reasons the TIFF itself does not fit the PCL3GUI raster (600 ppi, no resampling)."""
+    out = []
+    if info.unit == 1:
+        out.append("the TIFF has no physical resolution unit: its print size is undefined")
+    for axis, ppi in (("horizontal", info.xppi), ("vertical", info.yppi)):
+        if ppi is None:
+            if info.unit != 1:
+                out.append(f"the TIFF has no {axis} resolution")
+        elif abs(ppi - RESOLUTION_PPI) > PPI_TOLERANCE:
+            out.append(f"{axis} resolution {ppi:.2f} ppi: PCL3GUI prints at {RESOLUTION_PPI} "
+                       "ppi and never resamples; save the file at 600 ppi")
+    Wo, Ho = oriented_size(info.width, info.height, job.orientation)
+    w_mm, h_mm = Wo / RESOLUTION_PPI * 25.4, Ho / RESOLUTION_PPI * 25.4
+    if not out and (abs(job.image_w_mm - w_mm) > SIZE_TOLERANCE_MM
+                    or abs(job.image_h_mm - h_mm) > SIZE_TOLERANCE_MM):
+        out.append(f"requested image size {job.image_w_mm:.2f} x {job.image_h_mm:.2f} mm differs "
+                   f"from the raster at 600 ppi ({w_mm:.2f} x {h_mm:.2f} mm)")
+    return out
+
+
+def estimate_prn_bytes(width: int, height: int) -> int:
+    return int(width * height * EST_BYTES_PER_PIXEL) + 16 * height + 65536
+
+
+def disk_need(width: int, height: int, orientation: int) -> int:
+    need = estimate_prn_bytes(width, height) + DISK_MARGIN_BYTES
+    if orientation:
+        need += width * height * 3
+    return need
+
+
+# --------------------------------------------------------------------------- build
+
+@dataclass
+class BuildInfo:
+    prn_path: Path
+    width: int
+    height: int
+    size: int
+    raster_sha256: str
+    header: bytes
+    seconds: float
+
+
+def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, job_uuid: str,
+              job_name: str, on_progress: Optional[ProgressFn] = None, cancel=None,
+              check_disk: bool = True) -> BuildInfo:
+    """Write the PCL3GUI PRN of ``job`` to ``prn_path``, streaming.
+
+    The file is written as ``<prn>.part`` and renamed once complete; on any error or
+    cancellation, the partial file and the temporary raster are removed.
+    ``on_progress(done, total)`` counts work units (source rows, then encoded rows when
+    a rotation is involved).
+    """
+    t0 = time.monotonic()
+    prn_path = Path(prn_path)
+    part = prn_path.with_name(prn_path.name + ".part")
+    spool = prn_path.with_name(prn_path.name + ".raster")
+    raster = TiffRaster(job.tiff_path)
+    try:
+        info = raster.info
+        problems = raster_issues(job, info)
+        if problems:
+            raise Z9GeometryError("PCL3GUI: " + "; ".join(problems), details=problems)
+        W, H = oriented_size(info.width, info.height, job.orientation)
+        if check_disk:
+            need = disk_need(info.width, info.height, job.orientation)
+            free = shutil.disk_usage(prn_path.parent).free
+            if free < need:
+                raise Z9PrintError(
+                    f"Not enough free space in {prn_path.parent}: {free / 1e9:.2f} GB free, "
+                    f"about {need / 1e9:.2f} GB needed for this PCL3GUI job")
+        header = build_pjl_header(job, geometry, username=username, timestamp=timestamp,
+                                  job_uuid=job_uuid, job_name=job_name)
+        total_work = H + (info.height if job.orientation else 0)
+        tick = _Throttle(on_progress, total_work)
+        for stale in (part, spool):
+            stale.unlink(missing_ok=True)
+        try:
+            if job.orientation:
+                _rotate_to_spool(raster, job.orientation, spool, cancel, tick)
+                raster.close()
+                rows = _rows_from_spool(spool, W, H, cancel)
+                done0 = info.height
+            else:
+                rows = _rows_direct(raster, cancel)
+                done0 = 0
+            sha = hashlib.sha256()
+            with open(part, "xb", buffering=1 << 22) as f:
+                f.write(header)
+                f.write(raster_start(W))
+                seed = [WHITE] * W
+                cache = WHITE
+                y = 0
+                for rb in rows:
+                    cur = _row_to_ints(rb, W)
+                    e, cache = encode_row(cur, seed, cache, rb)
+                    f.write(b"\x1b*b%dW" % len(e))
+                    f.write(e)
+                    sha.update(rb)
+                    seed = cur
+                    y += 1
+                    if y % 64 == 0:
+                        _check_cancel(cancel)
+                        tick(done0 + y)
+                if y != H:
+                    raise Z9PrintError(f"PCL3GUI: {y} rows encoded, {H} expected")
+                f.write(FOOTER)
+                f.flush()
+                os.fsync(f.fileno())
+            tick(total_work)
+            os.replace(part, prn_path)
+        except OSError as e:
+            part.unlink(missing_ok=True)
+            if e.errno == errno.ENOSPC:
+                raise Z9PrintError(
+                    f"Disk full in {prn_path.parent} while writing the PCL3GUI job: nothing was "
+                    "sent, the partial files were removed") from e
+            raise
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        finally:
+            spool.unlink(missing_ok=True)
+    finally:
+        raster.close()
+    return BuildInfo(prn_path=prn_path, width=W, height=H, size=prn_path.stat().st_size,
+                     raster_sha256=sha.hexdigest(), header=header,
+                     seconds=time.monotonic() - t0)
+
+
+# --------------------------------------------------------------------------- decoder (checks)
+
+class DecodeError(Z9PrintError):
+    pass
+
+
+class _ByteStream:
+    def __init__(self, f, chunk: int = 1 << 22):
+        self.f, self.buf, self.pos, self.chunk, self.offset = f, b"", 0, chunk, 0
+
+    def need(self, n: int) -> bool:
+        if len(self.buf) - self.pos >= n:
+            return True
+        rest = self.buf[self.pos:]
+        self.offset += self.pos
+        self.buf = rest + self.f.read(max(self.chunk, n - len(rest)))
+        self.pos = 0
+        return len(self.buf) >= n
+
+    def peek(self):
+        return self.buf[self.pos] if self.need(1) else None
+
+    def read(self, n: int) -> bytes:
+        if not self.need(n):
+            raise DecodeError("PCL3GUI check: unexpected end of file")
+        b = self.buf[self.pos:self.pos + n]
+        self.pos += n
+        return b
+
+
+def parse_pjl(text: str) -> tuple:
+    """(``{KEY: [values]}``, language) of a PJL header."""
+    pjl = {}
+    for ln in text.splitlines():
+        m = re.match(r"@PJL\s+SET\s+([A-Z0-9_]+)\s*=\s*(.*?)\s*$", ln.strip())
+        if m:
+            pjl.setdefault(m.group(1), []).append(m.group(2).strip('"'))
+    m = re.search(r"ENTER LANGUAGE\s*=\s*(\S+)", text)
+    return pjl, (m.group(1) if m else None)
+
+
+_VALCH = frozenset(b"+-0123456789.")
+
+
+def _pcl_events(bs: _ByteStream):
+    """(name, value, data) of the PCL commands up to the closing UEL."""
+    while True:
+        b = bs.peek()
+        if b is None:
+            return
+        if b == 0x0C:
+            bs.read(1)
+            yield "FF", None, None
+            continue
+        if b != 27:
+            raise DecodeError(f"PCL3GUI check: stray byte at {bs.offset + bs.pos}")
+        bs.read(1)
+        c = bs.read(1)
+        if c == b"E":
+            yield "RESET", None, None
+            continue
+        if c == b"%":
+            while not bs.read(1).isalpha():
+                pass
+            yield "UEL", None, None
+            return
+        p, g = c, bs.read(1)
+        while True:
+            v = bytearray()
+            while True:
+                ch = bs.read(1)[0]
+                if ch in _VALCH:
+                    v.append(ch)
+                    continue
+                break
+            if not (0x40 <= ch <= 0x5E or 0x60 <= ch <= 0x7E):
+                raise DecodeError(f"PCL3GUI check: unreadable command at {bs.offset + bs.pos}")
+            term = chr(ch)
+            val = v.decode()
+            data = bs.read(int(val or 0)) if term in "Ww" else None
+            yield "ESC" + p.decode() + g.decode() + term.upper(), val, data
+            if term.isupper():
+                break
+
+
+def decode_row(data: bytes, seed: list, width: int, cache: int) -> tuple:
+    """Decode one method-12 row against the seed row. Returns (row ints, new cache)."""
+    out = seed[:]
+    i, n_data, x = 0, len(data), 0
+    while i < n_data:
+        cmd = data[i]
+        i += 1
+        src, off, cnt = (cmd >> 5) & 3, (cmd >> 3) & 3, cmd & 7
+        if off == 3:
+            while True:
+                b = data[i]
+                i += 1
+                off += b
+                if b != 255:
+                    break
+        x += off
+        if x > width:
+            raise DecodeError("PCL3GUI check: copy past the row end")
+        if src == 0:
+            first = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2]
+            i += 3
+        elif src == 1:
+            if x == 0:
+                raise DecodeError("PCL3GUI check: west source at the first pixel")
+            first = out[x - 1]
+        elif src == 2:
+            if x + 1 >= width:
+                raise DecodeError("PCL3GUI check: north-east source past the row end")
+            first = seed[x + 1]
+        else:
+            first = cache
+        if cmd & 0x80:
+            if cnt == 7:
+                while True:
+                    b = data[i]
+                    i += 1
+                    cnt += b
+                    if b != 255:
+                        break
+            n = cnt + 2
+            if x + n > width:
+                raise DecodeError("PCL3GUI check: run past the row end")
+            out[x:x + n] = [first] * n
+            x += n
+            cache = first
+        else:
+            total, ext, k, spill, p = cnt + 1, cnt == 7, 0, None, first
+            while True:
+                if k > 0:
+                    p = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2]
+                    i += 3
+                if x >= width:
+                    raise DecodeError("PCL3GUI check: literal past the row end")
+                out[x] = p
+                x += 1
+                k += 1
+                if ext and k >= 8 and (k - 8) % 255 == 0:
+                    v = data[i]
+                    i += 1
+                    total = k + v if spill is None else total + v
+                    spill = v
+                    if v != 255:
+                        ext = False
+                if k >= total and not ext:
+                    break
+            cache = p
+    return out, cache
+
+
+def decode_prn(prn_path, on_row: Callable[[bytes], None], *, on_progress: Optional[ProgressFn] = None,
+               expected_rows: int = 0, cancel=None) -> dict:
+    """Decode a PCL3GUI PRN in a stream; ``on_row(rgb bytes)`` for every row."""
+    with open(prn_path, "rb") as f:
+        bs = _ByteStream(f)
+        head = bytearray()
+        while True:
+            if not bs.need(1):
+                raise DecodeError("PCL3GUI check: no ENTER LANGUAGE line")
+            j = bs.buf.find(b"\n", bs.pos)
+            line = bs.buf[bs.pos:(j + 1 if j >= 0 else len(bs.buf))]
+            bs.pos += len(line)
+            head += line
+            if b"ENTER LANGUAGE" in line and line.endswith(b"\n"):
+                break
+        pjl, lang = parse_pjl(head.decode("latin-1"))
+        info = {"header": bytes(head), "pjl": pjl, "language": lang, "width": None, "rows": 0,
+                "crd": None, "unit": None, "commands": {}}
+        tick = _Throttle(on_progress, expected_rows or 1)
+        seed, cache, started, width = None, WHITE, False, None
+        for name, val, data in _pcl_events(bs):
+            info["commands"][name] = info["commands"].get(name, 0) + 1
+            if name == "ESC*rS":
+                width = info["width"] = int(val)
+            elif name == "ESC&uD":
+                info["unit"] = int(val)
+            elif name == "ESC*gW":
+                info["crd"] = data
+            elif name == "ESC*rA":
+                if width is None or info["crd"] != crd(info["unit"] or RESOLUTION_PPI):
+                    raise DecodeError("PCL3GUI check: raster started without its configuration")
+                started, seed, cache = True, [WHITE] * width, WHITE
+            elif name == "ESC*bW":
+                if not started:
+                    raise DecodeError("PCL3GUI check: row outside the raster")
+                row, cache = decode_row(data, seed, width, cache)
+                on_row(_ints_to_row(row))
+                seed = row
+                info["rows"] += 1
+                if info["rows"] % 64 == 0:
+                    _check_cancel(cancel)
+                    tick(info["rows"])
+            elif name == "ESC*rC":
+                started = False
+            elif name in ("RESET", "UEL", "FF"):
+                pass
+            else:
+                raise DecodeError(f"PCL3GUI check: unexpected command {name}")
+        info["tail_offset"] = bs.offset + bs.pos
+    return info
+
+
+def verify_prn(build: BuildInfo, *, on_progress: Optional[ProgressFn] = None, cancel=None) -> dict:
+    """Decode the PRN back and check it is exactly the job that was built.
+
+    Checks the PJL header (byte for byte), the raster configuration, the row count and
+    width, the SHA-256 of the decoded rows against the encoded ones, and the footer.
+    Raises ``Z9PrintError`` on any difference.
+    """
+    sha = hashlib.sha256()
+    info = decode_prn(build.prn_path, sha.update, on_progress=on_progress,
+                      expected_rows=build.height, cancel=cancel)
+    problems = []
+    if info["header"] != build.header:
+        problems.append("PJL header differs from the one built")
+    if info["language"] != "PCL3GUI":
+        problems.append(f"language {info['language']}")
+    if info["width"] != build.width or info["rows"] != build.height:
+        problems.append(f"raster {info['width']} x {info['rows']} instead of {build.width} x {build.height}")
+    if info["unit"] != RESOLUTION_PPI:
+        problems.append(f"unit {info['unit']} instead of {RESOLUTION_PPI}")
+    if sha.hexdigest() != build.raster_sha256:
+        problems.append("decoded pixels differ from the encoded ones")
+    size = os.path.getsize(build.prn_path)
+    if size != build.size:
+        problems.append(f"file size {size} instead of {build.size}")
+    with open(build.prn_path, "rb") as f:
+        f.seek(max(0, size - len(FOOTER)))
+        if f.read() != FOOTER:
+            problems.append("footer missing")
+    if problems:
+        raise Z9PrintError("PCL3GUI check failed, nothing was sent: " + "; ".join(problems))
+    return {"rows": info["rows"], "width": info["width"], "sha256": build.raster_sha256}

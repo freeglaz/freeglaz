@@ -17,7 +17,8 @@
 """Management of temporary storage for webapp uploads.
 
 Files are stored in ``<ROOT>/<uuid4>/source.<ext>``.
-Default ROOT = /tmp/freeglaz-webapp. The tests monkeypatch it.
+Default ROOT = ``<work dir>/uploads`` (``paths.work_dir()``: the user cache directory,
+on disk, never ``/tmp``). The tests monkeypatch it.
 """
 import logging
 import re
@@ -27,9 +28,11 @@ import uuid
 from pathlib import Path
 from typing import Optional, Tuple
 
+from webapp.backend.paths import work_dir
+
 logger = logging.getLogger(__name__)
 
-ROOT = Path("/tmp/freeglaz-webapp")
+ROOT = work_dir() / "uploads"
 
 _UUID4_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"

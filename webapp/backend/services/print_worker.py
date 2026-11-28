@@ -42,11 +42,10 @@ pytest tests: we assign ``app.state.mock_timing = MockTiming(0.01, ...)``
 before ``TestClient(app)`` so that the SSE tests stay sub-second.
 """
 import asyncio
+import errno
 import logging
 import os
 import shutil
-import time
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -142,32 +141,6 @@ _LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
     "raster_check": (70, 84),
     "sending":      (85, 99),
 }
-
-# PCL3GUI jobs are built on disk, never in /tmp (a RAM-backed tmpfs on Fedora, and a
-# 3 GB one inside the Flatpak sandbox): one folder per job under the user cache.
-PCL3GUI_SPOOL_MAX_AGE_S = 24 * 3600
-
-
-def pcl3gui_spool_root() -> Path:
-    env = os.environ.get("FREEGLAZ_PCL3GUI_SPOOL")
-    if env:
-        return Path(env).expanduser()
-    cache = os.environ.get("XDG_CACHE_HOME")
-    return (Path(cache).expanduser() if cache else Path.home() / ".cache") / "freeglaz" / "pcl3gui"
-
-
-def _purge_pcl3gui_spool(root: Path) -> None:
-    """Remove job folders left over for more than a day (crash, failed transmission)."""
-    if not root.is_dir():
-        return
-    cutoff = time.time() - PCL3GUI_SPOOL_MAX_AGE_S
-    for child in root.iterdir():
-        try:
-            if child.is_dir() and child.stat().st_mtime < cutoff:
-                shutil.rmtree(child, ignore_errors=True)
-        except OSError:
-            pass
-
 
 def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                            family: Optional[str]) -> tuple[list[str], list[str]]:
@@ -366,8 +339,6 @@ async def run_real_job(
 
         job = _build_lib_job(source, params, loaded, geometry, original_filename=original_name)
 
-        send_kwargs: dict[str, Any] = {"control": control}
-        spool_dir: Optional[Path] = None
         if job.pdl == "PCL3GUI":
             # Experimental path: Z9 base on sheet only (notes 181-184). Refused with the
             # reasons spelled out, before anything is built.
@@ -378,11 +349,6 @@ async def run_real_job(
             issues += pcl3gui.static_issues(job)
             if issues:
                 raise Z9PrintError("PCL3GUI: " + "; ".join(issues))
-            root = pcl3gui_spool_root()
-            _purge_pcl3gui_spool(root)
-            spool_dir = root / uuid.uuid4().hex
-            spool_dir.mkdir(parents=True, exist_ok=False)
-            send_kwargs["work_dir"] = spool_dir
 
         # ─── Embed the live RESIDENT profile, read FRESH at the print go ──
         # freeglaz never converts values: it embeds the resident of the loaded
@@ -423,6 +389,13 @@ async def run_real_job(
             job_lifecycle.snapshot_current_uuids, z9,
         )
 
+        # One folder per job in the disk-backed working storage (never /tmp, never the
+        # upload folder): PDF, PRN and temporary rasters, removed when the job ends.
+        from webapp.backend.services import work_storage
+        work_storage.purge_older_than(work_storage.jobs_dir())
+        spool_dir = work_storage.new_job_dir()
+        send_kwargs: dict[str, Any] = {"control": control, "work_dir": spool_dir}
+
         try:
             await asyncio.to_thread(
                 z9.print.send, job, on_progress=on_progress, **send_kwargs,
@@ -433,8 +406,10 @@ async def run_real_job(
             control.cancel()
             raise
         except BaseException:
-            if spool_dir is not None and captured_prn_path["path"] is None:
-                shutil.rmtree(spool_dir, ignore_errors=True)   # nothing sent: no trace kept
+            # Nothing sent: no trace kept. Once transmission has begun, the PRN stays for
+            # diagnosis (purged after a day).
+            if captured_prn_path["path"] is None:
+                shutil.rmtree(spool_dir, ignore_errors=True)
             raise
 
         # ─── Post-submit: thumb + mapping (best-effort, non-blocking) ──
@@ -469,9 +444,8 @@ async def run_real_job(
                 logger.exception(
                     "Post-submit thumb+mapping failed — job already sent OK"
                 )
-        if spool_dir is not None:
-            # PCL3GUI: the PRN was only needed for JobAcct5 (read above).
-            shutil.rmtree(spool_dir, ignore_errors=True)
+        # The PRN was only needed for JobAcct5 (read above).
+        shutil.rmtree(spool_dir, ignore_errors=True)
 
     except Z9PrintCancelled as e:
         sink(_evt(JobStage.CANCELLED, 0, str(e), data={"code": "Z9PrintCancelled"}))
@@ -481,6 +455,16 @@ async def run_real_job(
     except Z9Error as e:
         sink(_evt(JobStage.ERROR, 0, str(e),
                   data={"code": type(e).__name__}))
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            logger.exception("run_real_job : erreur inattendue")
+            sink(_evt(JobStage.ERROR, 0, str(e), data={"code": "INTERNAL"}))
+        else:
+            from webapp.backend.services import work_storage
+            sink(_evt(JobStage.ERROR, 0,
+                      f"Not enough disk space in {work_storage.root()} to prepare the job: "
+                      "nothing was sent, its files were removed.",
+                      data={"code": "ENOSPC"}))
     except Exception as e:  # noqa: BLE001 — we turn EVERYTHING into an ERROR event
         logger.exception("run_real_job : erreur inattendue")
         sink(_evt(JobStage.ERROR, 0, str(e),

@@ -1,7 +1,8 @@
 """Experimental PCL3GUI print path in the web app: preview checks and worker wiring.
 
 The print preview refuses what the PCL3GUI path does not support, with the reason;
-the worker builds PCL3GUI jobs in an on-disk spool, maps the streamed progress, and
+the worker builds every job in its own folder of the on-disk working storage, maps the
+streamed progress of PCL3GUI, and
 tells the worker thread to stop when the job is cancelled. Nothing reaches a printer.
 """
 from __future__ import annotations
@@ -110,7 +111,7 @@ def _run_worker(monkeypatch, tmp_path, send, params=None, model="HP DesignJet Z9
     from webapp.backend.models import PrintParams
     from webapp.backend.services.print_worker import run_real_job
     monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
-    monkeypatch.setenv("FREEGLAZ_PCL3GUI_SPOOL", str(tmp_path / "spool"))
+    monkeypatch.setenv("FREEGLAZ_WORK_DIR", str(tmp_path / "work"))
     fid = _upload_600ppi(tmp_path)
     events = []
     params = {"pdl": "PCL3GUI"} if params is None else params
@@ -134,24 +135,27 @@ def test_worker_pcl3gui_spool_on_disk_progress_and_cleanup(monkeypatch, tmp_path
     _fid, events, coro = _run_worker(monkeypatch, tmp_path, send)
     asyncio.run(coro)
     assert seen["pdl"] == "PCL3GUI" and isinstance(seen["control"], PrintControl)
-    assert seen["work_dir"].parent == tmp_path / "spool"
+    assert seen["work_dir"].parent == tmp_path / "work" / "jobs"
     assert not seen["work_dir"].exists()                     # removed after the job
     progress = [(e.stage.value, e.progress) for e in events]
     assert ("rendering", 44) in progress and ("preflight", 73) in progress
     assert ("sending", 95) in progress and progress[-1] == ("done", 100)
 
 
-def test_worker_pdf_path_gets_only_the_control(monkeypatch, tmp_path):
+def test_worker_pdf_path_job_folder_and_control(monkeypatch, tmp_path):
     seen = {}
 
     def send(job, on_progress=None, **kw):
         seen.update(kw=kw, pdl=job.pdl)
+        assert Path(kw["work_dir"]).is_dir()
+        (Path(kw["work_dir"]) / "source.pdf").write_bytes(b"%PDF")
 
     _fid, events, coro = _run_worker(monkeypatch, tmp_path, send, params={})
     asyncio.run(coro)
-    assert seen["pdl"] == "PDF" and list(seen["kw"]) == ["control"]
+    assert seen["pdl"] == "PDF" and sorted(seen["kw"]) == ["control", "work_dir"]
     assert isinstance(seen["kw"]["control"], PrintControl)
-    assert not (tmp_path / "spool").exists()
+    assert Path(seen["kw"]["work_dir"]).parent == tmp_path / "work" / "jobs"
+    assert not Path(seen["kw"]["work_dir"]).exists()          # removed after the job
 
 
 def test_worker_pcl3gui_refused_on_z9pro(monkeypatch, tmp_path):

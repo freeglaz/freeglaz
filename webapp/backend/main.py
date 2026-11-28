@@ -47,7 +47,7 @@ from webapp.backend.routes import argyll as argyll_routes
 from webapp.backend.routes import settings as settings_routes
 from webapp.backend.routes import status as status_routes
 from webapp.backend.routes import wake as wake_routes
-from webapp.backend.services import file_storage
+from webapp.backend.services import file_storage, work_storage
 from webapp.backend.services.print_jobs import JobStore
 from webapp.backend.services.z9_jobs_subscriber import Z9JobsSubscriber
 from webapp.backend.services.z9_status_subscriber import Z9StatusPollSubscriber
@@ -156,6 +156,9 @@ async def stop_z9_subscribers(app: FastAPI) -> None:
 async def lifespan(app: FastAPI):
     """Create the shared Z9Client, the capabilities cache, and manage upload storage."""
     logger.info("Starting freeglaz backend")
+    # Large transient files on disk, never in /tmp (RAM, 3 GB in the Flatpak): uploads,
+    # print job files, and tempfile's directory, which the HTTP multipart spool uses.
+    app.state.work_storage_previous = work_storage.setup()
     # Event-loop watchdog FIRST: if a sync call/deadlock freezes the loop
     # (grey freeze of 10/06 with no trace), it dumps the stacks of all threads.
     app.state.loop_watchdog = LoopWatchdog(_LOG_DIR / "freeglaz_stall.log")
@@ -248,6 +251,8 @@ async def lifespan(app: FastAPI):
     # (5b) reads the sources at send time, so the order matters.
     await app.state.job_store.cancel_all()
     file_storage.cleanup_all()
+    work_storage.cleanup_jobs()
+    work_storage.restore(getattr(app.state, "work_storage_previous", None))
     # Robustness 25/05/2026: cleanly close the keep-alive HTTP sessions
     # (REST + SOAP). Avoids zombie sessions that would retain state
     # (stale queue UUID, TLS cache, cookies) between 2 successive

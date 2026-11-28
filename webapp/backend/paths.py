@@ -34,6 +34,7 @@ webapp's internal runtime state is covered here.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 # webapp/data — this file is webapp/backend/paths.py, so parent.parent is webapp/.
@@ -44,3 +45,48 @@ def data_dir() -> Path:
     """Return the writable runtime-data directory (``FREEGLAZ_DATA_DIR`` or default)."""
     env = os.environ.get("FREEGLAZ_DATA_DIR")
     return Path(env).expanduser() if env else _DEFAULT_DATA_DIR
+
+
+def work_dir(platform: str | None = None, env: dict | None = None) -> Path:
+    """Disk-backed directory for large transient files: uploads, print job files
+    (PDF, PRN, temporary rasters) and every ``tempfile`` of the backend, including
+    the multipart spool of the HTTP server.
+
+    Never ``/tmp``: it is a RAM-backed tmpfs on Fedora and other distributions, and
+    inside the Flatpak sandbox it lives on the 3 GB tmpfs of ``$XDG_RUNTIME_DIR``.
+    ``FREEGLAZ_WORK_DIR`` overrides; otherwise the user cache directory:
+    - Linux: ``$XDG_CACHE_HOME/freeglaz/work`` (``~/.var/app/<id>/cache`` in the
+      Flatpak, on disk), else ``~/.cache/freeglaz/work``;
+    - macOS: ``~/Library/Caches/freeglaz/work``;
+    - Windows: ``%LOCALAPPDATA%/freeglaz/work``.
+    """
+    env = os.environ if env is None else env
+    override = env.get("FREEGLAZ_WORK_DIR")
+    if override:
+        return Path(override).expanduser()
+    p = platform or sys.platform
+    if p == "darwin":
+        return Path.home() / "Library" / "Caches" / "freeglaz" / "work"
+    if p.startswith("win"):
+        base = env.get("LOCALAPPDATA")
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "freeglaz" / "work"
+    cache = env.get("XDG_CACHE_HOME")
+    return (Path(cache).expanduser() if cache else Path.home() / ".cache") / "freeglaz" / "work"
+
+
+def filesystem_type(path: Path) -> str | None:
+    """Filesystem type holding ``path`` (Linux, from /proc/self/mounts), else None."""
+    try:
+        target = str(Path(path).resolve())
+        best, fstype = "", None
+        with open("/proc/self/mounts", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                mnt = parts[1].replace("\\040", " ")
+                if (target == mnt or target.startswith(mnt.rstrip("/") + "/")) and len(mnt) >= len(best):
+                    best, fstype = mnt, parts[2]
+        return fstype
+    except OSError:
+        return None

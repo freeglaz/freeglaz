@@ -17,6 +17,7 @@
 """Endpoints /api/files — upload + info + preview."""
 import io
 import logging
+import errno
 import shutil
 from pathlib import Path
 
@@ -36,6 +37,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/files", tags=["files"])
 
 PREVIEW_MAX_SIDE = 1024
+# Free space kept beyond the upload itself when copying it into the upload folder.
+UPLOAD_MARGIN_BYTES = 64 * 1024 * 1024
 
 
 def _resolve_source(file_id: str) -> Path:
@@ -43,6 +46,13 @@ def _resolve_source(file_id: str) -> Path:
     if src is None:
         raise HTTPException(status_code=404, detail="unknown file_id")
     return src
+
+
+def _no_space(size, free) -> dict:
+    need = f"{size / 1e9:.2f} GB to store" if size is not None else "the file does not fit"
+    have = f", {free / 1e9:.2f} GB free" if free is not None else ""
+    return {"code": "insufficient_storage",
+            "message": f"Not enough disk space in {file_storage.ROOT.parent}: {need}{have}."}
 
 
 @router.post("")
@@ -56,9 +66,22 @@ async def upload(file: UploadFile = File(...)) -> dict:
     ext = Path(name).suffix.lower()
     file_id, dir_path = file_storage.new_storage()
     dest = dir_path / f"source{ext or '.tif'}"
+    # The HTTP server has already received the upload into its multipart spool, a
+    # tempfile in the working storage on disk (work_storage). Copying it needs as much
+    # space again: refuse cleanly when it is not there.
+    free = shutil.disk_usage(dir_path).free
+    if file.size is not None and free < file.size + UPLOAD_MARGIN_BYTES:
+        shutil.rmtree(dir_path, ignore_errors=True)
+        raise HTTPException(507, detail=_no_space(file.size, free))
     # Streaming in 1 MB chunks to avoid loading a large TIFF into RAM
-    with open(dest, "wb") as out:
-        shutil.copyfileobj(file.file, out, length=1024 * 1024)
+    try:
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(file.file, out, length=1024 * 1024)
+    except OSError as e:
+        shutil.rmtree(dir_path, ignore_errors=True)
+        if e.errno == errno.ENOSPC:
+            raise HTTPException(507, detail=_no_space(file.size, None)) from e
+        raise
 
     try:
         validate_tiff_upload(dest)

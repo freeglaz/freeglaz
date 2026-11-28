@@ -18,9 +18,16 @@
 import logging
 import logging.handlers
 import os
-from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Optional
+
+# libvips worker threads, read once when pyvips loads (routes import it): the backend
+# only thumbnails and streams TIFFs, where one thread per core (16 here) mostly
+# multiplies the strip buffers — a 60 x 90 cm 16-bit thumbnail took 465 MB with the
+# default, 186 MB with 2, no slower (note 185). VIPS_CONCURRENCY still overrides.
+os.environ.setdefault("VIPS_CONCURRENCY", "2")
+
+from contextlib import asynccontextmanager  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import Optional  # noqa: E402
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
@@ -269,6 +276,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="freeglaz Print", version=__version__, lifespan=lifespan)
+# Refuse an upload that cannot fit BEFORE the HTTP server spools its body (else the
+# multipart parser fails on a full disk with a bare 400).
+app.add_middleware(files_routes.UploadSpaceGuard)
 app.include_router(status_routes.router)
 app.include_router(files_routes.router)
 app.include_router(printing_routes.router)

@@ -93,8 +93,10 @@ def test_upload_refused_when_the_copy_would_not_fit(monkeypatch, tmp_path):
     from webapp.backend.routes import files as files_route
     monkeypatch.setattr(file_storage, "ROOT", tmp_path / "uploads")
     tif = write_tiff(tmp_path / "in.tif", golden_image())
+    # room when the request arrives (middleware), none left once it is spooled (route)
+    answers = iter([10**12, 1000])
     monkeypatch.setattr(files_route.shutil, "disk_usage",
-                        lambda p: SimpleNamespace(total=10**9, used=10**9 - 1000, free=1000))
+                        lambda p: SimpleNamespace(total=10**12, used=0, free=next(answers, 1000)))
     with TestClient(app) as client:
         r = _client_upload(client, tif)
         assert r.status_code == 507
@@ -145,3 +147,34 @@ def test_shutdown_removes_job_folders_and_restores_tempdir(monkeypatch, tmp_path
         assert tempfile.gettempdir() == str(work_storage.tmp_dir())
     assert not leftover.exists()
     assert tempfile.gettempdir() == before
+
+
+def test_upload_refused_before_the_body_is_spooled(monkeypatch, tmp_path):
+    """The guard answers 507 from Content-Length alone: the multipart parser never runs
+    (on a full disk it would fail with a bare 400)."""
+    from webapp.backend.main import app
+    from webapp.backend.routes import files as files_route
+    monkeypatch.setattr(file_storage, "ROOT", tmp_path / "uploads")
+    tif = write_tiff(tmp_path / "in.tif", golden_image())
+    monkeypatch.setattr(files_route.shutil, "disk_usage",
+                        lambda p: SimpleNamespace(total=10**9, used=10**9 - 1000, free=1000))
+    spools = []
+    real = tempfile.SpooledTemporaryFile
+    monkeypatch.setattr("starlette.formparsers.SpooledTemporaryFile",
+                        lambda *a, **k: spools.append(1) or real(*a, **k))
+    with TestClient(app) as client:
+        r = _client_upload(client, tif)
+    assert r.status_code == 507 and r.json()["detail"]["code"] == "insufficient_storage"
+    assert "needs about" in r.json()["detail"]["message"]
+    assert spools == []
+
+
+def test_backend_caps_libvips_threads(tmp_path):
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items() if k != "VIPS_CONCURRENCY"}
+    env["FREEGLAZ_WORK_DIR"] = str(tmp_path / "w")
+    out = subprocess.run([sys.executable, "-c", "import os, webapp.backend.main;"
+                          "print(os.environ['VIPS_CONCURRENCY'])"], capture_output=True, text=True,
+                         env=env, cwd=Path(__file__).resolve().parents[3], check=True).stdout.strip()
+    assert out == "2"

@@ -48,6 +48,38 @@ def _resolve_source(file_id: str) -> Path:
     return src
 
 
+class UploadSpaceGuard:
+    """ASGI middleware: refuse ``POST /api/files`` with 507 when its declared size cannot
+    fit twice in the working storage (the multipart spool, then the copy into the upload
+    folder), before the body is read. Uploads without Content-Length go through and are
+    checked by the route."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == "/api/files":
+            length = next((int(v) for k, v in scope.get("headers", [])
+                           if k == b"content-length" and v.isdigit()), None)
+            if length is not None:
+                from webapp.backend.services import work_storage
+                target = work_storage.tmp_dir() if work_storage.tmp_dir().exists() else file_storage.ROOT.parent
+                try:
+                    free = shutil.disk_usage(target).free
+                except OSError:
+                    free = None
+                if free is not None and free < 2 * length + UPLOAD_MARGIN_BYTES:
+                    from fastapi.responses import JSONResponse
+                    body = {"code": "insufficient_storage",
+                            "message": (f"Not enough disk space in {target.parent}: receiving this "
+                                        f"{length / 1e9:.2f} GB file needs about "
+                                        f"{(2 * length + UPLOAD_MARGIN_BYTES) / 1e9:.2f} GB, "
+                                        f"{free / 1e9:.2f} GB free.")}
+                    await JSONResponse(status_code=507, content={"detail": body})(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
 def _no_space(size, free) -> dict:
     need = f"{size / 1e9:.2f} GB to store" if size is not None else "the file does not fit"
     have = f", {free / 1e9:.2f} GB free" if free is not None else ""

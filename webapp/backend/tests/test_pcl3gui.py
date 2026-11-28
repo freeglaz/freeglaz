@@ -285,17 +285,21 @@ def test_unsupported_formats_refused(tmp_path):
         pcl3gui.TiffRaster(f32)
 
 
-def test_codec_without_decoder_refused_before_work(tmp_path):
-    pytest.importorskip("PIL")
-    try:
-        import imagecodecs  # noqa: F401
-        pytest.skip("imagecodecs installed: LZW is readable")
-    except ImportError:
-        pass
+def test_undecodable_compression_refused_before_work(tmp_path, monkeypatch):
+    """A compression neither tifffile nor libvips can decode is refused when the TIFF is
+    opened, with a way out, before any file is written."""
+    from lib.z9_client import tiff_codecs
     lzw = tmp_path / "lzw.tif"
     Image.fromarray(golden_image()).save(lzw, compression="tiff_lzw", dpi=(600, 600))
-    with pytest.raises(Z9PrintError, match="uncompressed"):
+    monkeypatch.setattr(tiff_codecs, "tifffile_decodes", lambda c: int(c) != 5)
+
+    def no_vips(path):
+        raise ValueError("no decoder for this compression")
+
+    monkeypatch.setattr(tiff_codecs, "SequentialBands", no_vips)
+    with pytest.raises(Z9PrintError, match="cannot be read here.*uncompressed"):
         pcl3gui.TiffRaster(lzw)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["lzw.tif"]
 
 
 # ─── cancellation, disk ────────────────────────────────────────────────────

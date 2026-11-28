@@ -366,6 +366,13 @@ class TiffInfo:
                 yres = page.tags[283].value
                 xdpi = float(xres[0]) / float(xres[1]) if isinstance(xres, tuple) else float(xres)
                 ydpi = float(yres[0]) / float(yres[1]) if isinstance(yres, tuple) else float(yres)
+                # ResolutionUnit (296): 3 = pixels per centimetre. Without this, a
+                # TIFF saved in centimetres was read as pixels per inch and printed
+                # 2.54 times too large. 2 (inch, the TIFF default) and 1 (no unit,
+                # historically read as inches) are left as they were.
+                if 296 in page.tags and int(page.tags[296].value) == 3:
+                    xdpi *= 2.54
+                    ydpi *= 2.54
 
             if not xdpi or not ydpi:
                 raise Z9PrintError(

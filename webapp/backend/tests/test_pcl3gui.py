@@ -465,3 +465,14 @@ def test_send_raw_refused_connection_says_nothing_was_sent(tmp_path):
     tif = write_tiff(tmp_path / "in.tif", golden_image())
     with pytest.raises(Z9SendError, match="No byte of the job was sent"):
         ops.send(make_job(tif, 300, 250), work_dir=tmp_path / "spool")
+
+
+# ─── TIFF resolution unit (shared by both print paths) ─────────────────────
+
+def test_tiffinfo_reads_centimetre_resolution(tmp_path):
+    from lib.z9_client.printing import TiffInfo
+    cm = write_tiff(tmp_path / "cm.tif", golden_image(), ppi=600 / 2.54, unit="CENTIMETER")
+    inch = write_tiff(tmp_path / "in.tif", golden_image())
+    a, b = TiffInfo.from_path(cm), TiffInfo.from_path(inch)
+    assert a.xdpi == pytest.approx(600, abs=1e-3) and a.ydpi == pytest.approx(600, abs=1e-3)
+    assert a.width_mm == pytest.approx(b.width_mm, abs=1e-3) == pytest.approx(300 / 600 * 25.4)

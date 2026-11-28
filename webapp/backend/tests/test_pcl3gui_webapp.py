@@ -85,6 +85,7 @@ def test_preview_pcl3gui_ok_on_z9_sheet(monkeypatch, tmp_path):
     data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"})
     assert data["can_print"] is True, data["blocking_issues"]
     assert any("experimental" in w for w in data["warnings"])
+    assert not any("promoted to 16-bit" in w for w in data["warnings"])
 
 
 def test_preview_pdf_default_unchanged(monkeypatch, tmp_path):

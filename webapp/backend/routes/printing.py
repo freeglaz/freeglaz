@@ -135,7 +135,8 @@ def print_preview(
         from webapp.backend.services.print_worker import pcl3gui_preview_issues
         p_blocking, p_warnings = pcl3gui_preview_issues(src, params, geometry, family)
         blocking.extend(p_blocking)
-        warnings.extend(p_warnings)
+        # The 8 -> 16-bit promotion notice is about the PDF path: PCL3GUI sends 8 bits.
+        warnings = [w for w in warnings if "promoted to 16-bit" not in w] + p_warnings
     if geometry is None:
         geometry = _empty_geometry(eff_w_mm, eff_h_mm)
 

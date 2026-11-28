@@ -74,6 +74,7 @@ from .exceptions import (
     Z9Error, Z9GeometryError, Z9PaperError, Z9PreflightError,
     Z9PrintCancelled, Z9PrintError, Z9SendError,
 )
+from . import tiff_codecs
 from .preflight import PreflightReport, preflight_pdfx4
 
 logger = logging.getLogger(__name__)
@@ -1177,12 +1178,19 @@ class PrintOps:
         """
         tiff_path = Path(tiff_path)
         with TiffFile(tiff_path) as tif:
-            arr = tif.asarray()
             page = tif.pages[0]
+            # tifffile decodes none/Deflate/PackBits/LZMA itself; LZW, JPEG, ZSTD...
+            # need imagecodecs (not shipped): libvips decodes those (same samples).
+            arr = tif.asarray() if tiff_codecs.tifffile_decodes(page.compression) else None
 
             icc_data = None
             if 34675 in page.tags:
                 icc_data = bytes(page.tags[34675].value)
+        if arr is None:
+            try:
+                arr = tiff_codecs.read_all(tiff_path)
+            except Exception as e:  # noqa: BLE001 — pyvips.Error, unsupported format
+                raise Z9PrintError(f"TIFF pixels cannot be decoded ({page.compression.name}): {e}") from e
 
         # Shape normalization
         if arr.ndim == 2:

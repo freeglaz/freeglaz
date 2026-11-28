@@ -56,6 +56,7 @@ from typing import Callable, Iterator, Optional
 import numpy as np
 from tifffile import TiffFile
 
+from . import tiff_codecs
 from .exceptions import Z9GeometryError, Z9PrintCancelled, Z9PrintError
 
 RESOLUTION_PPI = 600
@@ -143,12 +144,13 @@ class TiffRaster:
     Accepted: 8- or 16-bit unsigned samples, RGB (extra samples such as alpha are
     dropped, as on the PDF path) or single-channel grey, chunky layout, strips or tiles,
     any compression tifffile decodes without optional codecs (none, Deflate/ZIP, PackBits,
-    LZMA). Uncompressed strips are read row by row, so even a single huge strip stays
-    bounded in memory.
+    LZMA), and LZW, JPEG or ZSTD through libvips (``tiff_codecs``). Uncompressed strips
+    are read row by row, so even a single huge strip stays bounded in memory.
     """
 
     def __init__(self, path):
         self.path = Path(path)
+        self._vips = None           # tiff_codecs.SequentialBands for LZW, JPEG, ZSTD...
         self._tif = TiffFile(self.path)
         try:
             self._open()
@@ -213,13 +215,22 @@ class TiffRaster:
                 f"TIFF compressed in segments of {seg_bytes / 1e6:.0f} MB: too large to read "
                 "in bounded memory. Save it uncompressed, or compressed in strips or tiles.")
         try:
-            self._decode(0)
+            if tiff_codecs.tifffile_decodes(i.compression):
+                self._decode(0)
+            else:
+                # LZW, JPEG, ZSTD...: libvips decodes them, top to bottom, in bounded memory.
+                vb = tiff_codecs.SequentialBands(self.path)
+                im = vb.image
+                if (im.width, im.height, im.bands) != (i.width, i.height, i.samples) \
+                        or np.dtype(vb.dtype).itemsize * 8 != i.bits:
+                    raise ValueError(f"libvips sees {im.width}x{im.height}x{im.bands} {im.format}")
+                self._vips = vb
         except Z9PrintError:
             raise
-        except Exception as e:  # noqa: BLE001 — tifffile raises ValueError for missing codecs
+        except Exception as e:  # noqa: BLE001 — missing codec, unreadable data
             raise Z9PrintError(
                 f"TIFF compression {page.compression.name} cannot be read here ({e}). Save the "
-                "file uncompressed, or with ZIP/Deflate or PackBits compression.") from e
+                "file uncompressed, or with ZIP/Deflate, LZW or PackBits compression.") from e
 
     def close(self) -> None:
         self._tif.close()
@@ -247,6 +258,9 @@ class TiffRaster:
         """Yield ``(y0, band)`` in top-to-bottom order, ``band`` of shape (rows, width, samples)."""
         page, i = self._page, self.info
         W, H, S = i.width, i.height, i.samples
+        if self._vips is not None:
+            yield from self._vips.bands(max_rows)
+            return
         if page.is_tiled:
             th, tw = int(page.tilelength), int(page.tilewidth)
             across = -(-W // tw)

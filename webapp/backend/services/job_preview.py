@@ -94,11 +94,37 @@ def thumbnail_path(jobacct5: str) -> Path:
     return PREVIEWS_DIR / f"{jobacct5}.jpg"
 
 
-def _load_first_page(source: Path) -> Optional[Image.Image]:
-    """Load the 1st page of a source file into an RGB ``PIL.Image``.
+# Largest side of the image handed to the thumbnail and the page composite (both draw
+# at most a few hundred pixels): the TIFF is shrunk on load to this size.
+_LOAD_MAX_SIDE_PX = 2048
 
-    - TIFF / TIF: Pillow direct (native TIFF mode). 8-bit conversion via
-      ``.convert("RGB")`` which handles 16-bit → 8-bit.
+
+def _tiff_small_rgb(loadpath: str) -> Image.Image:
+    """Shrink-on-load a TIFF with libvips into a small 8-bit RGB ``PIL.Image``.
+
+    Never decodes the full image in memory, so it works for any print size (Pillow
+    decoded everything and refused past ~179 Mpx with ``DecompressionBombError``),
+    16-bit and LZW/JPEG files included. No colour conversion: like before, the values
+    are shown as they are. ``loadpath`` may carry libvips loader options.
+    """
+    import pyvips
+    img = pyvips.Image.thumbnail(loadpath, _LOAD_MAX_SIDE_PX, size="down")   # shrink only
+    if img.format != "uchar":
+        img = img.cast("uchar", shift=True)           # 16-bit scaled down, not truncated
+    if img.hasalpha():
+        img = img.flatten(background=255)
+    if img.bands == 1:
+        img = img.bandjoin([img, img])
+    elif img.bands > 3:
+        img = img.extract_band(0, n=3)
+    return Image.frombytes("RGB", (img.width, img.height), img.write_to_memory())
+
+
+def _load_first_page(source: Path) -> Optional[Image.Image]:
+    """Load the 1st page of a source file into a small RGB ``PIL.Image``.
+
+    - TIFF / TIF: libvips shrink-on-load (``_tiff_small_rgb``), at most
+      ``_LOAD_MAX_SIDE_PX`` on the long side, in bounded memory.
     - PDF: ``pypdfium2`` rasterizes the 1st page at ~150 DPI (enough for
       a thumb 512 px max).
     - Other formats: returns None (case not supposed to happen — the
@@ -107,10 +133,12 @@ def _load_first_page(source: Path) -> Optional[Image.Image]:
     suffix = source.suffix.lower()
     if suffix in (".tif", ".tiff"):
         try:
-            img = Image.open(source)
-            # ``.convert("RGB")`` also applies the EXIF rotation if needed
-            # (but mainly: 16-bit → 8-bit, RGBA → RGB, P → RGB).
-            return img.convert("RGB")
+            try:
+                return _tiff_small_rgb(str(source))
+            except Exception:  # noqa: BLE001 — pyvips.Error: single huge strip, memory ceiling
+                # Same retry as the upload preview (routes/files.py): lift libvips'
+                # memory ceiling for this one decode.
+                return _tiff_small_rgb(str(source) + "[unlimited]")
         except Exception:  # noqa: BLE001 — we log and return None
             logger.exception("job_preview: impossible de lire TIFF %s", source)
             return None

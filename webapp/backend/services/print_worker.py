@@ -434,7 +434,9 @@ async def run_real_job(
                     "image_x_mm":   geometry.image_x_mm,
                     "image_y_mm":   geometry.image_y_mm,
                     "media_source": geometry.media_source,
-                    "gloss_enhancer": params.gloss_enhancer == "image",
+                    # Effective GE: job.gloss after the lib's capability guard
+                    # (FULLPAGE / OFF; the API never sends "image").
+                    "gloss_enhancer": job.gloss == "FULLPAGE",
                 }
                 await job_lifecycle.finalize_submitted_job_async(
                     z9, source, prn, before_uuids,

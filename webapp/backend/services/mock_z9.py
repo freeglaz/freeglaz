@@ -174,7 +174,10 @@ class _MockJobs:
     queue_uuid = "demo-queue-0000"
 
     def get_jobs_snapshot(self):
-        return []
+        # Same shape as JobQueueOps.get_jobs_snapshot (the jobs subscriber, GET
+        # /api/jobs and the print worker read its keys): an empty, running queue.
+        return {"queue_status": "Running", "number_of_jobs": 0, "modification_number": 0,
+                "timestamp": "", "jobs": []}
 
     def find_new_reprint_job(self, *_a, **_k):
         return None

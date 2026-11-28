@@ -1,0 +1,186 @@
+"""Experimental PCL3GUI print path in the web app: preview checks and worker wiring.
+
+The print preview refuses what the PCL3GUI path does not support, with the reason;
+the worker builds PCL3GUI jobs in an on-disk spool, maps the streamed progress, and
+tells the worker thread to stop when the job is cancelled. Nothing reaches a printer.
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import ImageCms
+
+from webapp.backend.tests.test_pcl3gui import golden_image, write_tiff
+
+
+def _srgb_icc() -> bytes:
+    return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+
+
+def _fake_z9(model="HP DesignJet Z9+ 44in", send=None):
+    dashboard = {
+        "identification": {"ModelName": model, "SerialNumber": "S", "FwReleaseName": "F"},
+        "ink_levels": {}, "ink_warnings": [], "global_status": "Ready",
+        "loaded_paper_id": "P", "loaded_paper_name": "FakePaper",
+        "loaded_paper_source": "MANUAL_FEED",
+        "loaded_paper_width_mm": 210.0, "loaded_paper_length_mm": 297.0,
+    }
+
+    class _Device:
+        def status(self):
+            return dashboard
+
+        def device_status(self):
+            return {"ActivitiesOverview": {"MostRelevantActivity": {"Name": "NoActivity"}}}
+
+    class _Paper:
+        def get(self, _):
+            return {"id": "P", "name": "FakePaper", "category_id": "PHOTO", "is_factory": False}
+
+        def capabilities(self, _):
+            return None
+
+    class _Jobs:
+        def get_jobs_snapshot(self):
+            return {"queue_status": "Running", "number_of_jobs": 0, "modification_number": 0,
+                    "timestamp": "", "jobs": []}
+
+    class _Soap:
+        def get_profile(self, medium_id, gloss_enhancer="FULLPAGE", color_space="PRINTER_RGB"):
+            return {"outcome": "OK", "icc_bytes": _srgb_icc()}
+
+    return SimpleNamespace(device=_Device(), paper=_Paper(), jobs=_Jobs(), soap=_Soap(),
+                           print=SimpleNamespace(send=send), host="fake")
+
+
+def _upload_600ppi(storage_root: Path, ppi=600):
+    from webapp.backend.services import file_storage
+    fid, d = file_storage.new_storage()
+    write_tiff(d / "source.tif", golden_image(), ppi=ppi)
+    return fid
+
+
+def _preview(monkeypatch, tmp_path, params, model="HP DesignJet Z9+ 44in", ppi=600):
+    from fastapi.testclient import TestClient
+    from webapp.backend.main import app
+    from webapp.backend.routes.status import get_z9
+    monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
+    fid = _upload_600ppi(tmp_path, ppi)
+    app.state.capabilities_cache = {}
+    app.state.paper_icc_cache = {}
+    app.dependency_overrides[get_z9] = lambda: _fake_z9(model)
+    try:
+        r = TestClient(app).post("/api/print/preview", json={"file_id": fid, "params": params})
+    finally:
+        app.dependency_overrides.clear()
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_preview_pcl3gui_ok_on_z9_sheet(monkeypatch, tmp_path):
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"})
+    assert data["can_print"] is True, data["blocking_issues"]
+    assert any("experimental" in w for w in data["warnings"])
+
+
+def test_preview_pdf_default_unchanged(monkeypatch, tmp_path):
+    data = _preview(monkeypatch, tmp_path, {})
+    assert data["can_print"] is True
+    assert not any("PCL3GUI" in w for w in data["warnings"])
+
+
+@pytest.mark.parametrize("params,model,ppi,needle", [
+    ({"pdl": "PCL3GUI", "max_detail": "ON"}, "HP DesignJet Z9+ 44in", 600, "Max Detail"),
+    ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ 44in", 300, "300.00 ppi"),
+    ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ Pro 64in", 600, "Z9 (base model) only"),
+])
+def test_preview_pcl3gui_blocks(monkeypatch, tmp_path, params, model, ppi, needle):
+    data = _preview(monkeypatch, tmp_path, params, model=model, ppi=ppi)
+    assert data["can_print"] is False
+    assert any(needle in m for m in data["blocking_issues"]), data["blocking_issues"]
+
+
+def _run_worker(monkeypatch, tmp_path, send, params=None, model="HP DesignJet Z9+ 44in"):
+    from webapp.backend.models import PrintParams
+    from webapp.backend.services.print_worker import run_real_job
+    monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
+    monkeypatch.setenv("FREEGLAZ_PCL3GUI_SPOOL", str(tmp_path / "spool"))
+    fid = _upload_600ppi(tmp_path)
+    events = []
+    params = {"pdl": "PCL3GUI"} if params is None else params
+    coro = run_real_job(fid, PrintParams(**params), sink=events.append,
+                        z9=_fake_z9(model, send), capabilities_cache={})
+    return fid, events, coro
+
+
+def test_worker_pcl3gui_spool_on_disk_progress_and_cleanup(monkeypatch, tmp_path):
+    seen = {}
+
+    def send(job, on_progress=None, work_dir=None, cancel_event=None, **_):
+        seen.update(pdl=job.pdl, work_dir=Path(work_dir), cancel=cancel_event,
+                    max_detail=job.max_detail)
+        assert Path(work_dir).is_dir()
+        on_progress("raster", {"done": 50, "total": 100})
+        on_progress("raster_check", {"done": 1, "total": 4})
+        on_progress("sending", {"done": 3, "total": 4})
+        on_progress("done", {})
+
+    _fid, events, coro = _run_worker(monkeypatch, tmp_path, send)
+    asyncio.run(coro)
+    assert seen["pdl"] == "PCL3GUI" and isinstance(seen["cancel"], threading.Event)
+    assert seen["work_dir"].parent == tmp_path / "spool"
+    assert not seen["work_dir"].exists()                     # removed after the job
+    progress = [(e.stage.value, e.progress) for e in events]
+    assert ("rendering", 44) in progress and ("preflight", 73) in progress
+    assert ("sending", 95) in progress and progress[-1] == ("done", 100)
+
+
+def test_worker_pdf_path_call_unchanged(monkeypatch, tmp_path):
+    seen = {}
+
+    def send(job, on_progress=None, **kw):
+        seen.update(kw=kw, pdl=job.pdl)
+
+    _fid, events, coro = _run_worker(monkeypatch, tmp_path, send, params={})
+    asyncio.run(coro)
+    assert seen == {"kw": {}, "pdl": "PDF"}
+    assert not (tmp_path / "spool").exists()
+
+
+def test_worker_pcl3gui_refused_on_z9pro(monkeypatch, tmp_path):
+    def send(*a, **k):
+        raise AssertionError("must not be called")
+
+    _fid, events, coro = _run_worker(monkeypatch, tmp_path, send, model="HP DesignJet Z9+ Pro 64in")
+    asyncio.run(coro)
+    assert events[-1].stage.value == "error"
+    assert "Z9 (base model) only" in events[-1].message
+
+
+def test_worker_cancel_sets_the_thread_event(monkeypatch, tmp_path):
+    started, release, seen = threading.Event(), threading.Event(), {}
+
+    def send(job, on_progress=None, work_dir=None, cancel_event=None, **_):
+        seen["cancel"] = cancel_event
+        started.set()
+        release.wait(5)
+
+    async def scenario():
+        _fid, _events, coro = _run_worker(monkeypatch, tmp_path, send)
+        task = asyncio.ensure_future(coro)
+        for _ in range(500):
+            if started.is_set() or task.done():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set(), _events
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert seen["cancel"].is_set()
+        release.set()
+
+    asyncio.run(scenario())

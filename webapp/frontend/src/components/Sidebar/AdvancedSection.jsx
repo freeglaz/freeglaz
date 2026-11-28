@@ -136,7 +136,12 @@ export default function AdvancedSection({
               </button>
             </div>
           </Row>
-          <Row label={t('print.advanced_max_detail')}><Toggle on={value.maxDetail} onChange={(v) => upd({ maxDetail: v })}/></Row>
+          <Row label={t('print.advanced_max_detail')}>
+            {/* PCL3GUI sends 600 ppi: Max Detail is forced off (and sent OFF, see App.jsx). */}
+            <Toggle on={value.maxDetail && value.pdl !== 'PCL3GUI'}
+                    disabled={value.pdl === 'PCL3GUI'}
+                    onChange={(v) => upd({ maxDetail: v })}/>
+          </Row>
           <Row label={t('print.advanced_dry_time')}>
             <Select value={value.dryTime} onChange={(v) => upd({ dryTime: v })}
                     options={[
@@ -149,6 +154,13 @@ export default function AdvancedSection({
                     options={[
                       { value: 'Couleur', label: t('print.advanced_render_color') },
                       { value: 'Niveaux de gris', label: t('print.advanced_render_grayscale') },
+                    ]}/>
+          </Row>
+          <Row label={t('print.advanced_pdl')}>
+            <Select value={value.pdl || 'PDF'} onChange={(v) => upd({ pdl: v })}
+                    options={[
+                      { value: 'PDF', label: t('print.advanced_pdl_pdf') },
+                      { value: 'PCL3GUI', label: t('print.advanced_pdl_pcl3gui') },
                     ]}/>
           </Row>
         </div>

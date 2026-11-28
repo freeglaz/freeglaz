@@ -48,6 +48,9 @@ const DEFAULT_ADVANCED = {
   // never takes over again (otherwise it would re-rotate the image on recompute).
   orientation: 0,
   orientationTouched: false,
+  // Page description language: PDF (default) or PCL3GUI (experimental raster path,
+  // Z9 base model on sheets). Back to PDF on every launch.
+  pdl: 'PDF',
 };
 
 /** Auto center (mm) — null if paper / image dims unavailable. */
@@ -82,9 +85,10 @@ function toBackendParams(params, advanced, autoX, autoY) {
     offset_x_mm:    effX - autoX,  // delta for the backend
     offset_y_mm:    effY - autoY,
     orientation:    advanced.orientation,
-    max_detail:     advanced.maxDetail ? 'ON' : 'OFF',
+    max_detail:     (advanced.maxDetail && advanced.pdl !== 'PCL3GUI') ? 'ON' : 'OFF',
     drytime:        advanced.dryTime === 'Étendu' ? 'EXTENDED' : 'NORMAL',
     rendermode:     advanced.renderMode === 'Niveaux de gris' ? 'GRAYSCALE' : 'COLOR',
+    pdl:            advanced.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF',
   };
 }
 

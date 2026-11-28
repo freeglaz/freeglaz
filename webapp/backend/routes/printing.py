@@ -112,6 +112,7 @@ def print_preview(
         params.orientation, file_info.width_mm, file_info.height_mm,
     )
     geometry = None
+    family = None
     if loaded is not None:
         other = print_geometry.other_sources_warning(loaded)
         if other:
@@ -130,6 +131,11 @@ def print_preview(
             )
             blocking.extend(g_blocking)
             warnings.extend(g_warnings)
+    if params.pdl == "PCL3GUI":
+        from webapp.backend.services.print_worker import pcl3gui_preview_issues
+        p_blocking, p_warnings = pcl3gui_preview_issues(src, params, geometry, family)
+        blocking.extend(p_blocking)
+        warnings.extend(p_warnings)
     if geometry is None:
         geometry = _empty_geometry(eff_w_mm, eff_h_mm)
 

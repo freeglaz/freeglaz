@@ -44,6 +44,10 @@ before ``TestClient(app)`` so that the SSE tests stay sub-second.
 import asyncio
 import logging
 import os
+import shutil
+import threading
+import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -127,7 +131,92 @@ _LIB_STAGE_MAP: dict[str, tuple[JobStage, int, str]] = {
     "prn":       (JobStage.RENDERING, 60,  "Generating the PRN"),
     "send":      (JobStage.SENDING,   85,  "Sending to the Z9"),
     "done":      (JobStage.DONE,      100, "Print sent"),
+    # Experimental PCL3GUI path (raster streamed to disk, then decoded back).
+    "raster":       (JobStage.RENDERING, 20, "Encoding the PCL3GUI raster"),
+    "raster_check": (JobStage.PREFLIGHT, 70, "Checking the PCL3GUI raster"),
+    "sending":      (JobStage.SENDING,   85, "Sending to the Z9"),
 }
+
+# Stages that report ``done`` / ``total``: progress moves inside [start, end].
+_LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
+    "raster":       (20, 69),
+    "raster_check": (70, 84),
+    "sending":      (85, 99),
+}
+
+# PCL3GUI jobs are built on disk, never in /tmp (a RAM-backed tmpfs on Fedora, and a
+# 3 GB one inside the Flatpak sandbox): one folder per job under the user cache.
+PCL3GUI_SPOOL_MAX_AGE_S = 24 * 3600
+
+
+def pcl3gui_spool_root() -> Path:
+    env = os.environ.get("FREEGLAZ_PCL3GUI_SPOOL")
+    if env:
+        return Path(env).expanduser()
+    cache = os.environ.get("XDG_CACHE_HOME")
+    return (Path(cache).expanduser() if cache else Path.home() / ".cache") / "freeglaz" / "pcl3gui"
+
+
+def _purge_pcl3gui_spool(root: Path) -> None:
+    """Remove job folders left over for more than a day (crash, failed transmission)."""
+    if not root.is_dir():
+        return
+    cutoff = time.time() - PCL3GUI_SPOOL_MAX_AGE_S
+    for child in root.iterdir():
+        try:
+            if child.is_dir() and child.stat().st_mtime < cutoff:
+                shutil.rmtree(child, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
+                           family: Optional[str]) -> tuple[list[str], list[str]]:
+    """Blocking issues and warnings of the PCL3GUI path, for the print preview.
+
+    Same checks as at print time (``pcl3gui.static_issues`` / ``raster_issues``), so
+    the Print button is disabled with the reason instead of failing at launch.
+    """
+    from types import SimpleNamespace
+    from lib.z9_client import pcl3gui, printer_model
+
+    blocking: list[str] = []
+    warnings = ["PCL3GUI (experimental): 8-bit raster at 600 ppi, validated on the Z9 "
+                "base model with sheets only"]
+    if family != printer_model.FAMILY_Z9:
+        blocking.append("PCL3GUI is validated on the Z9 (base model) only")
+    if geometry is None:
+        return blocking, warnings
+    is_tiff = source.suffix.lower() in (".tif", ".tiff")
+    job = SimpleNamespace(
+        tiff_path=source if is_tiff else None,
+        media_source=("MANUALFEED" if geometry.media_source == "MANUAL_FEED"
+                      else geometry.media_source),
+        page_layout=geometry.page_layout, max_detail=params.max_detail,
+        quality=params.quality, rendermode=params.rendermode, copies=params.copies,
+        orientation=params.orientation,
+        image_w_mm=geometry.image_width_mm, image_h_mm=geometry.image_height_mm,
+    )
+    blocking += pcl3gui.static_issues(job)
+    if is_tiff:
+        try:
+            with pcl3gui.TiffRaster(source) as raster:
+                blocking += pcl3gui.raster_issues(job, raster.info)
+                if raster.info.bits == 16:
+                    warnings.append("16-bit file: PCL3GUI sends 8 bits per channel "
+                                    "(rounded to the nearest value), like HP Click")
+        except Z9PrintError as e:
+            blocking.append(str(e))
+    return blocking, warnings
+
+
+def _stage_progress(stage: str, data: dict, default: int) -> int:
+    span = _LIB_STAGE_SPAN.get(stage)
+    total = data.get("total") if span else None
+    if not total:
+        return default
+    lo, hi = span
+    return lo + int((hi - lo) * min(1.0, max(0.0, data.get("done", 0) / total)))
 
 
 def _serialize_progress_data(data: dict[str, Any]) -> dict[str, Any]:
@@ -193,6 +282,7 @@ def _build_lib_job(
         drytime=params.drytime,
         cutter="ON",
         copies=params.copies,
+        pdl=params.pdl,
         # Orientation: the geometry (image_w/h_mm, sheet_h) already
         # reflects the transposed dims; the lib rotates the pixel buffer
         # accordingly.
@@ -269,6 +359,25 @@ async def run_real_job(
 
         job = _build_lib_job(source, params, loaded, geometry, original_filename=original_name)
 
+        send_kwargs: dict[str, Any] = {}
+        spool_dir: Optional[Path] = None
+        cancel_evt = threading.Event()
+        if job.pdl == "PCL3GUI":
+            # Experimental path: Z9 base on sheet only (notes 181-184). Refused with the
+            # reasons spelled out, before anything is built.
+            from lib.z9_client import pcl3gui
+            issues = []
+            if family != printer_model.FAMILY_Z9:
+                issues.append("PCL3GUI is validated on the Z9 (base model) only")
+            issues += pcl3gui.static_issues(job)
+            if issues:
+                raise Z9PrintError("PCL3GUI: " + "; ".join(issues))
+            root = pcl3gui_spool_root()
+            _purge_pcl3gui_spool(root)
+            spool_dir = root / uuid.uuid4().hex
+            spool_dir.mkdir(parents=True, exist_ok=False)
+            send_kwargs = {"work_dir": spool_dir, "cancel_event": cancel_evt}
+
         # ─── Embed the live RESIDENT profile, read FRESH at the print go ──
         # freeglaz never converts values: it embeds the resident of the loaded
         # (paper, GE) so source == what the firmware decodes with → the user's
@@ -295,6 +404,7 @@ async def run_real_job(
                 logger.debug("Unknown PrintOps stage, ignored: %s", stage)
                 return
             target_stage, progress, message = mapping
+            progress = _stage_progress(stage, data, progress)
             payload = _serialize_progress_data(data)
             evt = _evt(target_stage, progress, message, data=payload or None)
             # Thread-safe dispatch to the event loop (sink touches the asyncio queues)
@@ -307,9 +417,19 @@ async def run_real_job(
             job_lifecycle.snapshot_current_uuids, z9,
         )
 
-        await asyncio.to_thread(
-            z9.print.send, job, on_progress=on_progress,
-        )
+        try:
+            await asyncio.to_thread(
+                z9.print.send, job, on_progress=on_progress, **send_kwargs,
+            )
+        except asyncio.CancelledError:
+            # The worker thread keeps running: tell it to stop. The PCL3GUI path stops
+            # before transmission; once sending has started it completes (never resent).
+            cancel_evt.set()
+            raise
+        except BaseException:
+            if spool_dir is not None and captured_prn_path["path"] is None:
+                shutil.rmtree(spool_dir, ignore_errors=True)   # nothing sent: no trace kept
+            raise
 
         # ─── Post-submit: thumb + mapping (best-effort, non-blocking) ──
         # If any step fails (PRN not found, polling timeout, etc.),
@@ -343,6 +463,9 @@ async def run_real_job(
                 logger.exception(
                     "Post-submit thumb+mapping failed — job already sent OK"
                 )
+        if spool_dir is not None:
+            # PCL3GUI: the PRN was only needed for JobAcct5 (read above).
+            shutil.rmtree(spool_dir, ignore_errors=True)
 
     except Z9PrintError as e:
         sink(_evt(JobStage.ERROR, 0, str(e),

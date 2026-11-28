@@ -156,6 +156,10 @@ class PrintParams(BaseModel):
     max_detail: Literal["ON", "OFF"] = "OFF"
     drytime: Literal["NORMAL", "EXTENDED"] = "NORMAL"
     rendermode: Literal["COLOR", "GRAYSCALE"] = "COLOR"
+    # Page description language. PDF/X-4 is the default and validated path; PCL3GUI is
+    # an experimental 8-bit raster path, Z9 base model on sheets only (see
+    # lib/z9_client/pcl3gui.py). Never chosen automatically.
+    pdl: Literal["PDF", "PCL3GUI"] = "PDF"
 
     media_source_override: Optional[Literal["AUTO", "MANUALFEED", "ROLL"]] = None
     sheet_width_mm_override: Optional[float] = None

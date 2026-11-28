@@ -209,6 +209,56 @@ def mm_to_pjl(mm: float) -> int:
     return round(mm * PJL_PER_MM)
 
 
+def pjl_geometry(job: "PrintJob") -> dict:
+    """PJL page geometry of a job, shared by the PDF and PCL3GUI paths.
+
+    Margins come from the job offsets (LEFT/TOPMARGIN), the page is the image plus
+    margins (the GE window), and EFFECTIVE* follow the firmware's conventions. The keys
+    are the keyword arguments of ``PrintOps._build_pjl_header``, plus ``rightmargin``.
+    """
+    bottommargin_pjl = BOTTOMMARGIN_PJL_BY_SOURCE[job.media_source]
+    topmargin = mm_to_pjl(job.offset_y_mm)
+    leftmargin = mm_to_pjl(job.offset_x_mm)
+    return {
+        "paperwidth": leftmargin + mm_to_pjl(job.image_w_mm) + RIGHTMARGIN_PJL,
+        "paperlength": topmargin + mm_to_pjl(job.image_h_mm) + bottommargin_pjl,
+        "topmargin": topmargin,
+        "leftmargin": leftmargin,
+        "bottommargin_pjl": bottommargin_pjl,
+        "rightmargin": RIGHTMARGIN_PJL,
+        # Effective* = internal values for the firmware (slightly shifted)
+        "etm": topmargin - 1,
+        "elm": leftmargin - 1,
+        "erm": RIGHTMARGIN_PJL - 1,
+        "ebm": bottommargin_pjl,
+        "ew": mm_to_pjl(job.image_w_mm),
+        "el": mm_to_pjl(job.image_h_mm),
+    }
+
+
+def pjl_job_identity(job: "PrintJob") -> dict:
+    """User, timestamp, fresh JobAcct5 and sanitised file name of a new print."""
+    username = job.username or os.environ.get("USER") or "freeglaz"
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    # JobAcct5 - fresh UUID4 per print. Without it, the Z9 treats 2
+    # consecutive PRNs with the same JOB NAME as the same job and
+    # silently overwrites the previous one in the queue (verified
+    # empirically). UUID format: uppercase, with dashes, without braces.
+    job_uuid = str(uuid.uuid4()).upper()
+    # Source filename for the PJL JOB NAME. We prefer
+    # ``job.source_filename`` (original uploaded name) if provided,
+    # otherwise we fall back to ``path.name`` (which is "source.tif" for
+    # webapp uploads - not very useful to distinguish 2 jobs in the Z9
+    # queue). Sanitize ASCII to stay firmware-safe.
+    if job.source_filename:
+        source_name = job.source_filename
+    else:
+        source_path = job.tiff_path or job.pdf_path
+        source_name = Path(source_path).name if source_path else "untitled"
+    return {"username": username, "timestamp": timestamp, "job_uuid": job_uuid,
+            "job_filename": sanitize_for_pjl(source_name)}
+
+
 def paperwidth_pjl(offset_x_mm: float, image_w_mm: float) -> int:
     """PAPERWIDTH as ``build_prn`` emits it, in PJL units (LEFTMARGIN + image +
     RIGHTMARGIN, each rounded the way build_prn rounds them)."""
@@ -757,49 +807,18 @@ class PrintOps:
         if not pdf_path.exists():
             raise Z9PrintError(f"PDF not found: {pdf_path}")
 
-        # PJL computations - mechanical margins per media_source
-        bottommargin_pjl = BOTTOMMARGIN_PJL_BY_SOURCE[job.media_source]
-
-        topmargin = mm_to_pjl(job.offset_y_mm)
-        leftmargin = mm_to_pjl(job.offset_x_mm)
-        paperwidth = leftmargin + mm_to_pjl(job.image_w_mm) + RIGHTMARGIN_PJL
-        paperlength = topmargin + mm_to_pjl(job.image_h_mm) + bottommargin_pjl
-
-        # Effective* = internal values for the firmware (slightly shifted)
-        etm = topmargin - 1
-        elm = leftmargin - 1
-        erm = RIGHTMARGIN_PJL - 1
-        ebm = bottommargin_pjl
-        ew = mm_to_pjl(job.image_w_mm)
-        el = mm_to_pjl(job.image_h_mm)
-
-        username = job.username or os.environ.get("USER") or "freeglaz"
-        timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-
-        # JobAcct5 - fresh UUID4 per print. Without it, the Z9 treats 2
-        # consecutive PRNs with the same JOB NAME as the same job and
-        # silently overwrites the previous one in the queue (verified
-        # empirically). UUID format: uppercase, with dashes, without braces.
-        job_uuid = str(uuid.uuid4()).upper()
-        # Source filename for the PJL JOB NAME. We prefer
-        # ``job.source_filename`` (original uploaded name) if provided,
-        # otherwise we fall back to ``path.name`` (which is "source.tif" for
-        # webapp uploads - not very useful to distinguish 2 jobs in the Z9
-        # queue). Sanitize ASCII to stay firmware-safe.
-        if job.source_filename:
-            source_name = job.source_filename
-        else:
-            source_path = job.tiff_path or job.pdf_path
-            source_name = Path(source_path).name if source_path else "untitled"
-        job_filename = sanitize_for_pjl(source_name)
+        # PJL computations - mechanical margins per media_source (shared with
+        # the PCL3GUI path: same page values by construction)
+        g = pjl_geometry(job)
+        ident = pjl_job_identity(job)
 
         header_lines = self._build_pjl_header(
-            job=job, username=username, timestamp=timestamp,
-            job_uuid=job_uuid, job_filename=job_filename,
-            paperwidth=paperwidth, paperlength=paperlength,
-            topmargin=topmargin, leftmargin=leftmargin,
-            bottommargin_pjl=bottommargin_pjl,
-            etm=etm, elm=elm, erm=erm, ebm=ebm, ew=ew, el=el,
+            job=job, username=ident["username"], timestamp=ident["timestamp"],
+            job_uuid=ident["job_uuid"], job_filename=ident["job_filename"],
+            paperwidth=g["paperwidth"], paperlength=g["paperlength"],
+            topmargin=g["topmargin"], leftmargin=g["leftmargin"],
+            bottommargin_pjl=g["bottommargin_pjl"],
+            etm=g["etm"], elm=g["elm"], erm=g["erm"], ebm=g["ebm"], ew=g["ew"], el=g["el"],
         )
 
         # Writing the PRN

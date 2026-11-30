@@ -1030,11 +1030,28 @@ class PaperOps:
         kwargs["workflow_kind"] = "SCAN_ONLY"
         return self.profile(ref, **kwargs)
 
+    def _require_mechanical_edit(self):
+        """Refuse a mechanical-property write unless the printer is a Z9.
+
+        Last line of defence behind the webapp guard: the HP Utility block
+        below is only proven on the Z9 (``printer_model.mechanical_edit_supported``).
+        An unidentified printer is refused too (``printer_family`` raises)."""
+        from .printer_model import mechanical_edit_supported, printer_family
+        family = printer_family(self._client)
+        if not mechanical_edit_supported(family):
+            raise Z9PaperError(
+                "Mechanical properties can only be written on a DesignJet Z9 "
+                f"(this printer: {family or 'unknown model'}); nothing was sent."
+            )
+
     def set_mechanical_properties(
         self, medium_id, pen_to_rib="LOW", dry_time_factor=100,
         star_wheels="INTERMEDIATE", cutter=1,
     ):
-        """Modifies the 4 mechanical properties of a custom paper (bit-perfect HP DJ Utility)."""
+        """Modifies the 4 mechanical properties of a custom paper (bit-perfect HP DJ Utility).
+
+        Z9 only: refused (nothing sent) on any other printer family."""
+        self._require_mechanical_edit()
         sw = "".join(
             f"<EO:StarWheelPos{p}>{star_wheels}</EO:StarWheelPos{p}>"
             for p in ["LowerRoll", "LowerRoll1", "LowerRoll2",
@@ -1099,7 +1116,10 @@ class PaperOps:
 
         :param enabled: True = cutter ON (HP default); False = OFF (no-cut).
         :return: True if outcome="OK".
+
+        Z9 only: refused (nothing sent) on any other printer family.
         """
+        self._require_mechanical_edit()
         body = self.build_cutter_only_body(medium_id, enabled)
         xml = self._client.soap.call_paper_mgmt("setMediumProperties", body)
         if 'outcome="OK"' not in xml:
@@ -1107,7 +1127,10 @@ class PaperOps:
         return True
 
     def restore_default_preset(self, medium_id):
-        """Restores the Variable properties of a custom paper to the donor values."""
+        """Restores the Variable properties of a custom paper to the donor values.
+
+        Z9 only: refused (nothing sent) on any other printer family."""
+        self._require_mechanical_edit()
         body = (
             f'<PM:SET-DEFAULT-PAPER-PRESET-REQUEST>'
             f'<PM:MediumId>{medium_id}</PM:MediumId>'

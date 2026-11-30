@@ -57,6 +57,7 @@ from lib.z9_client.papers import _is_custom_mediaid  # additive discipline: alre
 from lib.z9_client.parsers import parse_soap_medium_list
 
 from lib.z9_client import icc_backups          # unified per-serial backup service (B-backups)
+from lib.z9_client import printer_model        # family allow-list (mechanical properties)
 from lib.z9_client import store as _store      # get_serial bridge
 from webapp.backend.routes.status import get_z9
 from webapp.backend.services import (
@@ -278,12 +279,148 @@ def _backup_current_profile(
     return backup_path
 
 
+# ─── Mechanical properties (DesignJet Z9 only) ───────────────────────
+#
+# The four fields and the SOAP block written back (``PaperOps.
+# set_mechanical_properties``, bit-identical to HP Utility) are the Z9's. They
+# are proven on the Z9 only (``printer_model.mechanical_edit_supported``):
+#   - any other family, a non-DesignJet and a failed identification are refused
+#     server side, BEFORE any SOAP call — the frontend guard is a convenience;
+#   - outside the Z9 none of the four fields is returned, and no fallback value;
+#   - on the Z9 a value the printer did not report is never replaced by a
+#     default: the GET reports it as missing and the POST refuses to write.
+# The family and the serial are read from the client that will receive the
+# write (``app.state.z9``, rebuilt on a printer change); the POST carries the
+# serial the form was read from, so a printer change in between is refused.
+# The SOAP body of a valid request is unchanged byte for byte.
+
+_PEN_TO_RIB_VALUES = ("LOW", "HIGH")                    # EngineOperations.xsd
+_STAR_WHEEL_VALUES = ("LOW", "INTERMEDIATE", "HIGH")    # EngineOperations.xsd
+_DRY_TIME_FACTORS = (0, 50, 100, 150)   # offered by the wizard (HP Utility's values)
+_MECHANICAL_FIELDS = ("pen_to_rib", "dry_time_factor", "star_wheel_pos", "cutter")
+
+
+def _mechanical_family(z9: Z9Client) -> Optional[str]:
+    """Family of the printer behind ``z9``. Any identification failure is a
+    refusal (502), never a pass."""
+    try:
+        return printer_model.printer_family(z9)
+    except Exception as e:  # noqa: BLE001 — fail closed whatever the cause
+        logger.warning("mechanical-properties: cannot identify the printer: %s", e)
+        raise HTTPException(502, detail={
+            "code": "printer_identification_failed",
+            "message": f"Cannot identify the printer: {e}",
+        })
+
+
+def _require_mechanical_edit(z9: Z9Client) -> str:
+    """Refuse (before any SOAP) unless the printer is a Z9; return its family."""
+    family = _mechanical_family(z9)
+    if not printer_model.mechanical_edit_supported(family):
+        raise HTTPException(409, detail={
+            "code": "mechanical_unsupported_model",
+            "family": family,
+            "message": ("Mechanical paper properties are only supported on the "
+                        "DesignJet Z9 for now; nothing was sent to the printer."),
+        })
+    return family
+
+
+def _destination_serial(z9: Z9Client) -> str:
+    try:
+        return _store.get_serial(z9)
+    except Exception as e:  # noqa: BLE001 — fail closed
+        logger.warning("mechanical-properties: cannot read the serial: %s", e)
+        raise HTTPException(502, detail={
+            "code": "printer_identification_failed",
+            "message": f"Cannot read the printer serial number: {e}",
+        })
+
+
+def _mechanical_values(settings: dict) -> dict:
+    """The four Z9 fields exactly as the printer reports them; ``None`` when a
+    field is absent or holds a value the form cannot represent (so it can never
+    be silently replaced by a form default)."""
+    pen = settings.get("PenToRib")
+    try:
+        dry = int(settings.get("DryTimeFactor"))
+    except (TypeError, ValueError):
+        dry = None
+    # Show the register we actually WRITE (StarWheelPos*Roll*, bit-identical to HP),
+    # NOT LowerSheet (never written by us or HP → the edit stayed invisible).
+    # Fallbacks LowerSheet/StarWheel = robustness (legacy media not reporting the Roll).
+    wheel = next((settings[k] for k in ("StarWheelPosLowerRoll", "StarWheelPosLowerSheet",
+                                        "StarWheelPos") if k in settings), None)
+    return {
+        "pen_to_rib": pen if pen in _PEN_TO_RIB_VALUES else None,
+        "dry_time_preset": settings.get("DryTimePreset") or None,
+        "dry_time_factor": dry,
+        "star_wheel_pos": wheel if wheel in _STAR_WHEEL_VALUES else None,
+        "cutter": {"1": True, "0": False}.get(settings.get("Cutter")),
+    }
+
+
+def _mechanical_payload(family: str, serial: Optional[str], paper: Optional[dict]) -> dict:
+    values = _mechanical_values((paper or {}).get("settings") or {})
+    missing = [f for f in _MECHANICAL_FIELDS if values[f] is None]
+    return {
+        "supported": True,
+        "family": family,
+        "serial": serial,
+        **values,
+        "missing": missing,
+        "complete": not missing,
+        "editable": not missing,
+    }
+
+
+def _validate_mechanical_request(body: Optional[dict]) -> dict:
+    """Every field must be present and typed: nothing is defaulted (a partial
+    request never writes arbitrary values). 422 otherwise."""
+    body = body if isinstance(body, dict) else {}
+    required = ("pen_to_rib", "dry_time_factor", "star_wheels_position",
+                "cutter_enabled", "expected_serial")
+    missing = [k for k in required if body.get(k) is None]
+    invalid = []
+    if "pen_to_rib" not in missing and body["pen_to_rib"] not in _PEN_TO_RIB_VALUES:
+        invalid.append("pen_to_rib")
+    if ("star_wheels_position" not in missing
+            and body["star_wheels_position"] not in _STAR_WHEEL_VALUES):
+        invalid.append("star_wheels_position")
+    dry = body.get("dry_time_factor")
+    if "dry_time_factor" not in missing and (isinstance(dry, bool) or not isinstance(dry, int)):
+        invalid.append("dry_time_factor")
+    if "cutter_enabled" not in missing and not isinstance(body["cutter_enabled"], bool):
+        invalid.append("cutter_enabled")
+    serial = body.get("expected_serial")
+    if "expected_serial" not in missing and not (isinstance(serial, str) and serial.strip()):
+        invalid.append("expected_serial")
+    if missing or invalid:
+        raise HTTPException(422, detail={
+            "code": "mechanical_request_incomplete" if missing else "mechanical_request_invalid",
+            "missing": missing,
+            "invalid": invalid,
+            "message": "Incomplete or invalid request; nothing was sent to the printer.",
+        })
+    return body
+
+
 @router.get("/{mediaid}/mechanical-properties")
 def get_mechanical_properties(
     mediaid: str = Path(..., pattern=_MEDIAID_REGEX),
     z9: Z9Client = Depends(_require_z9),
 ) -> dict:
-    """Mechanical properties of a paper (4 SOAP Variable fields)."""
+    """Mechanical properties of a paper (4 SOAP Variable fields), Z9 only.
+
+    Outside the Z9: ``{"supported": false, ...}`` and none of the four fields.
+    On the Z9: the values the printer reports (``None`` + listed in ``missing``
+    when absent), the ``serial`` the POST must echo, ``editable`` when complete.
+    """
+    family = _mechanical_family(z9)
+    if not printer_model.mechanical_edit_supported(family):
+        return {"supported": False, "editable": False, "family": family,
+                "reason": "unsupported_model"}
+    serial = _destination_serial(z9)
     try:
         paper = z9.paper.details(mediaid)
     except Z9Error as e:
@@ -291,20 +428,7 @@ def get_mechanical_properties(
         raise HTTPException(502, detail=f"Z9 error: {e}")
     if not paper:
         raise HTTPException(404, detail=f"Paper {mediaid} not found")
-    settings = paper.get("settings") or {}
-    return {
-        "pen_to_rib": settings.get("PenToRib", "LOW"),
-        "dry_time_preset": settings.get("DryTimePreset", "DT_A"),
-        "dry_time_factor": int(settings.get("DryTimeFactor", "100") or "100"),
-        # Show the register we actually WRITE (StarWheelPos*Roll*, bit-identical to HP),
-        # NOT LowerSheet (never written by us or HP → the edit stayed invisible).
-        # Aligned with the POST return (which already reads LowerRoll) → GET ↔ POST consistent. Fallbacks
-        # LowerSheet/StarWheel = robustness (legacy media not reporting the Roll). Cf. Part 2.
-        "star_wheel_pos": settings.get("StarWheelPosLowerRoll",
-                          settings.get("StarWheelPosLowerSheet",
-                          settings.get("StarWheelPos", "INTERMEDIATE"))),
-        "cutter": settings.get("Cutter", "1") == "1",
-    }
+    return _mechanical_payload(family, serial, paper)
 
 
 @router.post("/{mediaid}/mechanical-properties")
@@ -313,15 +437,57 @@ def set_mechanical_properties(
     body: dict = None,
     z9: Z9Client = Depends(_require_z9),
 ) -> dict:
-    """Modify the 4 mechanical properties of a custom paper."""
-    body = body or {}
+    """Modify the 4 mechanical properties of a custom paper (Z9 only).
+
+    Refused, with nothing sent, when: the printer is not a Z9 or cannot be
+    identified; a field or ``expected_serial`` is missing or invalid; the
+    connected printer is not the one the form was read from; the paper cannot
+    be read again just before the write, or does not report all four fields.
+    """
+    family = _require_mechanical_edit(z9)
+    req = _validate_mechanical_request(body)
+    serial = _destination_serial(z9)
+    if req["expected_serial"].strip() != serial:
+        raise HTTPException(409, detail={
+            "code": "printer_changed",
+            "message": ("The connected printer is not the one these properties "
+                        "were read from; nothing was sent. Reopen the form."),
+        })
+    # Read again right before writing: the write happens only if the printer
+    # reports the four fields now (a direct API call cannot skip the read).
+    try:
+        current = z9.paper.details(mediaid)
+    except Z9Error as e:
+        logger.warning("set_mechanical_properties: read before write failed: %s", e)
+        raise HTTPException(502, detail={
+            "code": "mechanical_read_failed",
+            "message": f"Cannot read the paper before writing; nothing was sent: {e}",
+        })
+    if not current:
+        raise HTTPException(404, detail=f"Paper {mediaid} not found")
+    now = _mechanical_payload(family, serial, current)
+    if now["missing"]:
+        raise HTTPException(409, detail={
+            "code": "mechanical_properties_incomplete",
+            "missing": now["missing"],
+            "message": ("The printer does not report every mechanical property of "
+                        "this paper; nothing was sent."),
+        })
+    dry = req["dry_time_factor"]
+    if dry not in _DRY_TIME_FACTORS and dry != now["dry_time_factor"]:
+        raise HTTPException(422, detail={
+            "code": "mechanical_request_invalid",
+            "missing": [],
+            "invalid": ["dry_time_factor"],
+            "message": "Unsupported drying time factor; nothing was sent to the printer.",
+        })
     try:
         z9.paper.set_mechanical_properties(
             medium_id=mediaid,
-            pen_to_rib=body.get("pen_to_rib", "LOW"),
-            dry_time_factor=int(body.get("dry_time_factor", 100)),
-            star_wheels=body.get("star_wheels_position", "INTERMEDIATE"),
-            cutter=int(body.get("cutter_enabled", True)),
+            pen_to_rib=req["pen_to_rib"],
+            dry_time_factor=dry,
+            star_wheels=req["star_wheels_position"],
+            cutter=1 if req["cutter_enabled"] else 0,
         )
     except Z9Error as e:
         logger.warning("set_mechanical_properties: %s", e)
@@ -330,13 +496,7 @@ def set_mechanical_properties(
         paper = z9.paper.details(mediaid)
     except Z9Error:
         paper = None
-    settings = (paper or {}).get("settings") or {}
-    return {
-        "pen_to_rib": settings.get("PenToRib", body.get("pen_to_rib")),
-        "dry_time_factor": int(settings.get("DryTimeFactor", body.get("dry_time_factor", 100)) or 100),
-        "star_wheel_pos": settings.get("StarWheelPosLowerRoll", body.get("star_wheels_position")),
-        "cutter": settings.get("Cutter", "1") == "1",
-    }
+    return {**_mechanical_payload(family, serial, paper), "refreshed": paper is not None}
 
 
 @router.post("/{mediaid}/restore-default-preset")
@@ -344,7 +504,9 @@ def restore_default_preset(
     mediaid: str = Path(..., pattern=_MEDIAID_REGEX),
     z9: Z9Client = Depends(_require_z9),
 ) -> dict:
-    """Restore the mechanical properties to the original donor values."""
+    """Restore the mechanical properties to the original donor values (Z9 only;
+    refused with nothing sent on any other or unidentified printer)."""
+    family = _require_mechanical_edit(z9)
     try:
         z9.paper.restore_default_preset(medium_id=mediaid)
     except Z9Error as e:
@@ -354,14 +516,11 @@ def restore_default_preset(
         paper = z9.paper.details(mediaid)
     except Z9Error:
         paper = None
-    settings = (paper or {}).get("settings") or {}
-    return {
-        "pen_to_rib": settings.get("PenToRib", "LOW"),
-        "dry_time_factor": int(settings.get("DryTimeFactor", "100") or "100"),
-        "star_wheel_pos": settings.get("StarWheelPosLowerRoll",
-                          settings.get("StarWheelPos", "INTERMEDIATE")),
-        "cutter": settings.get("Cutter", "1") == "1",
-    }
+    try:
+        serial = _store.get_serial(z9)
+    except Exception:  # noqa: BLE001 — informative only, the write is done
+        serial = None
+    return {**_mechanical_payload(family, serial, paper), "refreshed": paper is not None}
 
 
 @router.get("/{mediaid}/icc/{ge_state}")

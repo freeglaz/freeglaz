@@ -11,6 +11,10 @@ import StepHero from '../wizards/shared/StepHero.jsx';
 import { Picto } from '../wizards/shared/Pictograms.jsx';
 import Segmented from '../wizards/shared/controls/Segmented.jsx';
 import Field from '../wizards/shared/controls/Field.jsx';
+import {
+  EMPTY_FORM, FIELD_LABEL_KEYS, apiErrorText, buildApplyBody, buildRestoreBody, canApply, dryTimeOptions,
+  formValuesFrom, mechanicalState, missingFields,
+} from '../../lib/mechanicalProperties.js';
 
 const STEPS = [
   { id: 'edit', label: 'Modifier' },
@@ -22,12 +26,6 @@ const PEN_TO_RIB_OPTS = [
   { value: 'LOW', label: 'Normale' },
   { value: 'HIGH', label: 'Haute' },
 ];
-const DRY_OPTS = [
-  { value: 0, label: 'Aucun' },
-  { value: 50, label: 'Réduit' },
-  { value: 100, label: 'Auto' },
-  { value: 150, label: 'Étendu' },
-];
 const STARWHEEL_OPTS = [
   { value: 'LOW', label: 'Bas' },
   { value: 'INTERMEDIATE', label: 'Centre' },
@@ -37,71 +35,91 @@ const CUTTER_OPTS = [
   { value: true, label: 'Activé' },
   { value: false, label: 'Désactivé' },
 ];
+const DRY_LABELED = new Set([0, 50, 100, 150]);
 
+// Z9 only (lib/mechanicalProperties.js). The form starts empty (no default value), is filled
+// only by a successful read, and cannot be applied unless that read reported every field.
+// Outside the Z9 the backend answers `supported: false`: no field, no restore, nothing sent.
 export default function ModifyMechanicalWizard({ open, paper, onClose, onCalibrate, onProfile, onChanged }) {
   const { t } = useTranslation();
 
   const [step, setStep] = useState('edit');
-  const [penToRib, setPenToRib] = useState('LOW');
-  const [dryTimeFactor, setDryTimeFactor] = useState(100);
-  const [starWheels, setStarWheels] = useState('INTERMEDIATE');
-  const [cutter, setCutter] = useState(true);
-  const [original, setOriginal] = useState(null);
+  const [values, setValues] = useState(EMPTY_FORM);
+  const [original, setOriginal] = useState(null);     // GET result (values, serial, family)
+  const [loadError, setLoadError] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     if (!open || !paper?.mediaid) return;
+    let cancelled = false;
     setStep('edit');
     setApplying(false);
     setError(null);
+    setValues(EMPTY_FORM);
+    setOriginal(null);
+    setLoadError(null);
+    setLoading(true);
     api.getMechanicalProperties(paper.mediaid).then((data) => {
-      setPenToRib(data.pen_to_rib || 'LOW');
-      setDryTimeFactor(data.dry_time_factor ?? 100);
-      setStarWheels(data.star_wheel_pos || 'INTERMEDIATE');
-      setCutter(data.cutter ?? true);
+      if (cancelled) return;
       setOriginal(data);
-    }).catch(() => {});
+      setValues(formValuesFrom(data));
+    }).catch((e) => {
+      if (!cancelled) setLoadError(apiErrorText(e.detail, e.status) || e.message);
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => { cancelled = true; };
   }, [open, paper?.mediaid]);
 
+  const state = mechanicalState({ data: original, error: loadError, loading });
+  const applicable = canApply({ state, values, serial: original?.serial, applying });
+  const set = (key) => (v) => setValues((cur) => ({ ...cur, [key]: v }));
+
   const handleApply = useCallback(async () => {
+    const body = buildApplyBody(values, original?.serial);
+    if (state !== 'ready' || !body) return;         // never apply an unread or partial form
     setApplying(true);
     setError(null);
     try {
-      await api.setMechanicalProperties(paper.mediaid, {
-        pen_to_rib: penToRib,
-        dry_time_factor: dryTimeFactor,
-        star_wheels_position: starWheels,
-        cutter_enabled: cutter,
-      });
+      await api.setMechanicalProperties(paper.mediaid, body);
       onChanged?.();
       setStep('done');
     } catch (e) {
-      setError(e.message);
+      setError(apiErrorText(e.detail, e.status) || e.message);
     } finally {
       setApplying(false);
     }
-  }, [paper, penToRib, dryTimeFactor, starWheels, cutter, onChanged]);
+  }, [paper, values, original, state, onChanged]);
 
   const handleRestore = useCallback(async () => {
+    // Z9 only, after a read, on the printer that read came from (expected_serial).
+    const body = buildRestoreBody(original?.serial);
+    if ((state !== 'ready' && state !== 'incomplete') || !body) return;
+    setError(null);
     try {
-      const data = await api.restoreDefaultPreset(paper.mediaid);
-      setPenToRib(data.pen_to_rib || 'LOW');
-      setDryTimeFactor(data.dry_time_factor ?? 100);
-      setStarWheels(data.star_wheel_pos || 'INTERMEDIATE');
-      setCutter(data.cutter ?? true);
+      const data = await api.restoreDefaultPreset(paper.mediaid, body);
+      setOriginal(data);
+      setValues(formValuesFrom(data));
       onChanged?.();
     } catch (e) {
-      setError(e.message);
+      setError(apiErrorText(e.detail, e.status) || e.message);
     }
-  }, [paper, onChanged]);
+  }, [paper, original, state, onChanged]);
 
   const localizedSteps = STEPS.map((s) => ({ ...s, label: t(`modify_mechanical.step_${s.id}`) }));
+  const missing = original ? missingFields(original) : [];
+  const editable = state === 'ready' || state === 'incomplete';
+  const dryOpts = dryTimeOptions(original?.dry_time_factor).map((v) => ({
+    value: v,
+    label: DRY_LABELED.has(v) ? t(`modify_mechanical.dry_time_${v}`) : `${v} %`,
+  }));
 
   const buttonBar = step === 'edit'
-    ? { left: { label: t('common.cancel'), onClick: onClose }, primary: { label: t('modify_mechanical.next'), onClick: () => setStep('confirm') } }
+    ? { left: { label: t('common.cancel'), onClick: onClose }, primary: { label: t('modify_mechanical.next'), onClick: () => setStep('confirm'), disabled: !applicable } }
     : step === 'confirm'
-      ? { left: { label: t('modify_mechanical.back'), onClick: () => setStep('edit') }, primary: { label: applying ? '…' : t('modify_mechanical.apply'), onClick: handleApply, disabled: applying } }
+      ? { left: { label: t('modify_mechanical.back'), onClick: () => setStep('edit') }, primary: { label: applying ? '…' : t('modify_mechanical.apply'), onClick: handleApply, disabled: !applicable } }
       : { primary: { label: t('modify_mechanical.close'), onClick: () => { onClose?.(); } } };
 
   return (
@@ -116,28 +134,41 @@ export default function ModifyMechanicalWizard({ open, paper, onClose, onCalibra
               <p className="text-[12.5px] text-text-muted">{t('modify_mechanical.edit_hint')}</p>
             </StepHero>
 
-            <div className="flex items-center justify-end mb-4">
-              <button type="button" onClick={handleRestore}
-                className="flex items-center gap-1.5 text-[11.5px] text-text-muted hover:text-text-strong font-medium border border-dashed border-border-soft rounded-md px-2.5 py-1.5 hover:bg-sunken transition-colors">
-                <RotateCcw size={11}/> {t('modify_mechanical.restore_button')}
-              </button>
-            </div>
+            {state === 'loading' && <Banner kind="info">{t('modify_mechanical.loading')}</Banner>}
+            {state === 'error' && <Banner kind="danger">{t('modify_mechanical.load_error', { message: loadError })}</Banner>}
+            {state === 'unsupported' && <Banner kind="warn">{t('modify_mechanical.unsupported_model')}</Banner>}
+            {state === 'incomplete' && (
+              <Banner kind="warn">
+                {t('modify_mechanical.incomplete', { fields: missing.map((f) => t(FIELD_LABEL_KEYS[f])).join(', ') })}
+              </Banner>
+            )}
+            {error && <div className="mt-3"><Banner kind="danger">{error}</Banner></div>}
 
-            <div className="space-y-5">
-              <Field label={t('modify_mechanical.pen_to_rib_label')}>
-                <Segmented options={PEN_TO_RIB_OPTS.map((o) => ({ ...o, label: t(`modify_mechanical.pen_to_rib_${o.value}`) }))} value={penToRib} onChange={setPenToRib}/>
-              </Field>
-              <Field label={t('modify_mechanical.dry_time_label')}>
-                <Segmented options={DRY_OPTS.map((o) => ({ ...o, label: t(`modify_mechanical.dry_time_${o.value}`) }))} value={dryTimeFactor} onChange={setDryTimeFactor}/>
-              </Field>
-              <Field label={t('modify_mechanical.star_wheels_label')}>
-                <Segmented options={STARWHEEL_OPTS.map((o) => ({ ...o, label: t(`modify_mechanical.star_wheels_${o.value}`) }))} value={starWheels} onChange={setStarWheels}/>
-              </Field>
-              <Field label={t('modify_mechanical.cutter_label')}>
-                <Segmented options={CUTTER_OPTS.map((o) => ({ ...o, label: t(`modify_mechanical.cutter_${o.value}`) }))} value={cutter} onChange={setCutter}/>
-              </Field>
-            </div>
+            {editable && (
+              <>
+                <div className="flex items-center justify-end my-4">
+                  <button type="button" onClick={handleRestore}
+                    className="flex items-center gap-1.5 text-[11.5px] text-text-muted hover:text-text-strong font-medium border border-dashed border-border-soft rounded-md px-2.5 py-1.5 hover:bg-sunken transition-colors">
+                    <RotateCcw size={11}/> {t('modify_mechanical.restore_button')}
+                  </button>
+                </div>
 
+                <div className="space-y-5">
+                  <Field label={t('modify_mechanical.pen_to_rib_label')}>
+                    <Segmented options={PEN_TO_RIB_OPTS.map((o) => ({ ...o, label: t(`modify_mechanical.pen_to_rib_${o.value}`) }))} value={values.penToRib} onChange={set('penToRib')}/>
+                  </Field>
+                  <Field label={t('modify_mechanical.dry_time_label')}>
+                    <Segmented options={dryOpts} value={values.dryTimeFactor} onChange={set('dryTimeFactor')}/>
+                  </Field>
+                  <Field label={t('modify_mechanical.star_wheels_label')}>
+                    <Segmented options={STARWHEEL_OPTS.map((o) => ({ ...o, label: t(`modify_mechanical.star_wheels_${o.value}`) }))} value={values.starWheels} onChange={set('starWheels')}/>
+                  </Field>
+                  <Field label={t('modify_mechanical.cutter_label')}>
+                    <Segmented options={CUTTER_OPTS.map((o) => ({ ...o, label: t(`modify_mechanical.cutter_${o.value}`) }))} value={values.cutter} onChange={set('cutter')}/>
+                  </Field>
+                </div>
+              </>
+            )}
           </>
         )}
 

@@ -391,7 +391,11 @@
     "mech": {
       "title": "Propriétés mécaniques",
       "modify": "Modifier",
-      "placeholder": "—"
+      "placeholder": "—",
+      "unsupported_model": "Ces réglages mécaniques ne sont pas encore pris en charge pour ce modèle d'imprimante.",
+      "load_error": "Impossible de lire les propriétés mécaniques : {{message}}",
+      "incomplete": "L'imprimante ne renvoie pas toutes les propriétés de ce papier ({{fields}}) : elles ne peuvent pas être modifiées.",
+      "missing_value": "non renvoyé"
     },
     "icc": {
       "slot_title_ge_off": "GE OFF",
@@ -1179,7 +1183,11 @@
     "done_title": "Modifications appliquées",
     "done_banner": "Les nouvelles propriétés mécaniques sont en vigueur. La CLC de ce papier a été marquée obsolète et devra être refaite.",
     "action_clc": "Lancer la CLC maintenant",
-    "action_profile": "Profiler ce papier"
+    "action_profile": "Profiler ce papier",
+    "loading": "Lecture des propriétés sur l'imprimante…",
+    "load_error": "Lecture impossible : {{message}}. Aucune modification ne peut être appliquée.",
+    "unsupported_model": "Ces réglages mécaniques ne sont pas encore pris en charge pour ce modèle d'imprimante. Rien ne sera envoyé.",
+    "incomplete": "L'imprimante ne renvoie pas : {{fields}}. Aucune modification ne peut être appliquée tant que ces valeurs manquent."
   },
   "logs": {
     "health_nominal": "État firmware nominal",

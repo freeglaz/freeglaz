@@ -37,6 +37,13 @@ Built-in spectrophotometer scan: freeglaz sends the scan request alone, on a
 chart the printer printed as an ordinary job. The Z9 accepts it; the Z9 Pro
 firmware crashes on it. The scan is therefore allowed on the Z9 family only
 (``scan_supported``): an allow-list, so an untested model is refused too.
+
+Paper mechanical properties (the HP Utility ``setMediumProperties`` block:
+star wheels, pen-to-rib, drying time, cutter): proven on the Z9 only. The Z9
+Pro reports different paper properties and its reaction to that block is
+unknown, so reading them as Z9 properties and writing them back is allowed on
+the Z9 family only (``mechanical_edit_supported``), with the same allow-list
+logic.
 """
 from __future__ import annotations
 
@@ -92,6 +99,22 @@ def scan_supported(family: Optional[str]) -> bool:
     """True when freeglaz may drive the built-in spectrophotometer scan on this
     family: the Z9 only (see the module docstring)."""
     return family == FAMILY_Z9
+
+
+# Families on which freeglaz may write a paper's mechanical properties
+# (``setMediumProperties`` with the HP Utility block, ``setDefaultPaperPresets``).
+# That block was captured from HP Utility driving a Z9 and is only proven there.
+# The Z9 Pro reports other paper properties (vacuum, ready position offset...)
+# and no star wheels; nothing it does with the Z9 block has been observed. An
+# allow-list, so the Z9 Pro, any other DesignJet, a non-DesignJet and an
+# unidentified printer are all refused.
+_MECHANICAL_EDIT_FAMILIES = frozenset({FAMILY_Z9})
+
+
+def mechanical_edit_supported(family: Optional[str]) -> bool:
+    """True when freeglaz may read the Z9 mechanical properties of a paper and
+    write them back on this family: the Z9 only."""
+    return family in _MECHANICAL_EDIT_FAMILIES
 
 
 def printer_family(client) -> Optional[str]:

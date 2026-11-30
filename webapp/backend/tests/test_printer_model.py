@@ -89,3 +89,11 @@ def test_printer_family_does_not_memoize_an_unknown_device():
     assert pm.printer_family(c) is None
     assert pm.printer_family(c) is None
     assert c.calls == 2
+
+
+def test_mechanical_edit_is_an_allow_list_of_the_z9_only():
+    assert pm.mechanical_edit_supported(pm.FAMILY_Z9) is True
+    assert pm.mechanical_edit_supported(pm.FAMILY_Z9_PRO) is False
+    assert pm.mechanical_edit_supported(pm.FAMILY_OTHER) is False
+    assert pm.mechanical_edit_supported(None) is False
+    assert pm.mechanical_edit_supported("z9 ") is False

@@ -8,6 +8,9 @@ What is checked, with a fake printer that records every SOAP call:
     GET shows none of the four Z9 fields, POST and restore are refused BEFORE any SOAP call;
   - R3: a partial or invalid POST, a printer change since the form was read, a failed read
     just before the write, or a paper whose properties are incomplete: refused, nothing sent;
+  - identity of the destination: read again immediately before every write (POST and
+    restore), not taken from the memoized family / serial, so another printer put behind
+    the same address is refused; the restore also carries ``expected_serial``;
   - the library refuses on its own (last line of defence), and the other paper routes still
     work on a Z9 Pro.
 All identities are synthetic; the paper list is the existing Z9 fixture.
@@ -88,9 +91,12 @@ class _FakeSoap:
         self.read_fail = read_fail
         self.reads = 0
         self.writes = []            # (SOAP action, body) of every PaperManagement call
+        self.on_read = None         # hook: something happens while the paper list is read
 
     def get_medium_list(self, language="en_US"):
         self.reads += 1
+        if self.on_read:
+            self.on_read()
         if self.read_fail:
             raise Z9ConnectionError("SOAP getMediumList unreachable (test)")
         return self.xml
@@ -160,6 +166,19 @@ def _isolate_state(tmp_path, monkeypatch):
 def _use(z9):
     app.dependency_overrides[get_z9] = lambda: z9
     return z9
+
+
+def _restore_body(serial="TESTZ9SERIAL1"):
+    return {"expected_serial": serial}
+
+
+def _memoize_identity(z9):
+    """What the rest of the application has memoized about the printer (scan guard,
+    per-serial backups...): family and serial of the printer seen first."""
+    from lib.z9_client import printer_model, store
+    printer_model.printer_family(z9)
+    store.get_serial(z9)
+    return z9.ident_calls
 
 
 def _valid_body(serial="TESTZ9SERIAL1", **over):
@@ -407,17 +426,18 @@ def test_post_when_printer_reports_incomplete_paper_refused(element):
 def test_restore_z9_body_identical_to_rc2():
     z9 = _use(_FakeZ9(IDENT_Z9))
     with TestClient(app) as c:
-        r = c.post(RESTORE)
-    assert r.status_code == 200
+        r = c.post(RESTORE, json=_restore_body())
+    assert r.status_code == 200, r.text
     assert z9.soap.writes == [("setDefaultPaperPresets", _rc2_restore_body(CUSTOM))]
-    assert r.json()["supported"] is True
+    d = r.json()
+    assert d["supported"] is True and d["serial"] == "TESTZ9SERIAL1"
 
 
 @pytest.mark.parametrize("ident", [IDENT_PRO, IDENT_OTHER, IDENT_NOT_DJ])
 def test_restore_outside_z9_refused(ident):
     z9 = _use(_FakeZ9(ident))
     with TestClient(app) as c:
-        r = c.post(RESTORE)
+        r = c.post(RESTORE, json=_restore_body(ident["SerialNumber"]))
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "mechanical_unsupported_model"
     assert z9.soap.writes == [] and z9.soap.reads == 0
@@ -426,9 +446,174 @@ def test_restore_outside_z9_refused(ident):
 def test_restore_identification_failure_refused():
     z9 = _use(_FakeZ9(IDENT_Z9, ident_fail=True))
     with TestClient(app) as c:
-        r = c.post(RESTORE)
+        r = c.post(RESTORE, json=_restore_body())
+    assert r.status_code == 502
+    assert r.json()["detail"]["code"] == "printer_identification_failed"
+    assert z9.soap.writes == []
+
+
+@pytest.mark.parametrize("payload", [None, {}, {"expected_serial": None}])
+def test_restore_without_expected_serial_refused(payload):
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        r = c.post(RESTORE, json=payload) if payload is not None else c.post(RESTORE)
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "mechanical_request_incomplete" and detail["missing"] == ["expected_serial"]
+    assert z9.soap.writes == []
+
+
+@pytest.mark.parametrize("value", ["", "   ", 42, True, ["TESTZ9SERIAL1"]])
+def test_restore_invalid_expected_serial_refused(value):
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        r = c.post(RESTORE, json={"expected_serial": value})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["invalid"] == ["expected_serial"]
+    assert z9.soap.writes == []
+
+
+def test_restore_direct_call_with_a_guessed_serial_refused():
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        r = c.post(RESTORE, json=_restore_body("GUESSED-SERIAL"))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "printer_changed"
+    assert z9.soap.writes == []
+
+
+def test_restore_printer_change_between_form_read_and_restore_z9_to_z9():
+    a = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        b = _use(_FakeZ9(IDENT_Z9_OTHER))            # another Z9 is now connected
+        r = c.post(RESTORE, json=_restore_body(serial))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "printer_changed"
+    assert a.soap.writes == [] and b.soap.writes == []
+
+
+# ─── Another printer behind the same address (identity read again before writing) ────────
+
+def test_get_reports_the_printer_answering_now_not_the_memoized_one():
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    _memoize_identity(z9)
+    z9._ident = IDENT_Z9_OTHER                       # replaced, same address, same client
+    with TestClient(app) as c:
+        d = c.get(URL).json()
+    assert d["serial"] == "TESTZ9SERIAL2"
+    z9._ident = IDENT_PRO                            # replaced by a Z9 Pro
+    with TestClient(app) as c:
+        d = c.get(URL).json()
+    assert d == {"supported": False, "editable": False, "family": "z9pro",
+                 "reason": "unsupported_model"}
+    # The memoized identity of the rest of the application is left as it was.
+    assert z9._freeglaz_serial_cache == "TESTZ9SERIAL1" and z9._freeglaz_family_cache == "z9"
+
+
+def test_post_refused_when_another_z9_is_put_behind_the_same_address():
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        _memoize_identity(z9)
+        z9._ident = IDENT_Z9_OTHER                   # memoized: still TESTZ9SERIAL1
+        r = c.post(URL, json=_valid_body(serial=serial))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "printer_changed"
+    assert z9.soap.writes == []
+    assert z9._freeglaz_serial_cache == "TESTZ9SERIAL1"
+
+
+def test_post_refused_when_a_pro_is_put_behind_the_same_address():
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        _memoize_identity(z9)                        # memoized family: z9
+        z9._ident = IDENT_PRO
+        r = c.post(URL, json=_valid_body(serial=serial))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "mechanical_unsupported_model"
+    assert z9.soap.writes == []
+
+
+def test_post_refused_when_the_printer_is_replaced_during_the_read_before_write():
+    # The identity is checked AFTER the read before write, immediately before the write.
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        _memoize_identity(z9)
+        z9.soap.on_read = lambda: setattr(z9, "_ident", IDENT_Z9_OTHER)
+        r = c.post(URL, json=_valid_body(serial=serial))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "printer_changed"
+    assert z9.soap.writes == []
+
+
+def test_post_refused_when_identification_fails_immediately_before_the_write():
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        _memoize_identity(z9)                        # the early (memoized) check passes
+        z9.ident_fail = True
+        r = c.post(URL, json=_valid_body(serial=serial))
+    assert r.status_code == 502 and r.json()["detail"]["code"] == "printer_identification_failed"
+    assert z9.soap.writes == []
+
+
+def test_post_refused_when_identification_reports_no_serial():
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    _memoize_identity(z9)
+    z9._ident = {k: v for k, v in IDENT_Z9.items() if k != "SerialNumber"}
+    with TestClient(app) as c:
+        r = c.post(URL, json=_valid_body())
+    assert r.status_code == 502 and r.json()["detail"]["code"] == "printer_identification_failed"
+    assert z9.soap.writes == []
+
+
+@pytest.mark.parametrize("ident,code", [(IDENT_Z9_OTHER, "printer_changed"),
+                                        (IDENT_PRO, "mechanical_unsupported_model")])
+def test_restore_refused_when_another_printer_is_put_behind_the_same_address(ident, code):
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        _memoize_identity(z9)
+        z9._ident = ident
+        r = c.post(RESTORE, json=_restore_body(serial))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == code
+    assert z9.soap.writes == []
+
+
+def test_restore_refused_when_identification_fails_immediately_before():
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        _memoize_identity(z9)
+        z9.ident_fail = True
+        r = c.post(RESTORE, json=_restore_body(serial))
     assert r.status_code == 502
     assert z9.soap.writes == []
+
+
+def test_one_identification_read_per_write_none_from_the_library():
+    # Memoized identity known: the early check costs nothing, the library guard reads
+    # nothing; the only identification read is the one immediately before the write.
+    z9 = _use(_FakeZ9(IDENT_Z9))
+    before = _memoize_identity(z9)
+    with TestClient(app) as c:
+        assert c.post(URL, json=_valid_body()).status_code == 200
+        assert z9.ident_calls == before + 1
+        assert c.post(RESTORE, json=_restore_body()).status_code == 200
+        assert z9.ident_calls == before + 2
+    assert [a for a, _ in z9.soap.writes] == ["setMediumProperties", "setDefaultPaperPresets"]
+
+
+def test_the_same_client_is_used_for_the_whole_write():
+    # A printer change in the settings during the request (app.state.z9 rebuilt) does not
+    # move the write: identity, read and write all go to the client the request started with.
+    a = _use(_FakeZ9(IDENT_Z9))
+    b = _FakeZ9(IDENT_Z9_OTHER)
+    with TestClient(app) as c:
+        serial = c.get(URL).json()["serial"]
+        a.soap.on_read = lambda: _use(b)
+        r = c.post(URL, json=_valid_body(serial=serial))
+    assert r.status_code == 200, r.text
+    assert a.soap.writes == [("setMediumProperties", _RC2_LITERAL)]
+    assert b.soap.writes == [] and b.soap.reads == 0 and b.ident_calls == 0
 
 
 # ─── Library guard (last line of defence) ───────────────────────────────────────────────

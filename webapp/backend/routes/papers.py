@@ -289,9 +289,16 @@ def _backup_current_profile(
 #   - outside the Z9 none of the four fields is returned, and no fallback value;
 #   - on the Z9 a value the printer did not report is never replaced by a
 #     default: the GET reports it as missing and the POST refuses to write.
-# The family and the serial are read from the client that will receive the
-# write (``app.state.z9``, rebuilt on a printer change); the POST carries the
-# serial the form was read from, so a printer change in between is refused.
+# Identity of the destination. Each request uses one client (``z9``, taken once
+# from ``app.state.z9``) for the identification, the reads and the write. The
+# memoized family (``printer_model.printer_family``) only gives an early refusal
+# before any SOAP call. The identity shown with the values (GET) and the one
+# checked immediately before a write (POST, restore) are read NOW from
+# ``Identification.xml`` (``_identify_now``), so a printer put behind the same
+# address while freeglaz runs is seen; the memoized family and serial of the
+# rest of the application are left as they are. The POST and the restore carry
+# the serial the form was read from (``expected_serial``): the write happens
+# only if the printer answering just before it is a Z9 with that serial.
 # The SOAP body of a valid request is unchanged byte for byte.
 
 _PEN_TO_RIB_VALUES = ("LOW", "HIGH")                    # EngineOperations.xsd
@@ -300,22 +307,7 @@ _DRY_TIME_FACTORS = (0, 50, 100, 150)   # offered by the wizard (HP Utility's va
 _MECHANICAL_FIELDS = ("pen_to_rib", "dry_time_factor", "star_wheel_pos", "cutter")
 
 
-def _mechanical_family(z9: Z9Client) -> Optional[str]:
-    """Family of the printer behind ``z9``. Any identification failure is a
-    refusal (502), never a pass."""
-    try:
-        return printer_model.printer_family(z9)
-    except Exception as e:  # noqa: BLE001 — fail closed whatever the cause
-        logger.warning("mechanical-properties: cannot identify the printer: %s", e)
-        raise HTTPException(502, detail={
-            "code": "printer_identification_failed",
-            "message": f"Cannot identify the printer: {e}",
-        })
-
-
-def _require_mechanical_edit(z9: Z9Client) -> str:
-    """Refuse (before any SOAP) unless the printer is a Z9; return its family."""
-    family = _mechanical_family(z9)
+def _require_z9_family(family: Optional[str]) -> None:
     if not printer_model.mechanical_edit_supported(family):
         raise HTTPException(409, detail={
             "code": "mechanical_unsupported_model",
@@ -323,18 +315,60 @@ def _require_mechanical_edit(z9: Z9Client) -> str:
             "message": ("Mechanical paper properties are only supported on the "
                         "DesignJet Z9 for now; nothing was sent to the printer."),
         })
+
+
+def _require_mechanical_edit(z9: Z9Client) -> str:
+    """Early refusal, before any SOAP call, unless the memoized family is the
+    Z9's (no network once known); a failed identification is a refusal (502).
+    Not the final check: see ``_verify_destination``."""
+    try:
+        family = printer_model.printer_family(z9)
+    except Exception as e:  # noqa: BLE001 — fail closed whatever the cause
+        logger.warning("mechanical-properties: cannot identify the printer: %s", e)
+        raise HTTPException(502, detail={
+            "code": "printer_identification_failed",
+            "message": f"Cannot identify the printer: {e}",
+        })
+    _require_z9_family(family)
     return family
 
 
-def _destination_serial(z9: Z9Client) -> str:
+def _identify_now(z9: Z9Client) -> tuple[Optional[str], str]:
+    """Family and serial of the printer answering behind ``z9`` now: one
+    identification read, bypassing the memoized family and serial (which are
+    not updated either). Unreachable printer or no serial: a refusal (502)."""
     try:
-        return _store.get_serial(z9)
-    except Exception as e:  # noqa: BLE001 — fail closed
-        logger.warning("mechanical-properties: cannot read the serial: %s", e)
+        ident = z9.identification() or {}
+    except Exception as e:  # noqa: BLE001 — fail closed whatever the cause
+        logger.warning("mechanical-properties: cannot identify the printer: %s", e)
         raise HTTPException(502, detail={
             "code": "printer_identification_failed",
-            "message": f"Cannot read the printer serial number: {e}",
+            "message": f"Cannot identify the printer: {e}",
         })
+    # Same fields as store._resolve_serial.
+    serial = str(ident.get("SerialNumber") or ident.get("S/N") or ident.get("Serial")
+                 or ident.get("serial") or "").strip()
+    if not serial:
+        raise HTTPException(502, detail={
+            "code": "printer_identification_failed",
+            "message": "Cannot read the printer serial number; nothing was sent.",
+        })
+    return printer_model.classify(ident), serial
+
+
+def _verify_destination(z9: Z9Client, expected_serial: str) -> tuple[str, str]:
+    """Identify the printer now, immediately before a mechanical write: it must
+    be a Z9 (409) whose serial is the one the form was read from (409).
+    Returns ``(family, serial)``."""
+    family, serial = _identify_now(z9)
+    _require_z9_family(family)
+    if serial != expected_serial:
+        raise HTTPException(409, detail={
+            "code": "printer_changed",
+            "message": ("The connected printer is not the one these properties "
+                        "were read from; nothing was sent. Reopen the form."),
+        })
+    return family, serial
 
 
 def _mechanical_values(settings: dict) -> dict:
@@ -405,6 +439,21 @@ def _validate_mechanical_request(body: Optional[dict]) -> dict:
     return body
 
 
+def _validate_restore_request(body: Optional[dict]) -> str:
+    """The restore carries the serial the form was read from; 422 otherwise."""
+    body = body if isinstance(body, dict) else {}
+    serial = body.get("expected_serial")
+    if serial is None or not (isinstance(serial, str) and serial.strip()):
+        raise HTTPException(422, detail={
+            "code": ("mechanical_request_incomplete" if serial is None
+                     else "mechanical_request_invalid"),
+            "missing": ["expected_serial"] if serial is None else [],
+            "invalid": [] if serial is None else ["expected_serial"],
+            "message": "Incomplete or invalid request; nothing was sent to the printer.",
+        })
+    return serial.strip()
+
+
 @router.get("/{mediaid}/mechanical-properties")
 def get_mechanical_properties(
     mediaid: str = Path(..., pattern=_MEDIAID_REGEX),
@@ -416,11 +465,10 @@ def get_mechanical_properties(
     On the Z9: the values the printer reports (``None`` + listed in ``missing``
     when absent), the ``serial`` the POST must echo, ``editable`` when complete.
     """
-    family = _mechanical_family(z9)
+    family, serial = _identify_now(z9)
     if not printer_model.mechanical_edit_supported(family):
         return {"supported": False, "editable": False, "family": family,
                 "reason": "unsupported_model"}
-    serial = _destination_serial(z9)
     try:
         paper = z9.paper.details(mediaid)
     except Z9Error as e:
@@ -440,19 +488,14 @@ def set_mechanical_properties(
     """Modify the 4 mechanical properties of a custom paper (Z9 only).
 
     Refused, with nothing sent, when: the printer is not a Z9 or cannot be
-    identified; a field or ``expected_serial`` is missing or invalid; the
-    connected printer is not the one the form was read from; the paper cannot
-    be read again just before the write, or does not report all four fields.
+    identified; a field or ``expected_serial`` is missing or invalid; the paper
+    cannot be read again just before the write, or does not report all four
+    fields; the printer identified immediately before the write is not a Z9
+    or not the one the form was read from.
     """
     family = _require_mechanical_edit(z9)
     req = _validate_mechanical_request(body)
-    serial = _destination_serial(z9)
-    if req["expected_serial"].strip() != serial:
-        raise HTTPException(409, detail={
-            "code": "printer_changed",
-            "message": ("The connected printer is not the one these properties "
-                        "were read from; nothing was sent. Reopen the form."),
-        })
+    expected_serial = req["expected_serial"].strip()
     # Read again right before writing: the write happens only if the printer
     # reports the four fields now (a direct API call cannot skip the read).
     try:
@@ -465,7 +508,7 @@ def set_mechanical_properties(
         })
     if not current:
         raise HTTPException(404, detail=f"Paper {mediaid} not found")
-    now = _mechanical_payload(family, serial, current)
+    now = _mechanical_payload(family, None, current)
     if now["missing"]:
         raise HTTPException(409, detail={
             "code": "mechanical_properties_incomplete",
@@ -481,6 +524,7 @@ def set_mechanical_properties(
             "invalid": ["dry_time_factor"],
             "message": "Unsupported drying time factor; nothing was sent to the printer.",
         })
+    family, serial = _verify_destination(z9, expected_serial)
     try:
         z9.paper.set_mechanical_properties(
             medium_id=mediaid,
@@ -502,11 +546,18 @@ def set_mechanical_properties(
 @router.post("/{mediaid}/restore-default-preset")
 def restore_default_preset(
     mediaid: str = Path(..., pattern=_MEDIAID_REGEX),
+    body: dict = None,
     z9: Z9Client = Depends(_require_z9),
 ) -> dict:
-    """Restore the mechanical properties to the original donor values (Z9 only;
-    refused with nothing sent on any other or unidentified printer)."""
-    family = _require_mechanical_edit(z9)
+    """Restore the mechanical properties to the original donor values (Z9 only).
+
+    Body: ``{"expected_serial": ...}``, the serial the form was read from.
+    Refused, with nothing sent, when the printer is not a Z9 or cannot be
+    identified, ``expected_serial`` is missing or invalid, or the printer
+    identified immediately before the restore is not that Z9."""
+    _require_mechanical_edit(z9)
+    expected_serial = _validate_restore_request(body)
+    family, serial = _verify_destination(z9, expected_serial)
     try:
         z9.paper.restore_default_preset(medium_id=mediaid)
     except Z9Error as e:
@@ -516,10 +567,6 @@ def restore_default_preset(
         paper = z9.paper.details(mediaid)
     except Z9Error:
         paper = None
-    try:
-        serial = _store.get_serial(z9)
-    except Exception:  # noqa: BLE001 — informative only, the write is done
-        serial = None
     return {**_mechanical_payload(family, serial, paper), "refreshed": paper is not None}
 
 

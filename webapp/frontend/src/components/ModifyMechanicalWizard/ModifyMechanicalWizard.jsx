@@ -12,8 +12,8 @@ import { Picto } from '../wizards/shared/Pictograms.jsx';
 import Segmented from '../wizards/shared/controls/Segmented.jsx';
 import Field from '../wizards/shared/controls/Field.jsx';
 import {
-  EMPTY_FORM, FIELD_LABEL_KEYS, apiErrorText, buildApplyBody, canApply, dryTimeOptions, formValuesFrom,
-  mechanicalState, missingFields,
+  EMPTY_FORM, FIELD_LABEL_KEYS, apiErrorText, buildApplyBody, buildRestoreBody, canApply, dryTimeOptions,
+  formValuesFrom, mechanicalState, missingFields,
 } from '../../lib/mechanicalProperties.js';
 
 const STEPS = [
@@ -94,17 +94,19 @@ export default function ModifyMechanicalWizard({ open, paper, onClose, onCalibra
   }, [paper, values, original, state, onChanged]);
 
   const handleRestore = useCallback(async () => {
-    if (state !== 'ready' && state !== 'incomplete') return;   // Z9 only, after a read
+    // Z9 only, after a read, on the printer that read came from (expected_serial).
+    const body = buildRestoreBody(original?.serial);
+    if ((state !== 'ready' && state !== 'incomplete') || !body) return;
     setError(null);
     try {
-      const data = await api.restoreDefaultPreset(paper.mediaid);
+      const data = await api.restoreDefaultPreset(paper.mediaid, body);
       setOriginal(data);
       setValues(formValuesFrom(data));
       onChanged?.();
     } catch (e) {
       setError(apiErrorText(e.detail, e.status) || e.message);
     }
-  }, [paper, state, onChanged]);
+  }, [paper, original, state, onChanged]);
 
   const localizedSteps = STEPS.map((s) => ({ ...s, label: t(`modify_mechanical.step_${s.id}`) }));
   const missing = original ? missingFields(original) : [];

@@ -907,8 +907,11 @@ export const setMechanicalProperties = async (mediaid, body) => {
   });
 };
 
-export const restoreDefaultPreset = async (mediaid) => {
-  return http(`/api/papers/${mediaid}/restore-default-preset`, { method: 'POST' });
+// body = {expected_serial}: the serial the form was read from (lib/mechanicalProperties.js).
+export const restoreDefaultPreset = async (mediaid, body) => {
+  return http(`/api/papers/${mediaid}/restore-default-preset`, {
+    method: 'POST', body: JSON.stringify(body),
+  });
 };
 
 

@@ -79,6 +79,11 @@ export function buildApplyBody(values, serial) {
   };
 }
 
+/** Restore body, or null without the serial of the read (the restore must not be sent). */
+export function buildRestoreBody(serial) {
+  return typeof serial === 'string' && serial.trim() ? { expected_serial: serial } : null;
+}
+
 /** The form can be applied only after a successful, complete read of a Z9 paper. */
 export function canApply({ state, values, serial, applying }) {
   return state === 'ready' && !applying && buildApplyBody(values, serial) !== null;

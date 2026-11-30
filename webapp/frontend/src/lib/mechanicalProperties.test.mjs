@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   DRY_TIME_FACTORS, EMPTY_FORM, FIELD_LABEL_KEYS, MECHANICAL_FIELDS, apiErrorText, buildApplyBody,
-  canApply, dryTimeOptions, formValuesFrom, mechanicalEditable, mechanicalState, missingFields,
+  buildRestoreBody, canApply, dryTimeOptions, formValuesFrom, mechanicalEditable, mechanicalState, missingFields,
 } from './mechanicalProperties.js';
 
 let pass = 0, fail = 0;
@@ -61,6 +61,11 @@ assert(!canApply({ state: 'unsupported', values: full, serial: 'S1', applying: f
 assert(!canApply({ state: 'ready', values: full, serial: 'S1', applying: true }), 'cannot apply twice');
 assert(canApply({ state: 'ready', values: full, serial: 'S1', applying: false }), 'can apply after a complete Z9 read');
 
+console.log('Test 4 bis — restore body carries the serial of the read');
+assert(JSON.stringify(buildRestoreBody('TESTZ9SERIAL1')) === '{"expected_serial":"TESTZ9SERIAL1"}', 'restore body');
+assert(buildRestoreBody(undefined) === null && buildRestoreBody(null) === null
+  && buildRestoreBody('') === null && buildRestoreBody('   ') === null, 'no restore without the serial of a read');
+
 console.log('Test 5 — drying time choices keep the printer value');
 assert(dryTimeOptions(100).join() === DRY_TIME_FACTORS.join(), 'standard value → the four standard choices');
 assert(dryTimeOptions(110).join() === '0,50,100,150,110', 'non-standard printer value offered so it can be preserved');
@@ -86,6 +91,8 @@ assert(/disabled: !applicable/.test(wizard) && (wizard.match(/disabled: !applica
 assert(/state !== 'ready' \|\| !body/.test(wizard), 'wizard: apply handler re-checks state and body');
 assert(/canModify = paper\?\.custom && onModify && \(state === 'ready' \|\| state === 'incomplete'\)/.test(section),
   'section: Modify only after a Z9 read (never on an unsupported model)');
+assert(/buildRestoreBody\(original\?\.serial\)/.test(wizard) && /restoreDefaultPreset\(paper\.mediaid, body\)/.test(wizard)
+  && /\|\| !body\) return;/.test(wizard), 'wizard: restore sends the serial of the read, never without it');
 const fr = JSON.parse(readFileSync(join(src, 'i18n/locales/fr.json'), 'utf8'));
 const en = JSON.parse(readFileSync(join(src, 'i18n/locales/en.json'), 'utf8'));
 const keys = [

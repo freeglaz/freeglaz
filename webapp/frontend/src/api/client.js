@@ -893,25 +893,22 @@ export const subscribeProfileEvents = (mediaid, onEvent) => {
 };
 
 
-// ─── Mechanical properties ────────────────────────────────────────────────────
+// ─── Mechanical properties (DesignJet Z9 only, cf. lib/mechanicalProperties.js) ──
+// Errors carry `status` and the structured `detail` ({code, message}) of the backend
+// refusals (mechanical_unsupported_model, printer_changed, mechanical_properties_incomplete…).
 
 export const getMechanicalProperties = async (mediaid) => {
   return http(`/api/papers/${mediaid}/mechanical-properties`);
 };
 
 export const setMechanicalProperties = async (mediaid, body) => {
-  const r = await fetch(`${BASE}/api/papers/${mediaid}/mechanical-properties`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  return http(`/api/papers/${mediaid}/mechanical-properties`, {
+    method: 'POST', body: JSON.stringify(body),
   });
-  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || `HTTP ${r.status}`); }
-  return r.json();
 };
 
 export const restoreDefaultPreset = async (mediaid) => {
-  const r = await fetch(`${BASE}/api/papers/${mediaid}/restore-default-preset`, { method: 'POST' });
-  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || `HTTP ${r.status}`); }
-  return r.json();
+  return http(`/api/papers/${mediaid}/restore-default-preset`, { method: 'POST' });
 };
 
 

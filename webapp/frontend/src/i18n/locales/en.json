@@ -388,7 +388,11 @@
     "mech": {
       "title": "Mechanical Properties",
       "modify": "Modify",
-      "placeholder": "—"
+      "placeholder": "—",
+      "unsupported_model": "These mechanical settings are not supported for this printer model yet.",
+      "load_error": "Cannot read the mechanical properties: {{message}}",
+      "incomplete": "The printer does not report every property of this paper ({{fields}}): they cannot be modified.",
+      "missing_value": "not reported"
     },
     "icc": {
       "slot_title_ge_off": "GE OFF",
@@ -1176,7 +1180,11 @@
     "done_title": "Changes applied",
     "done_banner": "New mechanical properties are in effect. CLC for this paper has been marked obsolete and must be redone.",
     "action_clc": "Start CLC now",
-    "action_profile": "Profile this paper"
+    "action_profile": "Profile this paper",
+    "loading": "Reading the properties from the printer…",
+    "load_error": "Cannot read them: {{message}}. No change can be applied.",
+    "unsupported_model": "These mechanical settings are not supported for this printer model yet. Nothing will be sent.",
+    "incomplete": "The printer does not report: {{fields}}. No change can be applied while these values are missing."
   },
   "logs": {
     "health_nominal": "Firmware status nominal",

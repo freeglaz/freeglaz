@@ -69,6 +69,25 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.17-rc.3" date="2026-11-30" type="development">
+      <description>
+        <p>
+          Release candidate, not a final release. Corrective only: the
+          mechanical paper properties (pen-to-rib, drying time, star wheels,
+          cutter) are those of the DesignJet Z9, and they are now shown and
+          modified on the Z9 only. On another model, including the Z9 Pro,
+          they are no longer shown, cannot be modified or restored, and nothing
+          is sent to the printer.
+        </p>
+        <p>
+          On the Z9, a property the printer does not report is shown as missing
+          instead of a default value. A change or a restore is sent only after
+          the properties were read successfully, and only to the printer they
+          were read from, identified again just before. The request sent to the
+          Z9 is unchanged. Everything else is identical to 0.1.17-rc.2.
+        </p>
+      </description>
+    </release>
     <release version="0.1.17-rc.2" date="2026-11-25" type="development">
       <description>
         <p>

@@ -366,6 +366,14 @@ class TiffInfo:
             if 282 in page.tags and 283 in page.tags:
                 xres = page.tags[282].value
                 yres = page.tags[283].value
+                for res in (xres, yres):
+                    # A rational with a zero denominator is no resolution at all (it used to
+                    # raise ZeroDivisionError): refused with the reason, as the web app does.
+                    if isinstance(res, tuple) and not float(res[1]):
+                        raise Z9PrintError(
+                            "Invalid TIFF resolution (zero denominator): the print size is "
+                            f"undefined ({path.name})"
+                        )
                 xdpi = float(xres[0]) / float(xres[1]) if isinstance(xres, tuple) else float(xres)
                 ydpi = float(yres[0]) / float(yres[1]) if isinstance(yres, tuple) else float(yres)
                 # ResolutionUnit (296): 3 = pixels per centimetre. Without this, a

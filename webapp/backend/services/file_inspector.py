@@ -137,11 +137,8 @@ def _inspect_tiff(path: Path) -> dict:
     try:
         ti = TiffInfo.from_path(path)
     except Z9PrintError as e:
+        # Includes a resolution rational with a zero denominator (TiffInfo refuses it).
         return _tiff_refused(str(e))
-    except ZeroDivisionError:
-        # A resolution rational with a zero denominator: no physical size.
-        return _tiff_refused("Invalid TIFF resolution (zero denominator): the print size is "
-                             "undefined")
     # The print size is pixels / resolution: it needs a finite, positive resolution on both
     # axes. This check used to happen only by accident, through the 72 ppi rule.
     if not (_valid_ppi(ti.xdpi) and _valid_ppi(ti.ydpi)):

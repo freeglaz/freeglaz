@@ -98,3 +98,31 @@ def test_low_resolution_does_not_block_the_pdf_preview(monkeypatch, tmp_path):
     data = _preview(monkeypatch, tmp_path, {}, ppi=50, arr=_small())
     assert data["can_print"] is True, data["blocking_issues"]
     assert any("Low resolution (50 ppi)" in w for w in data["warnings"])
+
+
+# ─── the CLI's TiffInfo (printing.py), shared by both print paths ─────────
+
+@pytest.mark.parametrize("num,den", [(300, 0), (0, 0)])
+def test_tiffinfo_zero_denominator_is_an_explicit_error(tmp_path, num, den):
+    from lib.z9_client.exceptions import Z9PrintError
+    from lib.z9_client.printing import TiffInfo
+    tif = _crafted(tmp_path / "z.tif", num, den)
+    with pytest.raises(Z9PrintError, match=r"Invalid TIFF resolution \(zero denominator\).*z\.tif"):
+        TiffInfo.from_path(tif)
+
+
+def test_tiffinfo_and_web_inspection_agree_on_a_zero_denominator(tmp_path):
+    info = to_file_info("f", "z.tif", _crafted(tmp_path / "z.tif", 300, 0))
+    assert info.is_printable is False
+    assert info.blocking_issues == [
+        "Invalid TIFF resolution (zero denominator): the print size is undefined (z.tif)"]
+
+
+def test_tiffinfo_valid_resolutions_unchanged(tmp_path):
+    from lib.z9_client.printing import TiffInfo
+    a = TiffInfo.from_path(write_tiff(tmp_path / "a.tif", _small(), ppi=300))
+    b = TiffInfo.from_path(write_tiff(tmp_path / "b.tif", _small(), ppi=118.11, unit="CENTIMETER"))
+    c = TiffInfo.from_path(write_tiff(tmp_path / "c.tif", _small(), ppi=300, unit="NONE"))
+    assert a.xdpi == a.ydpi == 300 and a.width_mm == pytest.approx(64 / 300 * 25.4)
+    assert b.xdpi == pytest.approx(299.9994, abs=1e-3)
+    assert c.xdpi == 300          # no unit: read as inches, the historical convention

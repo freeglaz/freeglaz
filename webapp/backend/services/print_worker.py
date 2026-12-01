@@ -169,7 +169,7 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                   "printer_modes": {"read": modes is not None,
                                     "choices": pcl3gui.declared_choices(modes)},
                   "raster_px": None, "row_bytes_estimate": None, "page_length_mm": None,
-                  "reserves": []}
+                  "reserves": [], "qualified_on_sheet": None}
     if family != printer_model.FAMILY_Z9:
         blocking.append("PCL3GUI is validated on the Z9 (base model) only")
     if geometry is None:
@@ -223,6 +223,13 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                                                                reserves=reserves)
                     info.update(raster_px=[W, H], row_bytes_estimate=pcl3gui.row_bytes_estimate(W),
                                 reserves=reserves)
+                    if run is None and job.media_source != "MANUALFEED":
+                        # The same selectors printed on the manual feed, if any: said as
+                        # such, never taken for a print on this source.
+                        sheet = pcl3gui.qualification(family, ppi, params.quality,
+                                                      params.max_detail, job.extra_passes,
+                                                      media_source="MANUALFEED")
+                        info["qualified_on_sheet"] = sheet.as_dict() if sheet else None
                     info.update(
                         status="qualified" if run is not None else "not_qualified",
                         raster_ppi=ppi,

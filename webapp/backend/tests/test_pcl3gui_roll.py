@@ -280,6 +280,8 @@ def test_preview_roll_is_printable_and_not_qualified(monkeypatch, tmp_path):
     p = data["pcl3gui"]
     assert p["status"] == "not_qualified" and p["qualification"] is None
     assert [r["code"] for r in p["reserves"]] == ["roll"]
+    # 600 ppi, HIGH, Max Detail OFF (the API's default): printed on the manual feed, not on the roll
+    assert p["qualified_on_sheet"]["reference"] == "notes 181-183, 193"
     assert p["page_length_mm"] == pytest.approx(5 + 250 / 600 * 25.4 + 5, abs=0.05)
     notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
     assert len(notices) == 1
@@ -348,3 +350,15 @@ def test_worker_still_refuses_a_z9pro_roll(monkeypatch, tmp_path):
     asyncio.run(run_real_job(fid, PrintParams(pdl="PCL3GUI"), sink=events.append,
                              z9=_roll_z9("HP DesignJet Z9+ Pro 64in", send), capabilities_cache={}))
     assert events[-1].stage.value == "error"
+
+
+def test_preview_roll_selectors_never_printed_name_no_sheet_run(monkeypatch, tmp_path):
+    data = _roll_preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "quality": "FAST"})
+    assert data["pcl3gui"]["status"] == "not_qualified"
+    assert data["pcl3gui"]["qualified_on_sheet"] is None
+
+
+def test_preview_sheet_has_no_sheet_run_to_name(monkeypatch, tmp_path):
+    from webapp.backend.tests.test_pcl3gui_webapp import _preview
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"}, ppi=150)
+    assert data["pcl3gui"]["status"] == "not_qualified" and data["pcl3gui"]["qualified_on_sheet"] is None

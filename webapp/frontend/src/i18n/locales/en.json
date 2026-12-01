@@ -316,6 +316,7 @@
     "pcl3gui_status_pending": "Waiting for the preview",
     "pcl3gui_other_media": "Printed on {{media}}, not yet on this paper.",
     "pcl3gui_not_qualified_hint": "freeglaz generates this stream, but it was never printed on a Z9: acceptance, print size and resulting mode are not verified.",
+    "pcl3gui_not_qualified_roll_hint": "These settings were printed on the manual feed ({{ref}}), never on the roll: acceptance, placement and size are not verified on the roll.",
     "pcl3gui_job": "Job",
     "pcl3gui_job_value": "{{mpx}} Mpx · preparation ≈ {{time}}",
     "pcl3gui_note_long_preparation": "Long preparation: about {{time}} before sending.",

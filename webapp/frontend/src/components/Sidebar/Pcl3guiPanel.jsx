@@ -76,7 +76,11 @@ export default function Pcl3guiPanel({ info, advanced }) {
           </p>
         )}
         {status === 'not_qualified' && (
-          <p className="text-tiny text-text-muted pb-1">{t('print.pcl3gui_not_qualified_hint')}</p>
+          <p className="text-tiny text-text-muted pb-1" data-testid="pcl3gui-not-qualified-hint">
+            {info?.qualified_on_sheet
+              ? t('print.pcl3gui_not_qualified_roll_hint', { ref: info.qualified_on_sheet.reference })
+              : t('print.pcl3gui_not_qualified_hint')}
+          </p>
         )}
         {reserves.length > 0 && (
           <div className="pb-1" data-testid="pcl3gui-reserves">

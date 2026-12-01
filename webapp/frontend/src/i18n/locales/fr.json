@@ -316,6 +316,7 @@
     "pcl3gui_status_pending": "En attente de l'aperçu",
     "pcl3gui_other_media": "Imprimée sur {{media}}, pas encore sur ce papier.",
     "pcl3gui_not_qualified_hint": "freeglaz produit ce flux, mais il n'a jamais été imprimé sur une Z9 : acceptation, taille et mode obtenu ne sont pas vérifiés.",
+    "pcl3gui_not_qualified_roll_hint": "Ces réglages ont été imprimés sur feuille manuelle ({{ref}}), jamais sur rouleau : acceptation, emplacement et taille ne sont pas vérifiés sur rouleau.",
     "pcl3gui_job": "Travail",
     "pcl3gui_job_value": "{{mpx}} Mpx · préparation ≈ {{time}}",
     "pcl3gui_note_long_preparation": "Préparation longue : environ {{time}} avant l'envoi.",

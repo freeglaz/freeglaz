@@ -17,6 +17,7 @@
 """TIFF/PDF metadata extraction for /api/files/{id}/info."""
 import hashlib
 import logging
+import math
 from io import BytesIO
 from pathlib import Path
 from typing import Optional
@@ -34,6 +35,11 @@ from webapp.backend.services.icc_identity import icc_color_hash
 logger = logging.getLogger(__name__)
 
 PT_PER_MM = 72.0 / 25.4
+
+# Below this resolution the inspector warns that pixels may show in the print. It does
+# not block: no technical limit depends on it (audit of lot 187, note 194 §9.3). The
+# value is the historical one, kept as a qualitative trigger only.
+LOW_PPI_WARNING = 72
 
 
 def _extract_icc_description(icc_bytes: bytes) -> str:
@@ -101,19 +107,46 @@ def _read_tiff_extras(
     return bits, icc_name, icc_md5, icc_color
 
 
+def _tiff_refused(reason: str) -> dict:
+    return {
+        "kind": "tiff",
+        "width_mm": 0.0, "height_mm": 0.0,
+        "dpi": None, "bits_per_sample": None,
+        "has_icc": False, "icc_name": None, "icc_md5": None,
+        "icc_color_hash": None,
+        "blocking_issues": [reason],
+        "warnings": [],
+    }
+
+
+def _valid_ppi(value) -> bool:
+    return value is not None and math.isfinite(value) and value > 0
+
+
+def _resolution_unit(path: Path) -> Optional[int]:
+    """TIFF ResolutionUnit (296): 1 none, 2 inch (the default when absent), 3 centimetre."""
+    try:
+        with TiffFile(path) as tif:
+            tags = tif.pages[0].tags
+            return int(tags[296].value) if 296 in tags else 2
+    except Exception:  # noqa: BLE001 — unreadable tag: treated like the default
+        return 2
+
+
 def _inspect_tiff(path: Path) -> dict:
     try:
         ti = TiffInfo.from_path(path)
     except Z9PrintError as e:
-        return {
-            "kind": "tiff",
-            "width_mm": 0.0, "height_mm": 0.0,
-            "dpi": None, "bits_per_sample": None,
-            "has_icc": False, "icc_name": None, "icc_md5": None,
-            "icc_color_hash": None,
-            "blocking_issues": [str(e)],
-            "warnings": [],
-        }
+        return _tiff_refused(str(e))
+    except ZeroDivisionError:
+        # A resolution rational with a zero denominator: no physical size.
+        return _tiff_refused("Invalid TIFF resolution (zero denominator): the print size is "
+                             "undefined")
+    # The print size is pixels / resolution: it needs a finite, positive resolution on both
+    # axes. This check used to happen only by accident, through the 72 ppi rule.
+    if not (_valid_ppi(ti.xdpi) and _valid_ppi(ti.ydpi)):
+        return _tiff_refused(f"Invalid TIFF resolution ({ti.xdpi:g} x {ti.ydpi:g} ppi): the "
+                             "print size is undefined")
 
     bits, icc_name, icc_md5, icc_color = _read_tiff_extras(path)
     dpi = round((ti.xdpi + ti.ydpi) / 2)
@@ -121,8 +154,18 @@ def _inspect_tiff(path: Path) -> dict:
     blocking: list[str] = []
     warnings: list[str] = []
 
-    if dpi < 72:
-        blocking.append(f"DPI too low ({dpi} dpi)")
+    mean_ppi = (ti.xdpi + ti.ydpi) / 2
+    if mean_ppi < LOW_PPI_WARNING:
+        if _resolution_unit(path) == 1:
+            # ResolutionUnit 1: the values are not a physical resolution. Read as inches,
+            # as the print paths always have, a value this low almost always means "no
+            # information" (1/1 is what many writers put by default). Refused as before.
+            blocking.append(f"The TIFF resolution has no physical unit ({mean_ppi:g} per unit): "
+                            "the print size is undefined. Save the file with a resolution in "
+                            "pixels per inch or per centimetre.")
+        else:
+            warnings.append(f"Low resolution ({mean_ppi:.3g} ppi): pixels may be visible in "
+                            "the print. Printing is still possible.")
     if bits is not None and bits < 16:
         warnings.append(f"TIFF {bits}-bit, promoted to 16-bit (16-bit source preferred)")
     if not ti.has_icc:

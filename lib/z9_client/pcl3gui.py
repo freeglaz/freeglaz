@@ -15,7 +15,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Experimental PCL3GUI raster print path for the HP DesignJet Z9 (base model, sheet).
+Experimental PCL3GUI raster print path for the HP DesignJet Z9 (base model, sheet and roll).
 
 The default path stays PDF/X-4 (``printing.py``). This one sends the image as an
 8-bit RGB raster in PCL3GUI, compression method 12, the way HP Click does for photos,
@@ -71,9 +71,12 @@ WHITE = 0xFFFFFF
 UEL = b"\x1b%-12345X"
 FOOTER = b"\x1b*rC\x0c\x1bE" + UEL + b"@PJL EOJ\n"
 
-# Validated scope (notes 181-184): Z9 base on sheet. Every other combination is refused
-# until it has been printed and checked.
-SUPPORTED_MEDIA_SOURCES = ("MANUALFEED",)
+# Paper sources of the Z9 base model this path prints on: the manual feed (printed, notes
+# 181-184, 194) and the first roll (generated, not qualified: lot 186, note 196). The page
+# is the PDF path's on both (``printing.pjl_geometry``); on the roll it is the length cut,
+# as in HP Click's roll jobs. The Z9 Pro and its rolls stay refused elsewhere (family,
+# page layout), as does any source freeglaz has not observed printing on.
+SUPPORTED_MEDIA_SOURCES = ("MANUALFEED", "ROLL")
 # Job quality -> PJL PRINTQUALITY written on this path: BEST is HIGH, FAST is DRAFT (the
 # SDK's conversion table and the PrintQuality the Z9 itself gives its FAST mode, note
 # 185d). NORMAL, which the Z9 declares for no paper, is written as the SDK writes it and
@@ -671,7 +674,7 @@ def static_issues(job) -> list:
     if not job.tiff_path:
         out.append("PCL3GUI prints TIFF files only")
     if job.media_source not in SUPPORTED_MEDIA_SOURCES:
-        out.append("PCL3GUI is validated on sheets only; roll printing awaits a physical test")
+        out.append(f"PCL3GUI prints on the manual feed or the roll, not on {job.media_source}")
     if job.page_layout != "paperwidth":
         out.append(f"PCL3GUI does not support page layout '{job.page_layout}'")
     if job.quality not in PJL_QUALITY:
@@ -918,6 +921,7 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
 
     A qualification covers its selectors on its paper source up to the size printed with
     them, not every size (lot 186). These are reasons for caution, never for refusal:
+    - ``roll``: a roll job (lot 186: nothing printed on the roll on this path yet);
     - ``size``: a qualified combination, with a raster larger (``width`` x ``height``,
       after rotation) than the largest printed with it;
     - ``rows``: a raster wider than any freeglaz has printed, so rows longer than any the
@@ -926,6 +930,12 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
       range HP documented for earlier DesignJets.
     """
     out = []
+    if getattr(job, "media_source", None) == "ROLL":
+        out.append({"code": "roll",
+                    "text": "On the roll, freeglaz has never printed on this path: the PJL "
+                            "page is the PDF path's, cut at its end as in HP Click's roll "
+                            "jobs, but where a page narrower than the roll lands, the cut "
+                            "and the gloss window are not verified in PCL3GUI"})
     if run is not None and (width > run.max_width_px or height > run.max_rows):
         out.append({"code": "size", "printed_width_px": run.max_width_px,
                     "printed_rows": run.max_rows, "width_px": width, "rows": height,
@@ -962,13 +972,23 @@ def qualification_notice(job, family: Optional[str], ppi: int, *,
     run = qualification(family, ppi, job.quality, job.max_detail, ep,
                         media_source=job.media_source)
     tail = "".join(f". {r['text']}" for r in reserves)
-    head = f"PCL3GUI (experimental, sheets only): raster sent at {ppi} ppi, not resampled"
+    head = f"PCL3GUI (experimental): raster sent at {ppi} ppi, not resampled"
     if run is not None:
         return run, (f"{head}; combination already printed ({run.printer}, {run.media}, "
                      f"{run.reference})" + tail)
-    msg = (f"{head}. Combination not qualified (quality {job.quality}, Max Detail "
-           f"{job.max_detail}" + (", extra passes" if ep == "ON" else "") + "): never printed "
-           "on a Z9, so acceptance, print size and print mode are not verified")
+    selectors = (f"quality {job.quality}, Max Detail {job.max_detail}"
+                 + (", extra passes" if ep == "ON" else ""))
+    on_sheet = (qualification(family, ppi, job.quality, job.max_detail, ep,
+                              media_source="MANUALFEED")
+                if job.media_source != "MANUALFEED" else None)
+    if on_sheet is not None:
+        msg = (f"{head}. Combination not qualified on this paper source ({selectors}): "
+               f"printed on the manual feed ({on_sheet.reference}), never on "
+               f"{'the roll' if job.media_source == 'ROLL' else job.media_source}, so "
+               "acceptance, placement and print size are not verified there")
+    else:
+        msg = (f"{head}. Combination not qualified ({selectors}): never printed on a Z9, so "
+               "acceptance, print size and print mode are not verified")
     declared = declared_mode(modes, job.quality, job.max_detail, ep,
                              getattr(job, "rendermode", "COLOR") or "COLOR")
     if modes and declared is None:

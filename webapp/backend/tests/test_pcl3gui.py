@@ -226,7 +226,6 @@ def test_validated_print_geometry():
 # ─── refusals ──────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("change,needle", [
-    (dict(media_source="ROLL", sheet_w_mm=610.0, sheet_h_mm=500.0), "sheets only"),
     (dict(rendermode="GRAYSCALE"), "colour only"),
     (dict(copies=2), "one copy"),
     (dict(page_layout="z9pro_roll", media_source="ROLL", sheet_w_mm=610.0, sheet_h_mm=500.0),

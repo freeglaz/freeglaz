@@ -331,6 +331,7 @@
     "pcl3gui_d_observed_value": "{{mode}}, {{passes}} passes : {{printer}}, micrologiciel {{firmware}}, {{media}}, {{source}}, raster jusqu'à {{pw}} × {{ph}} px, {{date}} ({{ref}})",
     "pcl3gui_source_MANUALFEED": "feuille manuelle",
     "pcl3gui_source_ROLL": "rouleau",
+    "pcl3gui_reserve_roll": "Rouleau : freeglaz n'a encore jamais imprimé en PCL3GUI sur rouleau. La page PJL est celle de la voie PDF, coupée à sa fin comme dans les travaux rouleau d'HP Click ; l'emplacement d'une page plus étroite que le rouleau, la coupe et la zone de vernis ne sont pas vérifiés en PCL3GUI.",
     "pcl3gui_reserve_size": "Imprimée sur des rasters jusqu'à {{pw}} × {{ph}} px ; celui-ci fait {{w}} × {{h}} px : son acceptation par la Z9 n'est pas vérifiée.",
     "pcl3gui_reserve_rows": "Rangées de {{w}} px, jusqu'à environ {{bytes}} octets chacune : plus larges que tout raster imprimé par freeglaz ({{widest}} px, rangées d'au plus {{longest}} octets).",
     "pcl3gui_reserve_page_length": "Page de {{m}} m : au-delà de la plage de PAPERLENGTH documentée par HP pour des DesignJet plus anciennes (15,24 m) ; non vérifié sur la Z9.",

@@ -111,7 +111,7 @@ export function backendExtraPasses(advanced) {
 
 // ─── How far the qualification reaches (lot 186, freeglaz note 196) ────────
 
-const RESERVES = ['size', 'rows', 'page_length'];
+const RESERVES = ['roll', 'size', 'rows', 'page_length'];
 
 /** The reserves of the preview (PrintPreview.pcl3gui.reserves) as { key, params } for the
  * interface, numbers localised; unknown codes are dropped. Reasons for caution, never for

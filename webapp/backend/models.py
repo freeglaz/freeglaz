@@ -157,7 +157,7 @@ class PrintParams(BaseModel):
     drytime: Literal["NORMAL", "EXTENDED"] = "NORMAL"
     rendermode: Literal["COLOR", "GRAYSCALE"] = "COLOR"
     # Page description language. PDF/X-4 is the default and validated path; PCL3GUI is
-    # an experimental 8-bit raster path, Z9 base model on sheets only (see
+    # an experimental 8-bit raster path, Z9 base model, manual feed and roll (see
     # lib/z9_client/pcl3gui.py). Never chosen automatically.
     pdl: Literal["PDF", "PCL3GUI"] = "PDF"
     # 16 -> 8-bit reduction of the PCL3GUI path (lib/z9_client/quantize.py). "round" keeps

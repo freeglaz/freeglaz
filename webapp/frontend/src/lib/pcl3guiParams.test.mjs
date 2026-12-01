@@ -121,6 +121,7 @@ assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('jo
   ] };
   const items = reserveItems(info, 'en');
   assert(items.map((i) => i.code).join() === 'size,rows,page_length', 'reserves kept in order, unknown dropped');
+  assert(reserveItems({ reserves: [{ code: 'roll' }] }, 'fr')[0].key === 'print.pcl3gui_reserve_roll', 'roll reserve shown');
   assert(items[0].params.w === '14,173' && items[0].params.pw === '4,488', 'pixel counts localised (en)');
   assert(items[1].params.longest === '20,192', 'longest row received shown');
   assert(items[2].params.m === '15.5', 'page length in metres');
@@ -128,7 +129,7 @@ assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('jo
   assert(reserveItems({}, 'fr').length === 0 && reserveItems(null, 'fr').length === 0, 'no reserves -> none');
   const frp = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).print;
   const enp = JSON.parse(read(join(src, 'i18n/locales/en.json'))).print;
-  for (const k of ['pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_page_length',
+  for (const k of ['pcl3gui_reserve_roll', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_page_length',
     'pcl3gui_d_size', 'pcl3gui_d_size_value', 'pcl3gui_source_MANUALFEED', 'pcl3gui_source_ROLL']) {
     assert(k in frp && k in enp, `print.${k} in fr and en`);
   }

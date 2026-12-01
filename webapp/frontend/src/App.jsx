@@ -51,7 +51,7 @@ const DEFAULT_ADVANCED = {
   orientation: 0,
   orientationTouched: false,
   // Page description language: PDF (default) or PCL3GUI (experimental raster path,
-  // Z9 base model on sheets). Back to PDF on every launch.
+  // Z9 base model, sheet or roll). Back to PDF on every launch.
   pdl: 'PDF',
   // 16 -> 8-bit reduction of the PCL3GUI path: 'round' (default, historical behaviour),
   // 'bluenoise', 'ostromoukhov' or 'bluenoise_tri'. Back to 'round' on every launch;

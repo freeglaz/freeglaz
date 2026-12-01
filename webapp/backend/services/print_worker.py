@@ -173,7 +173,7 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
     if family != printer_model.FAMILY_Z9:
         blocking.append("PCL3GUI is validated on the Z9 (base model) only")
     if geometry is None:
-        warnings.append("PCL3GUI (experimental): 8-bit raster, Z9 base model, sheets only")
+        warnings.append("PCL3GUI (experimental): 8-bit raster, Z9 base model")
         return blocking, warnings, info
     is_tiff = source.suffix.lower() in (".tif", ".tiff")
     job = SimpleNamespace(
@@ -194,7 +194,7 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
         info["page_length_mm"] = round(page_length / 720 * 25.4, 1)
     except KeyError:                  # a source without PJL margins: refused above
         page_length = None
-    notice = "PCL3GUI (experimental): 8-bit raster, Z9 base model, sheets only"
+    notice = "PCL3GUI (experimental): 8-bit raster, Z9 base model"
     if is_tiff:
         try:
             with pcl3gui.TiffRaster(source) as raster:
@@ -436,8 +436,8 @@ async def run_real_job(
         job = _build_lib_job(source, params, loaded, geometry, original_filename=original_name)
 
         if job.pdl == "PCL3GUI":
-            # Experimental path: Z9 base on sheet only (notes 181-184). Refused with the
-            # reasons spelled out, before anything is built.
+            # Experimental path: Z9 base model, manual feed and roll (notes 181-184, 196).
+            # Refused with the reasons spelled out, before anything is built.
             from lib.z9_client import pcl3gui
             issues = []
             if family != printer_model.FAMILY_Z9:

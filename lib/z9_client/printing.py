@@ -174,7 +174,7 @@ PAGE_LAYOUT_Z9PRO_ROLL = "z9pro_roll"
 
 # Page description language sent to the Z9. PDF (PDF/X-4 through APPE) is the default
 # and only validated path for every printer; PCL3GUI (8-bit raster, see pcl3gui.py) is an
-# experimental path validated on the Z9 base model, on sheets.
+# experimental path for the Z9 base model: printed on sheets, generated on the roll.
 PDL_PDF = "PDF"
 PDL_PCL3GUI = "PCL3GUI"
 ALLOWED_PDL = (PDL_PDF, PDL_PCL3GUI)

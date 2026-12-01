@@ -188,7 +188,10 @@
     "reprint_toast_default_error": "Reprint failed",
     "item_unnamed_dash": "— unnamed —",
     "recorded_mode": "Recorded mode: {{mode}}, {{passes}} passes",
-    "recorded_mode_hint": "Mode the printer recorded for this job (job statistics)"
+    "recorded_mode_hint": "Mode the printer recorded for this job (job statistics)",
+    "reported_paper": "Paper reported: {{length}} × {{width}} mm",
+    "requested_page": "page asked: {{length}} × {{width}} mm",
+    "reported_paper_hint": "Paper the printer reports for this job (job statistics), length × width: the whole sheet for a sheet, the length of roll used for a roll. The page asked is the PJL page freeglaz sent. Neither is a physical measurement."
   },
   "print": {
     "action_print": "Print",

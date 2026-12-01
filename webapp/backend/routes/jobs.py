@@ -97,6 +97,8 @@ def _enrich_jobs(jobs: list[dict]) -> list[dict]:
         job["can_reprint"] = _can_reprint(job)
         # Mode the printer recorded for a PCL3GUI print of freeglaz, once known (C8).
         job["recorded_mode"] = job_statistics.recorded_for(firmware_uuid)
+        # PJL page freeglaz asked for, next to the paper the printer reports (lot 186).
+        job["requested_page_mm"] = job_statistics.requested_page_for(firmware_uuid)
         out.append(job)
     return out
 

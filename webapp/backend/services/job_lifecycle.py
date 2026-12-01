@@ -96,6 +96,25 @@ def extract_jobacct5_from_prn(prn_path: Path) -> Optional[str]:
     return m.group(1).decode("ascii").upper()
 
 
+_PAGE_RE = {k: re.compile(rb"@PJL SET " + k.encode() + rb"\s*=\s*(\d+)")
+            for k in ("PAPERWIDTH", "PAPERLENGTH")}
+
+
+def extract_page_from_prn(prn_path: Path) -> Optional[dict]:
+    """The PJL page of a PRN (``PAPERLENGTH`` x ``PAPERWIDTH``), as ``{"length", "width"}``
+    in mm, or None. Read from the same few KB of header as ``JobAcct5``."""
+    try:
+        with open(prn_path, "rb") as f:
+            header = f.read(_PJL_HEADER_READ_BYTES)
+    except OSError:
+        return None
+    found = {k: r.search(header) for k, r in _PAGE_RE.items()}
+    if not all(found.values()):
+        return None
+    mm = {k: int(m.group(1)) / 720 * 25.4 for k, m in found.items()}
+    return {"length": round(mm["PAPERLENGTH"], 1), "width": round(mm["PAPERWIDTH"], 1)}
+
+
 def detect_new_firmware_uuid(
     z9: Z9Client,
     before_uuids: set[str],
@@ -212,6 +231,12 @@ def finalize_submitted_job(
         return jobacct5, None
 
     job_mapping.register(firmware_uuid, jobacct5)
+    # The page asked for, shown next to the paper the printer will report (lot 186).
+    try:
+        from webapp.backend.services import job_statistics
+        job_statistics.expect_page(firmware_uuid, extract_page_from_prn(prn_path))
+    except Exception:  # noqa: BLE001 - informative only, never affects the job
+        logger.exception("finalize_submitted_job: requested page not kept")
     return jobacct5, firmware_uuid
 
 

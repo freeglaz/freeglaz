@@ -26,6 +26,11 @@ selectors, without any dedicated print (freeglaz note 195). Rules:
   trigger is the queue snapshot the jobs subscriber already takes);
 - missing statistics never change a job: the print stays a success, the mode is simply
   not shown.
+
+With the mode come the paper size the printer reports for the job and the image size
+(lot 186, freeglaz note 196: on a roll, the length of roll used), shown next to the page
+freeglaz asked for (its PJL page, kept here per job when it is submitted). Neither is a
+physical measurement, and neither ever makes a combination qualified.
 """
 from __future__ import annotations
 
@@ -44,22 +49,40 @@ MAX_ENTRIES = 200
 # queue uuid (upper case) -> recorded mode (job_statistics.recorded_mode)
 _recorded: "OrderedDict[str, dict]" = OrderedDict()
 _seen: set[str] = set()
+# queue uuid (upper case) -> page freeglaz asked for ({"length", "width"} in mm, PJL)
+_requested: "OrderedDict[str, dict]" = OrderedDict()
 
 
 def recorded_for(queue_uuid: str) -> Optional[dict]:
     return _recorded.get((queue_uuid or "").upper())
 
 
+def requested_page_for(queue_uuid: str) -> Optional[dict]:
+    return _requested.get((queue_uuid or "").upper())
+
+
+def _bounded_put(store: "OrderedDict[str, dict]", key: str, value: dict) -> None:
+    store[key] = value
+    store.move_to_end(key)
+    while len(store) > MAX_ENTRIES:
+        store.popitem(last=False)
+
+
 def _store(queue_uuid: str, mode: dict) -> None:
-    _recorded[queue_uuid] = mode
-    _recorded.move_to_end(queue_uuid)
-    while len(_recorded) > MAX_ENTRIES:
-        _recorded.popitem(last=False)
+    _bounded_put(_recorded, queue_uuid, mode)
+
+
+def expect_page(queue_uuid: str, page: Optional[dict]) -> None:
+    """Remember the PJL page of a job freeglaz submitted (``job_lifecycle``), by its queue
+    identifier, the same key as its statistics."""
+    if queue_uuid and page:
+        _bounded_put(_requested, queue_uuid.upper(), dict(page))
 
 
 def reset() -> None:
     _recorded.clear()
     _seen.clear()
+    _requested.clear()
 
 
 class Watcher:

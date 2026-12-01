@@ -166,3 +166,124 @@ def test_jobs_route_carries_the_recorded_mode(monkeypatch):
     jobs = TestClient(app).get("/api/jobs").json()["jobs"]
     assert jobs[0]["recorded_mode"]["print_resolution_setting"] == "fast1200dpi"
     assert jobs[1]["recorded_mode"] is None
+
+
+# ─── paper reported for the job (lot 186, note 196) ────────────────────────
+
+ROLL_FIX = Path(__file__).parent / "fixtures" / "job_statistics_roll.xml"
+ROLL_DONE = "5C2F0B9E-1860-4F86-9A3E-000000000186"     # a chart printed on a 24in roll (PDF)
+ROLL_CANCELLED = "5C2F0B9E-1860-4F86-9A3E-000000000187"
+
+
+def roll_stats() -> dict:
+    return js.parse_job_statistics(ROLL_FIX.read_text(encoding="utf-8"))
+
+
+def test_a_sheet_reports_the_whole_sheet_as_measured():
+    """E1: the PJL page was about 102 mm long; the printer reports the A4 it measured."""
+    s = stats()
+    assert s[E1A]["media_size_mm"] == {"length": 294.0, "width": 210.0}
+    assert s[E1B]["media_size_mm"] == {"length": 293.0, "width": 210.0}
+    assert s[E1A]["image_size_mm"] == {"length": 80.0, "width": 190.0}
+    assert s[E1A]["media_fed_sq_in"] == 96.0 and s[E1A]["media_input"] == "ManualFeed"
+    assert s[CANCELLED]["media_size_mm"] is None             # cancelled before printing: 0 x 0
+
+
+def test_a_roll_reports_the_length_used():
+    s = roll_stats()
+    r = s[ROLL_DONE]
+    assert r["media_input"] == "Roll1" and r["state"] == "Completed"
+    assert r["media_size_mm"] == {"length": 683.0, "width": 609.0}
+    assert r["image_size_mm"] == {"length": 673.0, "width": 584.0}
+    # the page of the economical roll: 5 mm + image + 5 mm, to the millimetre reported
+    assert r["media_size_mm"]["length"] - r["image_size_mm"]["length"] == 10.0
+    # its area is the paper fed for the job (square inches)
+    area = r["media_size_mm"]["length"] * r["media_size_mm"]["width"] / 645.16
+    assert abs(area - r["media_fed_sq_in"]) < 2
+    assert s[ROLL_CANCELLED]["media_size_mm"] is None and s[ROLL_CANCELLED]["media_fed_sq_in"] is None
+
+
+def test_the_recorded_mode_carries_the_reported_sizes():
+    m = js.recorded_mode(roll_stats()[ROLL_DONE])
+    assert m["media_size_mm"] == {"length": 683.0, "width": 609.0}
+    assert m["image_size_mm"]["length"] == 673.0 and m["media_input"] == "Roll1"
+    assert js.recorded_mode(roll_stats()[ROLL_CANCELLED]) is None
+
+
+@pytest.mark.parametrize("unit,factor", [("millimeters", 1.0), ("inches", 25.4), ("furlongs", None)])
+def test_sizes_are_converted_or_dropped(unit, factor):
+    xml = ROLL_FIX.read_text(encoding="utf-8").replace("<dd:Unit>millimeters</dd:Unit>",
+                                                       f"<dd:Unit>{unit}</dd:Unit>")
+    r = js.parse_job_statistics(xml)[ROLL_DONE]
+    if factor is None:
+        assert r["media_size_mm"] is None
+    else:
+        assert r["media_size_mm"] == {"length": round(683 * factor, 1), "width": round(609 * factor, 1)}
+
+
+def test_the_page_asked_is_kept_per_job_and_bounded():
+    job_statistics.expect_page("ab-1", {"length": 102.3, "width": 200.0})
+    assert job_statistics.requested_page_for("AB-1") == {"length": 102.3, "width": 200.0}
+    job_statistics.expect_page("ab-2", None)
+    assert job_statistics.requested_page_for("ab-2") is None
+    for i in range(job_statistics.MAX_ENTRIES + 5):
+        job_statistics.expect_page(f"x-{i}", {"length": 1.0, "width": 1.0})
+    assert job_statistics.requested_page_for("ab-1") is None
+    assert job_statistics.requested_page_for(f"x-{job_statistics.MAX_ENTRIES + 4}") is not None
+
+
+def test_the_page_asked_comes_from_the_prn(tmp_path):
+    from lib.z9_client.printing import pjl_geometry
+    from webapp.backend.services import job_lifecycle
+    from webapp.backend.tests.test_pcl3gui_roll import roll_job
+    from webapp.backend.tests.test_pcl3gui import build, golden_image, write_tiff
+    tif = write_tiff(tmp_path / "g.tif", golden_image())
+    job = roll_job(tif, 300, 250, offset=(25, 25))
+    b = build(job, tmp_path / "r.prn")
+    g = pjl_geometry(job)
+    page = job_lifecycle.extract_page_from_prn(b.prn_path)
+    assert page == {"length": round(g["paperlength"] / 720 * 25.4, 1),
+                    "width": round(g["paperwidth"] / 720 * 25.4, 1)}
+    (tmp_path / "bad.prn").write_bytes(b"no pjl here")
+    assert job_lifecycle.extract_page_from_prn(tmp_path / "bad.prn") is None
+    assert job_lifecycle.extract_page_from_prn(tmp_path / "missing.prn") is None
+
+
+def test_finalize_keeps_the_page_asked(monkeypatch, tmp_path):
+    from webapp.backend.services import job_lifecycle
+    prn = tmp_path / "j.prn"
+    prn.write_bytes(b'@PJL SET JOBATTR = "JobAcct5=11111111-2222-3333-4444-555555555555"\n'
+                    b"@PJL SET PAPERWIDTH = 5669\n@PJL SET PAPERLENGTH = 3544\n")
+    monkeypatch.setattr(job_lifecycle, "detect_new_firmware_uuid", lambda z9, before: "q-uuid")
+    monkeypatch.setattr(job_lifecycle.job_mapping, "register", lambda a, b: None)
+    monkeypatch.setattr(job_lifecycle.job_preview, "generate_thumbnail", lambda *a, **k: None)
+    assert job_lifecycle.finalize_submitted_job(None, tmp_path / "s.tif", prn, set())[1] == "q-uuid"
+    assert job_statistics.requested_page_for("Q-UUID") == {"length": 125.0, "width": 200.0}
+
+
+def test_statistics_never_make_a_roll_combination_qualified():
+    """The reported sizes are information: no automatic promotion to qualified."""
+    from lib.z9_client import pcl3gui, printer_model
+    job_statistics._store(ROLL_DONE, js.recorded_mode(roll_stats()[ROLL_DONE]))
+    assert pcl3gui.qualification(printer_model.FAMILY_Z9, 600, "HIGH", "OFF",
+                                 media_source="ROLL") is None
+
+
+def test_jobs_route_carries_the_reported_paper_and_the_page_asked(monkeypatch):
+    from fastapi.testclient import TestClient
+    from webapp.backend.main import app
+    job_statistics._store(E1C, js.recorded_mode(stats()[E1C]))
+    job_statistics.expect_page(E1C, {"length": 102.4, "width": 200.0})
+
+    class _Sub:
+        def current_snapshot(self):
+            return {"queue_status": "Running", "number_of_jobs": 2, "modification_number": 1,
+                    "timestamp": "", "_meta": {},
+                    "jobs": [{"uuid": E1C, "pdl_name": "PCL3GUI", "status": "Completed"},
+                             {"uuid": E1A, "pdl_name": "PCL3GUI", "status": "Completed"}]}
+
+    monkeypatch.setattr(app.state, "z9_jobs_subscriber", _Sub(), raising=False)
+    jobs = TestClient(app).get("/api/jobs").json()["jobs"]
+    assert jobs[0]["recorded_mode"]["media_size_mm"] == {"length": 294.0, "width": 210.0}
+    assert jobs[0]["requested_page_mm"] == {"length": 102.4, "width": 200.0}
+    assert jobs[1]["recorded_mode"] is None and jobs[1]["requested_page_mm"] is None

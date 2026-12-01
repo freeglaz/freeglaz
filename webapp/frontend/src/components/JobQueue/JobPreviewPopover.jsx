@@ -153,6 +153,19 @@ export default function JobPreviewPopover({ id, job, position }) {
           })}
         </div>
       )}
+      {/* Paper the printer reports for that job, next to the PJL page freeglaz asked for
+          (lot 186): values reported, not measured; informative only. */}
+      {job.recorded_mode?.media_size_mm && (
+        <div data-testid="job-reported-paper" title={t('queue.reported_paper_hint')}
+             className="px-2.5 pb-1.5 font-mono text-tiny text-text-faint tabular-nums">
+          {t('queue.reported_paper', {
+            length: job.recorded_mode.media_size_mm.length, width: job.recorded_mode.media_size_mm.width,
+          })}
+          {job.requested_page_mm && ` · ${t('queue.requested_page', {
+            length: job.requested_page_mm.length, width: job.requested_page_mm.width,
+          })}`}
+        </div>
+      )}
     </div>
   );
 }

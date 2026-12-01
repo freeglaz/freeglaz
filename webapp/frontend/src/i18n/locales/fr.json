@@ -188,7 +188,10 @@
     "reprint_toast_default_error": "Réimpression échouée",
     "item_unnamed_dash": "— sans nom —",
     "recorded_mode": "Mode enregistré : {{mode}}, {{passes}} passes",
-    "recorded_mode_hint": "Mode que l'imprimante a enregistré pour ce travail (statistiques des travaux)"
+    "recorded_mode_hint": "Mode que l'imprimante a enregistré pour ce travail (statistiques des travaux)",
+    "reported_paper": "Papier rapporté : {{length}} × {{width}} mm",
+    "requested_page": "page demandée : {{length}} × {{width}} mm",
+    "reported_paper_hint": "Papier que l'imprimante rapporte pour ce travail (statistiques des travaux), longueur × largeur : toute la feuille pour une feuille, la longueur de rouleau utilisée pour un rouleau. La page demandée est la page PJL envoyée par freeglaz. Ni l'une ni l'autre n'est une mesure physique."
   },
   "print": {
     "action_print": "Imprimer",

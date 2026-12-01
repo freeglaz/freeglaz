@@ -21,6 +21,15 @@ really used (``PrintResolutionSetting`` such as ``fast600dpi``, passes, resoluti
 quality, Max Detail), filled once the job has gone through the engine (freeglaz notes
 182, 194). A job is identified by ``Info/Id``: the identifier of the job in the
 printer's queue (the ``uuid`` of ``JobQueueOps.get_jobs_snapshot``), in lower case here.
+
+Paper used (lot 186, freeglaz note 196). ``Statistics/Media/MediaSizeDimensions`` is the
+paper the printer reports for the job, not the page asked in the PJL: for a sheet, the
+whole sheet as the printer measured it (an A4 reads 293 or 294 x 210 mm while the PJL page
+is about 102 mm long); for a roll, the length of roll used by the job (on nine archived
+PDF jobs on the roll, the page length to the millimetre). Its area matches the job's
+``mediaFed`` counter (square inches), as HP's accounting interface defines the paper
+"used to print the job". ``Statistics/Processing/ImageSize`` is the image. Both are
+integer millimetres reported by the printer, never a physical measurement by freeglaz.
 """
 from __future__ import annotations
 
@@ -60,12 +69,43 @@ def _int(value: Optional[str]) -> Optional[int]:
         return None
 
 
+_MM_PER_UNIT = {"millimeters": 1.0, "centimeters": 10.0, "inches": 25.4}
+
+
+def _size_mm(elem) -> Optional[dict]:
+    """``{"length", "width"}`` in mm of a ``Length``/``Width``/``Unit`` element, or None when
+    missing, in an unknown unit, or zero (a job cancelled before printing reports 0 x 0)."""
+    if elem is None:
+        return None
+    factor = _MM_PER_UNIT.get((_text(elem, "Unit") or "").lower())
+    try:
+        length, width = float(_text(elem, "Length")), float(_text(elem, "Width"))
+    except (TypeError, ValueError):
+        return None
+    if factor is None or length <= 0 or width <= 0:
+        return None
+    return {"length": round(length * factor, 1), "width": round(width * factor, 1)}
+
+
+def _media_fed(processing) -> Optional[float]:
+    totals = _child(processing, "JobTotals")
+    for counter in totals if totals is not None else ():
+        if _text(counter, "CounterTarget") == "mediaFed" and \
+                (_text(counter, "Unit") or "") == "squareInches":
+            try:
+                return float(_text(counter, "ValueFloat"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def parse_job_statistics(xml_text: str) -> dict:
     """``{queue uuid (upper case): record}`` for every job of the answer.
 
     record = {"state", "print_resolution_setting", "passes", "cross_feed_dpi", "feed_dpi",
     "bits_per_pixel", "print_quality", "maximum_detail" (bool or None), "media_key",
-    "media_input", "completed_at", "file_name"}; a field absent from the job is None.
+    "media_input", "completed_at", "file_name", "media_size_mm", "image_size_mm",
+    "media_fed_sq_in"}; a field absent from the job is None.
     """
     root = ET.fromstring(xml_text)
     out = {}
@@ -93,6 +133,9 @@ def parse_job_statistics(xml_text: str) -> dict:
             "media_input": _text(media, "MediaInputID") or None,
             "completed_at": _text(proc, "DateTimeAtCompleted") or None,
             "file_name": _text(job, "Source", "FileName") or None,
+            "media_size_mm": _size_mm(_child(media, "MediaSizeDimensions")),
+            "image_size_mm": _size_mm(_child(proc, "ImageSize")),
+            "media_fed_sq_in": _media_fed(proc),
         }
     return out
 
@@ -105,7 +148,8 @@ def recorded_mode(record: Optional[dict]) -> Optional[dict]:
     if not record.get("passes") or not record.get("print_resolution_setting"):
         return None
     keys = ("print_resolution_setting", "passes", "cross_feed_dpi", "feed_dpi",
-            "print_quality", "maximum_detail", "media_key", "completed_at")
+            "print_quality", "maximum_detail", "media_key", "completed_at",
+            "media_input", "media_size_mm", "image_size_mm")
     return {k: record.get(k) for k in keys}
 
 

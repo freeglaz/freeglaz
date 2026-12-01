@@ -280,6 +280,10 @@ class PrintPreview(BaseModel):
     # Human-readable reason for the icc_match decision. Serves the UI tooltip and debug.
     # E.g. "Byte-identical profiles (MD5)", "File without embedded ICC profile".
     icc_match_reason: Optional[str] = None
+    # PCL3GUI path only (None otherwise): the raster as it will be sent and the status of
+    # the combination (print_worker.pcl3gui_preview_issues). Facts for the interface;
+    # what blocks and what warns stays in blocking_issues / warnings.
+    pcl3gui: Optional[dict] = None
 
 
 class JobStage(str, Enum):
@@ -358,6 +362,10 @@ class FileInfo(BaseModel):
     height_mm: float
 
     dpi: Optional[int] = None
+    # Exact resolution of each axis (pixels per inch), TIFF only; ``dpi`` is their rounded
+    # mean, kept for compatibility.
+    xdpi: Optional[float] = None
+    ydpi: Optional[float] = None
     bits_per_sample: Optional[int] = None
 
     has_icc: bool

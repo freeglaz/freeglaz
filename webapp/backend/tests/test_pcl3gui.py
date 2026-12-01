@@ -252,14 +252,15 @@ def test_pdf_source_refused(tmp_path):
 
 def test_resolution_and_unit_checks(tmp_path):
     img = golden_image()
-    cases = {
-        "300ppi": (write_tiff(tmp_path / "a.tif", img, ppi=300), "300.00 ppi"),
-        "no_unit": (write_tiff(tmp_path / "b.tif", img, unit="NONE"), "no physical resolution unit"),
-    }
-    for _name, (tif, needle) in cases.items():
-        with pcl3gui.TiffRaster(tif) as r:
-            issues = pcl3gui.raster_issues(make_job(tif, 300, 250), r.info)
-        assert any(needle in i for i in issues), issues
+    # 300 ppi is now sent as such (lot 187): only the size the job asks for must match it
+    tif = write_tiff(tmp_path / "a.tif", img, ppi=300)
+    with pcl3gui.TiffRaster(tif) as r:
+        issues = pcl3gui.raster_issues(make_job(tif, 300, 250), r.info)
+    assert any("differs from the raster at 300 ppi" in i for i in issues), issues
+    tif = write_tiff(tmp_path / "b.tif", img, unit="NONE")
+    with pcl3gui.TiffRaster(tif) as r:
+        issues = pcl3gui.raster_issues(make_job(tif, 300, 250), r.info)
+    assert any("no physical resolution unit" in i for i in issues), issues
     # 236.2205 pixels per centimetre is 600 ppi: accepted
     tif = write_tiff(tmp_path / "c.tif", img, ppi=600 / 2.54, unit="CENTIMETER")
     with pcl3gui.TiffRaster(tif) as r:

@@ -98,13 +98,63 @@ def test_preview_pdf_default_unchanged(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("params,model,ppi,needle", [
     ({"pdl": "PCL3GUI", "max_detail": "ON"}, "HP DesignJet Z9+ 44in", 600, "Max Detail"),
-    ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ 44in", 300, "300.00 ppi"),
     ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ Pro 64in", 600, "Z9 (base model) only"),
 ])
 def test_preview_pcl3gui_blocks(monkeypatch, tmp_path, params, model, ppi, needle):
     data = _preview(monkeypatch, tmp_path, params, model=model, ppi=ppi)
     assert data["can_print"] is False
     assert any(needle in m for m in data["blocking_issues"]), data["blocking_issues"]
+
+
+@pytest.mark.parametrize("ppi,status,needle", [
+    (600, "qualified", "notes 181-183, 193"),
+    (300, "qualified", "note 194 §11 (E1a)"),
+    (150, "not_qualified", "Combination not qualified"),
+    (1200, "not_qualified", "finer than the rendering"),   # Max Detail OFF
+    (50, "not_qualified", "Combination not qualified"),
+])
+def test_preview_pcl3gui_resolutions(monkeypatch, tmp_path, ppi, status, needle):
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"}, ppi=ppi)
+    assert data["can_print"] is True, data["blocking_issues"]
+    notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    assert len(notices) == 1 and needle in notices[0], data["warnings"]
+    p = data["pcl3gui"]
+    assert p["status"] == status and p["raster_ppi"] == ppi
+    assert p["source_ppi"] == [pytest.approx(ppi), pytest.approx(ppi)]
+    assert p["requested"] == {"quality": "HIGH", "max_detail": "OFF", "extra_passes": "OFF"}
+    if status == "qualified":
+        assert p["qualification"]["media"] == "Canson Photolustre RC"
+        assert p["same_media"] is False      # the fake printer has paper "P" loaded
+    else:
+        assert p["qualification"] is None
+    if ppi < 72:
+        assert any("Low resolution" in w for w in data["warnings"])
+
+
+def test_preview_pcl3gui_anisotropic_is_refused(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from webapp.backend.main import app
+    from webapp.backend.routes.status import get_z9
+    from webapp.backend.services import file_storage
+    import tifffile
+    monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
+    fid, d = file_storage.new_storage()
+    tifffile.imwrite(d / "source.tif", golden_image(), photometric="rgb", metadata=None,
+                     resolution=(300, 600), resolutionunit="INCH")
+    app.state.capabilities_cache = {}
+    app.state.paper_icc_cache = {}
+    app.dependency_overrides[get_z9] = lambda: _fake_z9()
+    try:
+        data = TestClient(app).post("/api/print/preview",
+                                    json={"file_id": fid, "params": {"pdl": "PCL3GUI"}}).json()
+        pdf = TestClient(app).post("/api/print/preview",
+                                   json={"file_id": fid, "params": {}}).json()
+    finally:
+        app.dependency_overrides.clear()
+    assert data["can_print"] is False
+    assert any("resolutions differ" in m for m in data["blocking_issues"]), data["blocking_issues"]
+    assert data["pcl3gui"]["status"] == "incompatible"
+    assert pdf["can_print"] is True and pdf["pcl3gui"] is None
 
 
 def _run_worker(monkeypatch, tmp_path, send, params=None, model="HP DesignJet Z9+ 44in"):

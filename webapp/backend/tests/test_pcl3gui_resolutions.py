@@ -1,0 +1,222 @@
+"""PCL3GUI raster resolutions (lot 187, note 195).
+
+The raster goes at the TIFF's own resolution, a whole number shared by both axes, in the
+CRD and ``ESC&u``: never resampled, never duplicated. 300, 600 and 1200 ppi were printed
+on a Z9 in the combinations of note 194 §11 (qualified); any other whole resolution is
+generated and announced as not qualified; what cannot be generated without changing the
+print size is refused with its reason.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from lib.z9_client import pcl3gui, printer_model
+from lib.z9_client.exceptions import Z9GeometryError, Z9PrintError
+from lib.z9_client.pcl3gui import RasterInfo
+from webapp.backend.tests.test_pcl3gui import (
+    build, decoded, expected_rows, golden_image, make_job, write_tiff,
+)
+
+
+def info(x, y, unit=2, w=300, h=250) -> RasterInfo:
+    return RasterInfo(width=w, height=h, bits=8, samples=3, photometric=2, compression=1,
+                      xppi=x, yppi=y, unit=unit)
+
+
+def job_at(tif: Path, ppi: float, w_px: int = 300, h_px: int = 250, **kw):
+    """A job asking for the TIFF's own print size at ``ppi``."""
+    return make_job(tif, w_px, h_px, image_w_mm=w_px / ppi * 25.4,
+                    image_h_mm=h_px / ppi * 25.4, **kw)
+
+
+# ─── the resolution that is sent ──────────────────────────────────────────
+
+@pytest.mark.parametrize("x,y,expected", [
+    (300, 300, 300), (600, 600, 600), (1200, 1200, 1200),
+    (150, 150, 150), (200, 200, 200), (72, 72, 72), (2400, 2400, 2400),
+    (299.9994, 299.9994, 300),        # 118.11 px/cm
+    (300.0, 300.4, 300),              # axes agree within the tolerance
+    (1, 1, 1), (65535, 65535, 65535),
+])
+def test_raster_resolution_accepted(x, y, expected):
+    assert pcl3gui.raster_resolution(info(x, y)) == (expected, [])
+
+
+@pytest.mark.parametrize("x,y,unit,needle", [
+    (300, 600, 2, "differ (300.00 x 600.00 ppi)"),
+    (300, 300.6, 2, "differ"),
+    (0.0, 0.0, 2, "invalid"),
+    (-300.0, -300.0, 2, "invalid (-300)"),
+    (math.nan, math.nan, 2, "invalid (nan)"),
+    (math.inf, math.inf, 2, "invalid (inf)"),
+    (None, 300, 2, "no horizontal resolution"),
+    (300, 300, 1, "no physical resolution unit"),
+    (0.3, 0.3, 2, "cannot be declared"),
+    (70000, 70000, 2, "cannot be declared"),
+])
+def test_raster_resolution_refused(x, y, unit, needle):
+    ppi, issues = pcl3gui.raster_resolution(info(x, y, unit))
+    assert ppi is None
+    assert any(needle in i for i in issues), issues
+
+
+def test_centimetre_units(tmp_path):
+    img = golden_image()
+    for px_cm, expected in ((118.11, 300), (600 / 2.54, 600), (1200 / 2.54, 1200)):
+        tif = write_tiff(tmp_path / f"cm{expected}.tif", img, ppi=px_cm, unit="CENTIMETER")
+        with pcl3gui.TiffRaster(tif) as r:
+            assert pcl3gui.raster_resolution(r.info) == (expected, [])
+            assert pcl3gui.raster_issues(job_at(tif, px_cm * 2.54), r.info) == []
+
+
+def test_zero_denominator_is_refused_not_a_crash(tmp_path):
+    from webapp.backend.tests.test_file_inspector_resolution import _crafted
+    tif = _crafted(tmp_path / "z.tif", 300, 0)
+    with pcl3gui.TiffRaster(tif) as r:
+        ppi, issues = pcl3gui.raster_resolution(r.info)
+    assert ppi is None and any("invalid" in i for i in issues)
+
+
+def test_non_whole_resolution_that_changes_the_size_is_refused(tmp_path):
+    # 3000 px at 300.4 ppi: 253.66 mm; at 300 ppi the raster would measure 254.00 mm.
+    arr = np.zeros((40, 3000, 3), np.uint8)
+    tif = write_tiff(tmp_path / "n.tif", arr, ppi=300.4)
+    with pcl3gui.TiffRaster(tif) as r:
+        issues = pcl3gui.raster_issues(job_at(tif, 300.4, 3000, 40), r.info)
+    assert any("not a whole number" in i and "254.00" in i for i in issues), issues
+
+
+def test_non_whole_resolution_within_the_size_tolerance_is_sent(tmp_path):
+    # 300 px at 300.4 ppi: 25.366 mm against 25.400 mm at 300 ppi, within 0.1 mm.
+    tif = write_tiff(tmp_path / "n.tif", golden_image(), ppi=300.4)
+    with pcl3gui.TiffRaster(tif) as r:
+        assert pcl3gui.raster_issues(job_at(tif, 300.4), r.info) == []
+
+
+def test_requested_size_checked_at_the_files_resolution(tmp_path):
+    tif = write_tiff(tmp_path / "a.tif", golden_image(), ppi=300)
+    job = job_at(tif, 300)
+    job.image_w_mm += 1.0
+    with pcl3gui.TiffRaster(tif) as r:
+        issues = pcl3gui.raster_issues(job, r.info)
+    assert any("differs from the raster at 300 ppi" in i for i in issues), issues
+    with pytest.raises(Z9GeometryError):
+        build(job, tmp_path / "out.prn")
+    assert not list(tmp_path.glob("out.prn*"))
+
+
+def test_rotated_job_uses_the_rotated_size(tmp_path):
+    tif = write_tiff(tmp_path / "a.tif", golden_image(), ppi=1200)
+    job = make_job(tif, 300, 250, orientation=90, image_w_mm=250 / 1200 * 25.4,
+                   image_h_mm=300 / 1200 * 25.4)
+    with pcl3gui.TiffRaster(tif) as r:
+        assert pcl3gui.raster_issues(job, r.info) == []
+
+
+# ─── the stream at other resolutions ──────────────────────────────────────
+
+@pytest.mark.parametrize("ppi", [150, 300, 1200, 2400])
+@pytest.mark.parametrize("orientation", [0, 90])
+def test_build_and_verify_at_the_files_resolution(tmp_path, ppi, orientation):
+    # Tiled up so the print stays above PrintJob's 10 mm minimum at high resolutions.
+    k = math.ceil(12 / 25.4 * ppi / 250)
+    img = np.ascontiguousarray(np.tile(golden_image(), (k, k, 1)))
+    h, w = img.shape[:2]
+    tif = write_tiff(tmp_path / "g.tif", img, ppi=ppi, rowsperstrip=37)
+    wo, ho = (h, w) if orientation else (w, h)
+    job = make_job(tif, w, h, orientation=orientation,
+                   image_w_mm=wo / ppi * 25.4, image_h_mm=ho / ppi * 25.4)
+    job.validate()
+    b = build(job, tmp_path / "g.prn")
+    assert b.ppi == ppi
+    data = b.prn_path.read_bytes()
+    r = ppi.to_bytes(2, "big")
+    assert bytes([0x06, 0x1F, 0x00, 0x01]) + r + r + bytes([0x0C, 0x01, 0x20, 0x01]) in data
+    assert b"\x1b&u%dD" % ppi in data
+    assert data.count(b"\x1b&u") == 1 and b"RESOLUTION" not in data
+    pcl3gui.verify_prn(b)
+    np.testing.assert_array_equal(decoded(b.prn_path), expected_rows(img, orientation))
+
+
+def test_crd_bytes_at_1200_match_hp():
+    # Note 185b: HP's PCL3_TAOS packer writes 061f0001 04b004b0 0c012001 at 1200 ppi.
+    assert pcl3gui.crd(1200).hex() == "061f000104b004b00c012001"
+    assert pcl3gui.crd(300).hex() == "061f0001012c012c0c012001"
+
+
+def test_verify_refuses_a_unit_other_than_the_built_resolution(tmp_path):
+    tif = write_tiff(tmp_path / "g.tif", golden_image(), ppi=300)
+    b = build(job_at(tif, 300), tmp_path / "g.prn")
+    b.ppi = 600
+    with pytest.raises(Z9PrintError, match="unit 300 instead of 600"):
+        pcl3gui.verify_prn(b)
+
+
+def test_600_header_and_pcl_part_unchanged(tmp_path):
+    """The reference case keeps exactly the stream it had (fingerprints in test_pcl3gui)."""
+    tif = write_tiff(tmp_path / "g.tif", golden_image())
+    b = build(make_job(tif, 300, 250), tmp_path / "g.prn")
+    assert b.ppi == 600
+    assert pcl3gui.raster_start(300) == pcl3gui.raster_start(300, 600)
+
+
+# ─── qualification ────────────────────────────────────────────────────────
+
+Z9 = printer_model.FAMILY_Z9
+
+
+@pytest.mark.parametrize("ppi,md,ref", [
+    (600, "OFF", "notes 181-183, 193"),
+    (600, "ON", "note 194 §11 (E1b)"),
+    (300, "OFF", "note 194 §11 (E1a)"),
+    (1200, "ON", "note 194 §11 (E1c)"),
+])
+def test_the_four_qualified_combinations(ppi, md, ref):
+    run = pcl3gui.qualification(Z9, ppi, "HIGH", md)
+    assert run is not None and run.reference == ref
+    assert run.printer == "HP DesignJet Z9 24in" and run.firmware == "JGR9_09_26_06.1"
+    assert run.media == "Canson Photolustre RC" and run.media_source == "MANUALFEED"
+    assert run.recorded_mode == ("fast1200dpi" if ppi == 1200 else "fast600dpi")
+    assert run.passes == (16 if md == "ON" else 12)
+
+
+@pytest.mark.parametrize("family,ppi,quality,md,ep", [
+    (Z9, 300, "HIGH", "ON", "OFF"),
+    (Z9, 1200, "HIGH", "OFF", "OFF"),
+    (Z9, 150, "HIGH", "OFF", "OFF"),
+    (Z9, 600, "DRAFT", "OFF", "OFF"),
+    (Z9, 600, "HIGH", "OFF", "ON"),
+    (printer_model.FAMILY_Z9_PRO, 600, "HIGH", "OFF", "OFF"),
+    (None, 600, "HIGH", "OFF", "OFF"),
+])
+def test_neighbours_are_not_qualified(family, ppi, quality, md, ep):
+    assert pcl3gui.qualification(family, ppi, quality, md, ep) is None
+
+
+def _job(quality="HIGH", md="OFF", ep="OFF"):
+    from types import SimpleNamespace
+    return SimpleNamespace(quality=quality, max_detail=md, extra_passes=ep)
+
+
+def test_notice_qualified_names_the_run():
+    run, msg = pcl3gui.qualification_notice(_job(md="ON"), Z9, 1200)
+    assert run is not None
+    assert "raster sent at 1200 ppi, not resampled" in msg and "Canson Photolustre RC" in msg
+    assert "not qualified" not in msg
+
+
+def test_notice_not_qualified_is_one_message():
+    run, msg = pcl3gui.qualification_notice(_job(), Z9, 150)
+    assert run is None
+    assert "Combination not qualified" in msg and "never printed on a Z9" in msg
+    assert "finer than the rendering" not in msg
+
+
+@pytest.mark.parametrize("ppi,md", [(1200, "OFF"), (2400, "ON")])
+def test_notice_raster_finer_than_the_declared_rendering(ppi, md):
+    run, msg = pcl3gui.qualification_notice(_job(md=md), Z9, ppi)
+    assert run is None and "finer than the rendering the printer declares" in msg

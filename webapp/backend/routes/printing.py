@@ -131,9 +131,11 @@ def print_preview(
             )
             blocking.extend(g_blocking)
             warnings.extend(g_warnings)
+    pcl3gui_info = None
     if params.pdl == "PCL3GUI":
         from webapp.backend.services.print_worker import pcl3gui_preview_issues
-        p_blocking, p_warnings = pcl3gui_preview_issues(src, params, geometry, family)
+        p_blocking, p_warnings, pcl3gui_info = pcl3gui_preview_issues(
+            src, params, geometry, family, paper_id=loaded.id if loaded is not None else None)
         blocking.extend(p_blocking)
         # The 8 -> 16-bit promotion notice is about the PDF path: PCL3GUI sends 8 bits.
         warnings = [w for w in warnings if "promoted to 16-bit" not in w] + p_warnings
@@ -181,6 +183,7 @@ def print_preview(
         paper_icc_md5=paper_icc.md5,
         icc_match=icc_match,
         icc_match_reason=icc_reason,
+        pcl3gui=pcl3gui_info,
     )
 
 

@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -58,10 +59,14 @@ from typing import Callable, Iterator, Optional
 import numpy as np
 from tifffile import TiffFile
 
-from . import quantize, tiff_codecs
+from . import printer_model, quantize, tiff_codecs
 from .exceptions import Z9GeometryError, Z9PrintCancelled, Z9PrintError
 
+# Resolution of the reference case (notes 181-183) and default of ``crd`` / ``raster_start``.
+# A job's raster goes at its TIFF's own resolution (``raster_resolution``), never resampled.
 RESOLUTION_PPI = 600
+# Configure Raster Data carries each resolution on 16 bits.
+CRD_MAX_PPI = 0xFFFF
 WHITE = 0xFFFFFF
 UEL = b"\x1b%-12345X"
 FOOTER = b"\x1b*rC\x0c\x1bE" + UEL + b"@PJL EOJ\n"
@@ -72,7 +77,8 @@ SUPPORTED_MEDIA_SOURCES = ("MANUALFEED",)
 SUPPORTED_QUALITY = ("HIGH",)
 SUPPORTED_RENDERMODE = ("COLOR",)
 
-# Resolution tolerance (pixels per inch) and size consistency tolerance (mm).
+# Resolution tolerance (pixels per inch: the two axes must agree within it) and size
+# consistency tolerance (mm: the raster at its whole resolution against the TIFF's size).
 PPI_TOLERANCE = 0.5
 SIZE_TOLERANCE_MM = 0.1
 # Largest decoded TIFF segment (strip, or row of tiles) held in memory at once.
@@ -132,7 +138,11 @@ class RasterInfo:
 def _ppi(value, unit: Optional[int]) -> Optional[float]:
     if value is None:
         return None
-    v = float(value[0]) / float(value[1]) if isinstance(value, tuple) else float(value)
+    if isinstance(value, tuple):
+        # A zero denominator gives no resolution at all: NaN, refused by raster_resolution.
+        v = float(value[0]) / float(value[1]) if float(value[1]) else math.nan
+    else:
+        v = float(value)
     if unit == 3:
         return v * 2.54
     if unit in (None, 2):   # TIFF default unit is the inch
@@ -650,25 +660,154 @@ def static_issues(job) -> list:
     return out
 
 
-def raster_issues(job, info: RasterInfo) -> list:
-    """Reasons the TIFF itself does not fit the PCL3GUI raster (600 ppi, no resampling)."""
+def raster_resolution(info: RasterInfo) -> tuple:
+    """``(ppi, issues)``: the resolution the raster is sent at, or why it cannot be sent.
+
+    It is the TIFF's own resolution, never resampled nor duplicated (lot 187): both axes
+    must agree within PPI_TOLERANCE, and the value goes as a whole number into the Configure
+    Raster Data command and ``ESC&u`` (the dialect printed on the Z9: CRD = ``ESC&u``, no
+    PJL ``RESOLUTION``). Whether rounding it changes the print size is checked against the
+    job by ``raster_issues``. ``ppi`` is None when an issue is returned.
+    """
     out = []
     if info.unit == 1:
         out.append("the TIFF has no physical resolution unit: its print size is undefined")
+    values = []
     for axis, ppi in (("horizontal", info.xppi), ("vertical", info.yppi)):
         if ppi is None:
             if info.unit != 1:
                 out.append(f"the TIFF has no {axis} resolution")
-        elif abs(ppi - RESOLUTION_PPI) > PPI_TOLERANCE:
-            out.append(f"{axis} resolution {ppi:.2f} ppi: PCL3GUI prints at {RESOLUTION_PPI} "
-                       "ppi and never resamples; save the file at 600 ppi")
+        elif not math.isfinite(ppi) or ppi <= 0:
+            out.append(f"the TIFF {axis} resolution is invalid ({ppi:g}): its print size is "
+                       "undefined")
+        else:
+            values.append(ppi)
+    if out:
+        return None, out
+    x, y = values
+    if abs(x - y) > PPI_TOLERANCE:
+        return None, [f"horizontal and vertical resolutions differ ({x:.2f} x {y:.2f} ppi): "
+                      "PCL3GUI sends one resolution for both axes and never resamples (the "
+                      "PDF path prints such a file)"]
+    ppi = round((x + y) / 2)
+    if not 1 <= ppi <= CRD_MAX_PPI:
+        return None, [f"resolution {(x + y) / 2:g} ppi cannot be declared in the raster "
+                      f"configuration (whole values from 1 to {CRD_MAX_PPI})"]
+    return ppi, []
+
+
+def raster_issues(job, info: RasterInfo) -> list:
+    """Reasons the TIFF itself does not fit the PCL3GUI raster (its own resolution, no
+    resampling): undefined or inconsistent resolution, or a print size the raster at its
+    whole resolution would not give."""
+    ppi, out = raster_resolution(info)
+    if out:
+        return out
     Wo, Ho = oriented_size(info.width, info.height, job.orientation)
-    w_mm, h_mm = Wo / RESOLUTION_PPI * 25.4, Ho / RESOLUTION_PPI * 25.4
-    if not out and (abs(job.image_w_mm - w_mm) > SIZE_TOLERANCE_MM
-                    or abs(job.image_h_mm - h_mm) > SIZE_TOLERANCE_MM):
-        out.append(f"requested image size {job.image_w_mm:.2f} x {job.image_h_mm:.2f} mm differs "
-                   f"from the raster at 600 ppi ({w_mm:.2f} x {h_mm:.2f} mm)")
+    w_mm, h_mm = Wo / ppi * 25.4, Ho / ppi * 25.4
+    if (abs(job.image_w_mm - w_mm) > SIZE_TOLERANCE_MM
+            or abs(job.image_h_mm - h_mm) > SIZE_TOLERANCE_MM):
+        xs, ys = (info.yppi, info.xppi) if job.orientation in (90, 270) else (info.xppi, info.yppi)
+        own_w, own_h = Wo / xs * 25.4, Ho / ys * 25.4
+        if (abs(job.image_w_mm - own_w) <= SIZE_TOLERANCE_MM
+                and abs(job.image_h_mm - own_h) <= SIZE_TOLERANCE_MM):
+            # The job asks for the TIFF's own size: the resolution is not a whole number.
+            out.append(f"resolution {info.xppi:.3f} x {info.yppi:.3f} ppi is not a whole number: "
+                       f"at {ppi} ppi the print would measure {w_mm:.2f} x {h_mm:.2f} mm instead "
+                       f"of {job.image_w_mm:.2f} x {job.image_h_mm:.2f} mm. PCL3GUI never "
+                       "resamples; save the file at a whole resolution")
+        else:
+            out.append(f"requested image size {job.image_w_mm:.2f} x {job.image_h_mm:.2f} mm "
+                       f"differs from the raster at {ppi} ppi ({w_mm:.2f} x {h_mm:.2f} mm)")
     return out
+
+
+# --------------------------------------------------------------------------- qualification
+
+@dataclass(frozen=True)
+class QualifiedRun:
+    """A combination printed on a real printer, and what the printer recorded for it.
+
+    The key is (family, ppi, quality, max_detail, extra_passes), in PJL values. The rest is
+    the exact provenance. A combination qualified on one paper is reasonably reused on the
+    others of the same printer model (lot 186, category 1); it is not a print on each of
+    them, and the interface says on which paper it was printed.
+    """
+    family: str            # printer_model family
+    ppi: int               # raster resolution: CRD and ESC&u
+    quality: str           # PJL PRINTQUALITY
+    max_detail: str        # PJL MAXDETAIL
+    extra_passes: str      # PJL EXTRAPASSES ("OFF": not sent)
+    recorded_mode: str     # JobStatistics PrintResolutionSetting
+    passes: int            # JobStatistics passes
+    printer: str
+    firmware: str
+    media: str
+    media_id: str
+    media_source: str
+    gloss: str
+    image: str
+    date: str
+    reference: str         # freeglaz laboratory notes
+
+    def as_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+_PHOTOLUSTRE = ("HP DesignJet Z9 24in", "JGR9_09_26_06.1", "Canson Photolustre RC",
+                "0000000000000000000000000000C057", "MANUALFEED")
+QUALIFIED_RUNS = (
+    QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "OFF", "OFF", "fast600dpi", 12,
+                 *_PHOTOLUSTRE, "FULLPAGE", "A4 sheets, photographs and gradients",
+                 "2026-11-28, 2026-11-30", "notes 181-183, 193"),
+    QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "ON", "OFF", "fast600dpi", 16,
+                 *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
+                 "note 194 §11 (E1b)"),
+    QualifiedRun(printer_model.FAMILY_Z9, 300, "HIGH", "OFF", "OFF", "fast600dpi", 12,
+                 *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
+                 "note 194 §11 (E1a)"),
+    QualifiedRun(printer_model.FAMILY_Z9, 1200, "HIGH", "ON", "OFF", "fast1200dpi", 16,
+                 *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
+                 "note 194 §11 (E1c)"),
+)
+
+
+def job_extra_passes(job) -> str:
+    return getattr(job, "extra_passes", None) or "OFF"
+
+
+def qualification(family: Optional[str], ppi: int, quality: str, max_detail: str,
+                  extra_passes: str = "OFF") -> Optional[QualifiedRun]:
+    """The run that qualifies this combination, or None (generable, not qualified)."""
+    key = (family, ppi, quality, max_detail, extra_passes)
+    for run in QUALIFIED_RUNS:
+        if (run.family, run.ppi, run.quality, run.max_detail, run.extra_passes) == key:
+            return run
+    return None
+
+
+def declared_rendering_ppi(quality: str, max_detail: str) -> int:
+    """Rendering resolution the Z9 base model declares for these selectors (E0, note 194
+    §9.2): 1200 x 1200 only in BEST (PJL HIGH) with Max Detail ON, 600 x 600 otherwise.
+    Declared, not guaranteed: a 600 ppi raster in BEST + Max Detail ON was recorded at
+    600 (E1b)."""
+    return 1200 if (quality == "HIGH" and max_detail == "ON") else RESOLUTION_PPI
+
+
+def qualification_notice(job, family: Optional[str], ppi: int) -> tuple:
+    """``(run, message)``: the one PCL3GUI notice of the preview, for a raster at ``ppi``."""
+    run = qualification(family, ppi, job.quality, job.max_detail, job_extra_passes(job))
+    head = f"PCL3GUI (experimental, sheets only): raster sent at {ppi} ppi, not resampled"
+    if run is not None:
+        return run, (f"{head}; this combination was printed on a {run.printer} "
+                     f"({run.media}, {run.reference})")
+    msg = (f"{head}. Combination not qualified (quality {job.quality}, Max Detail "
+           f"{job.max_detail}): never printed on a Z9, so acceptance, print size and print "
+           "mode are not verified")
+    if ppi > declared_rendering_ppi(job.quality, job.max_detail):
+        msg += (". The raster is finer than the rendering the printer declares for this "
+                "mode, and HP documents no reduction by the printer: the result is unknown")
+    return None, msg
 
 
 def estimate_prn_bytes(width: int, height: int) -> int:
@@ -693,6 +832,8 @@ class BuildInfo:
     raster_sha256: str
     header: bytes
     seconds: float
+    # Raster resolution declared in the CRD and ESC&u.
+    ppi: int = RESOLUTION_PPI
     # Source depth, requested and applied method, algorithm and mask or kernel identity,
     # quantisation time (``_Quantize.report``), and the PRN size.
     quantization: dict = field(default_factory=dict)
@@ -718,6 +859,7 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
         problems = raster_issues(job, info)
         if problems:
             raise Z9GeometryError("PCL3GUI: " + "; ".join(problems), details=problems)
+        ppi, _ = raster_resolution(info)
         problems = quantization_issues(job, info)
         if problems:
             raise Z9PrintError("PCL3GUI: " + "; ".join(problems))
@@ -748,7 +890,7 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
             sha = hashlib.sha256()
             with open(part, "xb", buffering=1 << 22) as f:
                 f.write(header)
-                f.write(raster_start(W))
+                f.write(raster_start(W, ppi))
                 seed = [WHITE] * W
                 cache = WHITE
                 y = 0
@@ -787,7 +929,7 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
     size = prn_path.stat().st_size
     return BuildInfo(prn_path=prn_path, width=W, height=H, size=size,
                      raster_sha256=sha.hexdigest(), header=header,
-                     seconds=time.monotonic() - t0,
+                     seconds=time.monotonic() - t0, ppi=ppi,
                      quantization={**quant.report(info), "prn_bytes": size})
 
 
@@ -1014,8 +1156,8 @@ def verify_prn(build: BuildInfo, *, on_progress: Optional[ProgressFn] = None, ca
         problems.append(f"language {info['language']}")
     if info["width"] != build.width or info["rows"] != build.height:
         problems.append(f"raster {info['width']} x {info['rows']} instead of {build.width} x {build.height}")
-    if info["unit"] != RESOLUTION_PPI:
-        problems.append(f"unit {info['unit']} instead of {RESOLUTION_PPI}")
+    if info["unit"] != build.ppi:
+        problems.append(f"unit {info['unit']} instead of {build.ppi}")
     if sha.hexdigest() != build.raster_sha256:
         problems.append("decoded pixels differ from the encoded ones")
     size = os.path.getsize(build.prn_path)

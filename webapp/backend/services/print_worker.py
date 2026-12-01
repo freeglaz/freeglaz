@@ -143,22 +143,31 @@ _LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
 }
 
 def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
-                           family: Optional[str]) -> tuple[list[str], list[str]]:
-    """Blocking issues and warnings of the PCL3GUI path, for the print preview.
+                           family: Optional[str], *, paper_id: Optional[str] = None
+                           ) -> tuple[list[str], list[str], dict]:
+    """Blocking issues, warnings and facts of the PCL3GUI path, for the print preview.
 
     Same checks as at print time (``pcl3gui.static_issues`` / ``raster_issues``), so
-    the Print button is disabled with the reason instead of failing at launch.
+    the Print button is disabled with the reason instead of failing at launch. One notice
+    only says how the raster goes and whether the combination was printed on a Z9
+    (qualified) or not (generable, not qualified: lot 187, note 195). The third value
+    describes the raster for the interface (``PrintPreview.pcl3gui``).
     """
     from types import SimpleNamespace
     from lib.z9_client import pcl3gui, printer_model
 
     blocking: list[str] = []
-    warnings = ["PCL3GUI (experimental): 8-bit raster at 600 ppi, validated on the Z9 "
-                "base model with sheets only"]
+    warnings: list[str] = []
+    info: dict = {"status": None, "raster_ppi": None, "source_ppi": None, "source_unit": None,
+                  "requested": {"quality": params.quality, "max_detail": params.max_detail,
+                                "extra_passes": getattr(params, "extra_passes", "OFF")},
+                  "qualification": None, "same_media": None,
+                  "declared_rendering_ppi": None}
     if family != printer_model.FAMILY_Z9:
         blocking.append("PCL3GUI is validated on the Z9 (base model) only")
     if geometry is None:
-        return blocking, warnings
+        warnings.append("PCL3GUI (experimental): 8-bit raster, Z9 base model, sheets only")
+        return blocking, warnings, info
     is_tiff = source.suffix.lower() in (".tif", ".tiff")
     job = SimpleNamespace(
         tiff_path=source if is_tiff else None,
@@ -167,22 +176,42 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
         page_layout=geometry.page_layout, max_detail=params.max_detail,
         quality=params.quality, rendermode=params.rendermode, copies=params.copies,
         orientation=params.orientation, quantization=params.quantization,
+        extra_passes=getattr(params, "extra_passes", "OFF"),
         image_w_mm=geometry.image_width_mm, image_h_mm=geometry.image_height_mm,
     )
     blocking += pcl3gui.static_issues(job)
+    notice = "PCL3GUI (experimental): 8-bit raster, Z9 base model, sheets only"
     if is_tiff:
         try:
             with pcl3gui.TiffRaster(source) as raster:
-                blocking += pcl3gui.raster_issues(job, raster.info)
-                blocking += pcl3gui.quantization_issues(job, raster.info)
-                if raster.info.bits == 16:
+                ri = raster.info
+                info.update(source_ppi=[ri.xppi, ri.yppi], source_unit=ri.unit)
+                r_issues = pcl3gui.raster_issues(job, ri)
+                blocking += r_issues
+                blocking += pcl3gui.quantization_issues(job, ri)
+                ppi, _ = pcl3gui.raster_resolution(ri)
+                if ppi is not None and not r_issues:
+                    run, notice = pcl3gui.qualification_notice(job, family, ppi)
+                    info.update(
+                        status="qualified" if run is not None else "not_qualified",
+                        raster_ppi=ppi,
+                        qualification=run.as_dict() if run is not None else None,
+                        same_media=(run.media_id == paper_id) if run is not None else None,
+                        declared_rendering_ppi=pcl3gui.declared_rendering_ppi(
+                            params.quality, params.max_detail),
+                    )
+                else:
+                    info["status"] = "incompatible"
+                if ri.bits == 16:
                     from lib.z9_client import quantize
                     label = quantize.LABELS.get(params.quantization, params.quantization)
                     warnings.append(f"16-bit file: PCL3GUI sends 8 bits per channel, reduced by "
                                     f"{label}")
         except Z9PrintError as e:
             blocking.append(str(e))
-    return blocking, warnings
+            info["status"] = "incompatible"
+    warnings.insert(0, notice)
+    return blocking, warnings, info
 
 
 def _stage_progress(stage: str, data: dict, default: int) -> int:

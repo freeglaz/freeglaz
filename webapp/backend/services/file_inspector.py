@@ -174,7 +174,7 @@ def _inspect_tiff(path: Path) -> dict:
     return {
         "kind": "tiff",
         "width_mm": ti.width_mm, "height_mm": ti.height_mm,
-        "dpi": dpi, "bits_per_sample": bits,
+        "dpi": dpi, "xdpi": ti.xdpi, "ydpi": ti.ydpi, "bits_per_sample": bits,
         "has_icc": ti.has_icc, "icc_name": icc_name, "icc_md5": icc_md5,
         "icc_color_hash": icc_color,
         "blocking_issues": blocking,

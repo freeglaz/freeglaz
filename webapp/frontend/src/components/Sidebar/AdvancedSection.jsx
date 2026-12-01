@@ -171,7 +171,7 @@ export default function AdvancedSection({
                 {t('print.advanced_quantization')}
               </div>
               <div className="flex justify-end">
-                <Select value={value.quantization || DEFAULT_QUANTIZATION}
+                <Select value={value.quantization || DEFAULT_QUANTIZATION} placement="top"
                         onChange={(v) => upd({ quantization: v })}
                         options={QUANTIZATION_METHODS.map((m) => ({
                           value: m, label: t(`print.advanced_quantization_${m}`),

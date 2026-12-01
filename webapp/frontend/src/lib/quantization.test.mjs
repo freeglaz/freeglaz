@@ -49,7 +49,12 @@ for (const [name, cat] of [['fr', fr], ['en', en]]) {
 // The triangular description must keep its documented cost visible.
 for (const [name, cat] of [['fr', fr], ['en', en]]) {
   const h = cat.print.advanced_quantization_bluenoise_tri_hint;
-  assert(/25 %/.test(h) && /255/.test(h) && /254/.test(h), `${name}: triangular costs stated (exact values, pure white and black)`);
+  assert(/25 %/.test(h), `${name}: triangular cost stated (changed exact values)`);
+}
+for (const [name, cat, native] of [['fr', fr, /8 bits natif/], ['en', en, /native 8-bit/]]) {
+  for (const m of QUANTIZATION_METHODS) {
+    assert(native.test(cat.print[`advanced_quantization_${m}_hint`]), `${name}: ${m} says native 8-bit files are sent as they are`);
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

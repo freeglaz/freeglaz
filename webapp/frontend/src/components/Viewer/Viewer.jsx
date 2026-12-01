@@ -134,6 +134,8 @@ export default function Viewer({
           imgH_mm={effImgH}
           orientation={orientation}
           dpi={file.info.dpi}
+          xdpi={file.info.xdpi}
+          ydpi={file.info.ydpi}
           filename={file.info.filename}
           file_id={file.info.id}
           image_x_mm={imageX}

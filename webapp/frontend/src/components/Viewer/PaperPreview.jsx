@@ -61,8 +61,17 @@ import { getFilePreviewUrl } from '../../api/client.js';
  * axes; `'x'` (roll) locks Y and commits X only — App keeps Y on auto, so the
  * free-length roll never freezes a meaningless vertical position.
  */
+/** The file's resolution for the info strip: both axes when they differ (lot 187), the
+ * rounded mean otherwise, as before. Informative only. */
+function dpiLabel(dpi, xdpi, ydpi) {
+  if (xdpi > 0 && ydpi > 0 && Math.abs(xdpi - ydpi) >= 0.5) {
+    return `${Math.round(xdpi)} × ${Math.round(ydpi)}`;
+  }
+  return dpi;
+}
+
 export default function PaperPreview({
-  paperW_mm, paperH_mm, imgW_mm, imgH_mm, orientation = 0, dpi, filename, file_id,
+  paperW_mm, paperH_mm, imgW_mm, imgH_mm, orientation = 0, dpi, xdpi, ydpi, filename, file_id,
   image_x_mm, image_y_mm,
   printable_x_mm, printable_y_mm, printable_w_mm, printable_h_mm,
   overflow_mm,
@@ -426,7 +435,7 @@ export default function PaperPreview({
       <div className="my-4 flex items-center gap-3.5 z-[2] font-mono tabular-nums">
         <span className="text-white/95 text-[13px] tracking-wide">{Math.round(imgW_mm)} × {Math.round(imgH_mm)} mm</span>
         <span className="text-white/30">·</span>
-        <span className="text-white/60 text-[13px]">{dpi} {t('print.preview_dpi_unit')}</span>
+        <span className="text-white/60 text-[13px]" data-testid="preview-dpi">{dpiLabel(dpi, xdpi, ydpi)} {t('print.preview_dpi_unit')}</span>
         <span className="text-white/30">·</span>
         <span className={`text-[13px] ${oversize ? 'text-[#ff8a82]' : 'text-white/60'}`}>
           {oversize

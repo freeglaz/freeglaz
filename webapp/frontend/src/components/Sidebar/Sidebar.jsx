@@ -4,6 +4,7 @@ import Label from '../ui/Label.jsx';
 import PaperCard from '../PaperCard/PaperCard.jsx';
 import ParamsSection from './ParamsSection.jsx';
 import AdvancedSection from './AdvancedSection.jsx';
+import Pcl3guiPanel from './Pcl3guiPanel.jsx';
 import PrintButton from './PrintButton.jsx';
 
 /**
@@ -92,6 +93,10 @@ export default function Sidebar({
           onRotate90={onRotate90}
           xLocked={xLocked}
           disabled={dimAll}/>
+
+        {advanced?.pdl === 'PCL3GUI' && (
+          <Pcl3guiPanel info={file?.preview?.pcl3gui ?? null} advanced={advanced}/>
+        )}
 
         <div className="h-6"/>
       </div>

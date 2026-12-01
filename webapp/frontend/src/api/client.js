@@ -147,6 +147,8 @@ function mapPreview(raw) {
     // hardcoded text (bug B13.2 fixed here).
     blocking_issues:   raw.blocking_issues || [],
     warnings:          raw.warnings || [],
+    // PCL3GUI path only: the raster as it will be sent and the status of the combination.
+    pcl3gui:           raw.pcl3gui || null,
   };
 }
 
@@ -157,6 +159,8 @@ function mapFileInfo(raw) {
     width_mm:    raw.width_mm,
     height_mm:   raw.height_mm,
     dpi:         raw.dpi,
+    xdpi:        raw.xdpi ?? null,
+    ydpi:        raw.ydpi ?? null,
     icc_profile: raw.icc_name,
     icc_status:  'none',  // merged after preview in useFileLoader
   };

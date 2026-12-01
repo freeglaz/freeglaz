@@ -14,7 +14,7 @@ import Stepper from '../ui/Stepper.jsx';
  * ignores the GE param for these papers anyway.
  */
 export default function ParamsSection({
-  value, onChange, disabled = false, glossSupported = true,
+  value, onChange, disabled = false, glossSupported = true, qualityOptions = null,
 }) {
   const { t } = useTranslation();
   const upd = (patch) => onChange?.({ ...value, ...patch });
@@ -36,7 +36,13 @@ export default function ParamsSection({
           disabled={disabled || !glossSupported}/>
       </Field>
       <Field label={t('print.quality_label')} dim={disabled}>
-        <Segmented options={['HIGH', 'NORMAL', 'FAST']} value={value.quality} onChange={(v) => upd({ quality: v })} disabled={disabled}/>
+        {/* qualityOptions: the PCL3GUI path offers the qualities the paper declares
+            (lib/pcl3guiParams.js); the PDF path keeps its three values. */}
+        <Segmented
+          options={(qualityOptions || ['HIGH', 'NORMAL', 'FAST']).map((o) => (typeof o === 'string' ? o : {
+            ...o, title: o.reason ? t(`print.quality_${o.reason}`) : undefined,
+          }))}
+          value={value.quality} onChange={(v) => upd({ quality: v })} disabled={disabled}/>
       </Field>
       <Field label={t('print.copies_label')} dim={disabled}>
         <Stepper value={value.copies} onChange={(v) => upd({ copies: v })} disabled={disabled}/>

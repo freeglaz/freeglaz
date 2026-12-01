@@ -58,3 +58,52 @@ export function formatMegapixels(px, lang) {
   const v = px / 1e6;
   return new Intl.NumberFormat(lang, { maximumFractionDigits: v < 100 ? 1 : 0 }).format(v);
 }
+
+// ─── Qualities and extra passes on the PCL3GUI path (C7) ───────────────────
+
+const ALL_QUALITIES = ['HIGH', 'NORMAL', 'FAST'];
+/** Qualities the PCL3GUI path offers, where the paper declares them. AUTOSELECT is not
+ * offered while its PJL form is unknown (note 195, Q2); the Z9 declares no NORMAL. */
+export const PCL3GUI_QUALITIES = ['HIGH', 'FAST'];
+
+function declaredChoices(info) {
+  return info?.printer_modes?.read ? (info.printer_modes.choices || []) : null;
+}
+
+/** Is (quality, Max Detail, extra passes) a mode the printer declares for the loaded
+ * paper? null when its modes were not read. */
+export function comboDeclared(info, quality, maxDetail, extraPasses = 'OFF') {
+  const c = declaredChoices(info);
+  if (!c) return null;
+  return c.some((x) => x.quality === quality && x.max_detail === maxDetail
+    && x.extra_passes === extraPasses);
+}
+
+/** Options of the Quality control. Unchanged on the PDF path. On PCL3GUI: HIGH and FAST,
+ * each enabled when the paper declares it (HIGH alone, the qualified one, when the
+ * printer's modes could not be read). A current choice the paper does not declare stays
+ * shown, disabled: it is never replaced silently. `reason` is an i18n key suffix. */
+export function qualityOptions(pdl, info, current) {
+  if (pdl !== 'PCL3GUI') return ALL_QUALITIES.map((q) => ({ value: q, label: q }));
+  const c = declaredChoices(info);
+  const offered = c ? PCL3GUI_QUALITIES.filter((q) => c.some((x) => x.quality === q)) : ['HIGH'];
+  const reason = c ? 'not_declared' : 'modes_not_read';
+  return ALL_QUALITIES
+    .filter((q) => PCL3GUI_QUALITIES.includes(q) || q === current)
+    .map((q) => ({ value: q, label: q, disabled: !offered.includes(q),
+      reason: offered.includes(q) ? null : reason }));
+}
+
+/** Show the extra passes switch: PCL3GUI only, when the paper declares extra passes for
+ * the chosen quality and Max Detail, or when the switch is on (never hidden while on). */
+export function extraPassesShown(advanced, info, quality) {
+  if (advanced?.pdl !== 'PCL3GUI') return false;
+  if (advanced.extraPasses) return true;
+  return comboDeclared(info, quality, advanced.maxDetail ? 'ON' : 'OFF', 'ON') === true;
+}
+
+/** Extra passes sent to the backend: the switch on the PCL3GUI path, OFF otherwise (the
+ * PDF path does not send them). */
+export function backendExtraPasses(advanced) {
+  return advanced?.pdl === 'PCL3GUI' && advanced.extraPasses ? 'ON' : 'OFF';
+}

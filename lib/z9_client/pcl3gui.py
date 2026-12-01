@@ -74,7 +74,12 @@ FOOTER = b"\x1b*rC\x0c\x1bE" + UEL + b"@PJL EOJ\n"
 # Validated scope (notes 181-184): Z9 base on sheet. Every other combination is refused
 # until it has been printed and checked.
 SUPPORTED_MEDIA_SOURCES = ("MANUALFEED",)
-SUPPORTED_QUALITY = ("HIGH",)
+# Job quality -> PJL PRINTQUALITY written on this path: BEST is HIGH, FAST is DRAFT (the
+# SDK's conversion table and the PrintQuality the Z9 itself gives its FAST mode, note
+# 185d). NORMAL, which the Z9 declares for no paper, is written as the SDK writes it and
+# announced as such; AUTOSELECT is not offered (note 195, Q2).
+PJL_QUALITY = {"HIGH": "HIGH", "FAST": "DRAFT", "NORMAL": "NORMAL"}
+SUPPORTED_EXTRA_PASSES = ("OFF", "ON")
 SUPPORTED_RENDERMODE = ("COLOR",)
 
 # Resolution tolerance (pixels per inch: the two axes must agree within it) and size
@@ -636,6 +641,7 @@ def build_pjl_header(job, geometry: dict, *, username: str, timestamp: str, job_
         f"@PJL SET EFFECTIVETOPMARGIN = {g['etm']}",
         f"@PJL SET EFFECTIVEWIDTH = {g['ew']}",
         "@PJL SET EMULATEDPRINTER = NONE",
+        *(["@PJL SET EXTRAPASSES = ON"] if job_extra_passes(job) == "ON" else []),
         f"@PJL SET GLOSSENHANCER = {job.gloss}",
         "@PJL SET MARGINLAYOUT = STANDARD",
         "@PJL SET MARGINS = NORMAL",
@@ -645,7 +651,7 @@ def build_pjl_header(job, geometry: dict, *, username: str, timestamp: str, job_
         "@PJL SET NESTMODE = OFF",
         f"@PJL SET PAGECOPIES = {job.copies}",
         "@PJL SET PRINTAREA = FULLSIZE",
-        f"@PJL SET PRINTQUALITY = {job.quality}",
+        f"@PJL SET PRINTQUALITY = {PJL_QUALITY.get(job.quality, job.quality)}",
         "@PJL SET RENDERINTENT = PERCEPTUAL",
         f"@PJL SET RENDERMODE = {job.rendermode}",
         "@PJL SET RET = ON",
@@ -668,8 +674,11 @@ def static_issues(job) -> list:
         out.append("PCL3GUI is validated on sheets only; roll printing awaits a physical test")
     if job.page_layout != "paperwidth":
         out.append(f"PCL3GUI does not support page layout '{job.page_layout}'")
-    if job.quality not in SUPPORTED_QUALITY:
-        out.append(f"PCL3GUI is validated in quality HIGH only (requested {job.quality})")
+    if job.quality not in PJL_QUALITY:
+        out.append(f"PCL3GUI has no PJL value for quality {job.quality}")
+    if job_extra_passes(job) not in SUPPORTED_EXTRA_PASSES:
+        out.append(f"invalid extra_passes '{job_extra_passes(job)}' (expected: "
+                   f"{SUPPORTED_EXTRA_PASSES})")
     if job.rendermode not in SUPPORTED_RENDERMODE:
         out.append(f"PCL3GUI is validated in colour only (requested {job.rendermode})")
     if job.copies != 1:
@@ -752,7 +761,7 @@ class QualifiedRun:
     """
     family: str            # printer_model family
     ppi: int               # raster resolution: CRD and ESC&u
-    quality: str           # PJL PRINTQUALITY
+    quality: str           # job quality (HIGH = PJL PRINTQUALITY HIGH)
     max_detail: str        # PJL MAXDETAIL
     extra_passes: str      # PJL EXTRAPASSES ("OFF": not sent)
     recorded_mode: str     # JobStatistics PrintResolutionSetting

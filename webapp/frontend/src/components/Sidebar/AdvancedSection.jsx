@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
 import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
+import { comboDeclared, extraPassesShown } from '../../lib/pcl3guiParams.js';
 
 function Row({ label, children }) {
   return (
@@ -58,6 +59,7 @@ export default function AdvancedSection({
   autoX = 0, autoY = 0,
   onPositionReset, centerDisabled = false, onRotate90,
   xLocked = false,
+  quality = 'HIGH', pcl3gui = null,
   disabled = false,
 }) {
   const { t } = useTranslation();
@@ -143,6 +145,17 @@ export default function AdvancedSection({
             <Toggle on={!!value.maxDetail}
                     onChange={(v) => upd({ maxDetail: v })}/>
           </Row>
+          {value.pdl === 'PCL3GUI' && comboDeclared(pcl3gui, quality, value.maxDetail ? 'ON' : 'OFF',
+            value.extraPasses ? 'ON' : 'OFF') === false && (
+            <p className="text-xs text-text-faint pb-1" data-testid="pcl3gui-undeclared-hint">
+              {t('print.pcl3gui_undeclared_hint')}
+            </p>
+          )}
+          {extraPassesShown(value, pcl3gui, quality) && (
+            <Row label={t('print.advanced_extra_passes')}>
+              <Toggle on={!!value.extraPasses} onChange={(v) => upd({ extraPasses: v })}/>
+            </Row>
+          )}
           <Row label={t('print.advanced_dry_time')}>
             <Select value={value.dryTime} onChange={(v) => upd({ dryTime: v })}
                     options={[

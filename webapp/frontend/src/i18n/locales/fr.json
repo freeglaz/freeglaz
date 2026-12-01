@@ -339,7 +339,11 @@
     "pcl3gui_d_declared_live": "{{h}} × {{v}} ppp, {{passes}} passes, {{direction}}, pour ce papier ; attendu, pas garanti",
     "pcl3gui_d_declared_none": "l'imprimante ne déclare aucun mode pour ces réglages sur ce papier",
     "pcl3gui_direction_unidir": "unidirectionnel",
-    "pcl3gui_direction_bidir": "bidirectionnel"
+    "pcl3gui_direction_bidir": "bidirectionnel",
+    "quality_not_declared": "Non déclarée par l'imprimante pour ce papier",
+    "quality_modes_not_read": "Modes de l'imprimante non lus : seule la qualité qualifiée est proposée",
+    "pcl3gui_undeclared_hint": "L'imprimante ne déclare pas ce mode pour ces réglages sur ce papier : réglage conservé, résultat non vérifié.",
+    "advanced_extra_passes": "Passes supplémentaires"
   },
   "papers": {
     "section_favorites": "Favoris",

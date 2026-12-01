@@ -339,7 +339,11 @@
     "pcl3gui_d_declared_live": "{{h}} × {{v}} ppi, {{passes}} passes, {{direction}}, for this paper; expected, not guaranteed",
     "pcl3gui_d_declared_none": "the printer declares no mode for these settings on this paper",
     "pcl3gui_direction_unidir": "unidirectional",
-    "pcl3gui_direction_bidir": "bidirectional"
+    "pcl3gui_direction_bidir": "bidirectional",
+    "quality_not_declared": "Not declared by the printer for this paper",
+    "quality_modes_not_read": "The printer's modes were not read: only the qualified quality is offered",
+    "pcl3gui_undeclared_hint": "The printer declares no such mode for these settings on this paper: setting kept, result not verified.",
+    "advanced_extra_passes": "Extra passes"
   },
   "papers": {
     "section_favorites": "Favorites",

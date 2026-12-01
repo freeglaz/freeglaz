@@ -5,6 +5,7 @@ import PaperCard from '../PaperCard/PaperCard.jsx';
 import ParamsSection from './ParamsSection.jsx';
 import AdvancedSection from './AdvancedSection.jsx';
 import Pcl3guiPanel from './Pcl3guiPanel.jsx';
+import { qualityOptions } from '../../lib/pcl3guiParams.js';
 import PrintButton from './PrintButton.jsx';
 
 /**
@@ -80,7 +81,8 @@ export default function Sidebar({
           value={params}
           onChange={onParamsChange}
           disabled={dimAll}
-          glossSupported={paper?.gloss_enhancer_supported === true}/>
+          glossSupported={paper?.gloss_enhancer_supported === true}
+          qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}/>
 
         <div className="h-2"/>
         <AdvancedSection
@@ -92,6 +94,8 @@ export default function Sidebar({
           centerDisabled={centerDisabled}
           onRotate90={onRotate90}
           xLocked={xLocked}
+          quality={params?.quality}
+          pcl3gui={file?.preview?.pcl3gui ?? null}
           disabled={dimAll}/>
 
         {advanced?.pdl === 'PCL3GUI' && (

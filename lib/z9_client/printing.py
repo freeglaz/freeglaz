@@ -468,6 +468,9 @@ class PrintJob:
     # historical behaviour), "bluenoise", "ostromoukhov", "bluenoise_tri". No effect on the
     # PDF path, which sends 16 bits.
     quantization: str = "round"
+    # PJL EXTRAPASSES of the PCL3GUI path ("ON" writes the variable, "OFF" leaves it out, as
+    # before). Offered only where the paper declares it; no effect on the PDF path.
+    extra_passes: str = "OFF"
     # Original filename (uploaded by the user, before internal renaming to
     # /tmp/.../source.<ext>). Optional: if provided, it is used as-is as the
     # base of the PJL JOB NAME; otherwise build_prn falls back to

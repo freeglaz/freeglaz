@@ -30,7 +30,7 @@ import { postPrint, postPrintCancel, wakeZ9, disableDemo } from './api/client.js
 import { uiGEToBackend } from './api/mappings.js';
 import { rollCenterX, isCenteredX, horizontalLocked } from './lib/placement.js';
 import { backendQuantization, DEFAULT_QUANTIZATION } from './lib/quantization.js';
-import { backendMaxDetail } from './lib/pcl3guiParams.js';
+import { backendMaxDetail, backendExtraPasses } from './lib/pcl3guiParams.js';
 
 const DEFAULT_PARAMS = { gloss: 'image', quality: 'HIGH', copies: 1 };
 // `positionX` / `positionY` are **absolute positions in mm from the
@@ -57,6 +57,9 @@ const DEFAULT_ADVANCED = {
   // 'bluenoise', 'ostromoukhov' or 'bluenoise_tri'. Back to 'round' on every launch;
   // never sent with the PDF path, which keeps 16 bits.
   quantization: DEFAULT_QUANTIZATION,
+  // PCL3GUI extra passes (PJL EXTRAPASSES), offered where the paper declares them; never
+  // sent with the PDF path.
+  extraPasses: false,
 };
 
 /** Auto center (mm) — null if paper / image dims unavailable. */
@@ -96,6 +99,7 @@ function toBackendParams(params, advanced, autoX, autoY) {
     rendermode:     advanced.renderMode === 'Niveaux de gris' ? 'GRAYSCALE' : 'COLOR',
     pdl:            advanced.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF',
     quantization:   backendQuantization(advanced),
+    extra_passes:   backendExtraPasses(advanced),
   };
 }
 

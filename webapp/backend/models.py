@@ -163,6 +163,9 @@ class PrintParams(BaseModel):
     # 16 -> 8-bit reduction of the PCL3GUI path (lib/z9_client/quantize.py). "round" keeps
     # the historical behaviour and is the default; ignored by the PDF path (16 bits sent).
     quantization: Literal["round", "bluenoise", "ostromoukhov", "bluenoise_tri"] = "round"
+    # PJL EXTRAPASSES of the PCL3GUI path, offered only where the paper declares it; ignored
+    # by the PDF path.
+    extra_passes: Literal["ON", "OFF"] = "OFF"
 
     media_source_override: Optional[Literal["AUTO", "MANUALFEED", "ROLL"]] = None
     sheet_width_mm_override: Optional[float] = None

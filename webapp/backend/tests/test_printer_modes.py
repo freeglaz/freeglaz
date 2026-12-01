@@ -181,3 +181,36 @@ def test_preview_says_when_the_printer_lists_no_such_mode(monkeypatch, tmp_path)
     notice = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
     assert len(notice) == 1 and "declares no such mode for this paper" in notice[0]
     assert data["can_print"] is True
+
+
+@pytest.mark.parametrize("params,declared,no_such", [
+    ({"quality": "FAST"}, (600, 6, "bidir"), False),
+    ({"extra_passes": "ON"}, (600, 12, "unidir"), False),
+    ({"max_detail": "ON", "extra_passes": "ON"}, None, True),
+    ({"quality": "NORMAL"}, None, True),
+])
+def test_preview_qualities_and_extra_passes(monkeypatch, tmp_path, params, declared, no_such):
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", **params}, modes=modes())
+    assert data["can_print"] is True, data["blocking_issues"]
+    p = data["pcl3gui"]
+    assert p["status"] == "not_qualified"
+    d = p["declared_mode"]
+    assert (None if d is None else (d["horiz_ppi"], d["passes"], d["direction"])) == declared
+    notice = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    assert len(notice) == 1
+    assert ("declares no such mode" in notice[0]) is no_such
+
+
+def test_worker_passes_quality_and_extra_passes(monkeypatch, tmp_path):
+    import asyncio
+    from webapp.backend.tests.test_pcl3gui_webapp import _run_worker
+    seen = {}
+
+    def send(job, on_progress=None, **_):
+        seen.update(quality=job.quality, extra_passes=job.extra_passes)
+        on_progress("done", {})
+
+    _fid, _ev, coro = _run_worker(monkeypatch, tmp_path, send,
+                                  params={"pdl": "PCL3GUI", "quality": "FAST", "extra_passes": "ON"})
+    asyncio.run(coro)
+    assert seen == {"quality": "FAST", "extra_passes": "ON"}

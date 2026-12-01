@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   backendMaxDetail, pcl3guiStatus, sourcePpiText, formatBytes, formatDuration, formatMegapixels,
+  qualityOptions, comboDeclared, extraPassesShown, backendExtraPasses, PCL3GUI_QUALITIES,
 } from './pcl3guiParams.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -67,6 +68,37 @@ assert(read(join(src, 'api/client.js')).includes('pcl3gui:           raw.pcl3gui
 assert(!/<Select[^>]*ppi/i.test(panel) && !/resolution_select/.test(panel), 'no resolution selector');
 assert(fr.pcl3gui_d_prn_value.includes('borne supérieure') && en.pcl3gui_d_prn_value.includes('upper bound'),
   'the PRN size is labelled as an upper bound');
+
+// 5. Qualities and extra passes on the PCL3GUI path (C7). Choices as the backend sends
+//    them for Canson Photolustre RC (test_printer_modes.py).
+const photolustre = { printer_modes: { read: true, choices: [
+  { quality: 'HIGH', max_detail: 'OFF', extra_passes: 'OFF' },
+  { quality: 'HIGH', max_detail: 'OFF', extra_passes: 'ON' },
+  { quality: 'HIGH', max_detail: 'ON', extra_passes: 'OFF' },
+  { quality: 'FAST', max_detail: 'OFF', extra_passes: 'OFF' },
+] } };
+const unread = { printer_modes: { read: false, choices: [] } };
+const vals = (opts) => opts.map((o) => (typeof o === 'string' ? o : `${o.value}${o.disabled ? '-' : ''}`)).join(',');
+assert(vals(qualityOptions('PDF', photolustre, 'NORMAL')) === 'HIGH,NORMAL,FAST', 'PDF: the three values, unchanged');
+assert(vals(qualityOptions('PCL3GUI', photolustre, 'HIGH')) === 'HIGH,FAST', 'PCL3GUI: HIGH and FAST declared');
+assert(vals(qualityOptions('PCL3GUI', photolustre, 'NORMAL')) === 'HIGH,NORMAL-,FAST',
+  'an undeclared current choice stays shown, disabled');
+assert(vals(qualityOptions('PCL3GUI', unread, 'HIGH')) === 'HIGH,FAST-', 'modes not read: only the qualified quality');
+assert(qualityOptions('PCL3GUI', unread, 'FAST').find((o) => o.value === 'FAST').reason === 'modes_not_read', 'reason given');
+assert(!PCL3GUI_QUALITIES.includes('AUTOSELECT'), 'AUTOSELECT not offered');
+assert(comboDeclared(photolustre, 'HIGH', 'ON', 'OFF') === true, 'BEST + Max Detail declared');
+assert(comboDeclared(photolustre, 'FAST', 'ON', 'OFF') === false, 'FAST + Max Detail not declared');
+assert(comboDeclared(unread, 'HIGH', 'ON') === null, 'unknown when not read');
+assert(extraPassesShown({ pdl: 'PCL3GUI', maxDetail: false }, photolustre, 'HIGH') === true, 'extra passes offered with HIGH, Max Detail off');
+assert(extraPassesShown({ pdl: 'PCL3GUI', maxDetail: true }, photolustre, 'HIGH') === false, 'not with Max Detail on (Photolustre)');
+assert(extraPassesShown({ pdl: 'PCL3GUI', maxDetail: true, extraPasses: true }, photolustre, 'HIGH') === true, 'never hidden while on');
+assert(extraPassesShown({ pdl: 'PDF', maxDetail: false }, photolustre, 'HIGH') === false, 'never on the PDF path');
+assert(backendExtraPasses({ pdl: 'PCL3GUI', extraPasses: true }) === 'ON', 'PCL3GUI: ON sent');
+assert(backendExtraPasses({ pdl: 'PDF', extraPasses: true }) === 'OFF', 'PDF: never sent');
+assert(read(join(src, 'App.jsx')).includes('extra_passes:   backendExtraPasses(advanced)'), 'App sends extra_passes');
+for (const k of ['quality_not_declared', 'quality_modes_not_read', 'pcl3gui_undeclared_hint', 'advanced_extra_passes']) {
+  assert(k in fr && k in en, `label ${k} in fr and en`);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

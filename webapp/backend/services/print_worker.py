@@ -333,6 +333,7 @@ def _build_lib_job(
         copies=params.copies,
         pdl=params.pdl,
         quantization=params.quantization,
+        extra_passes=params.extra_passes,
         # Orientation: the geometry (image_w/h_mm, sheet_h) already
         # reflects the transposed dims; the lib rotates the pixel buffer
         # accordingly.

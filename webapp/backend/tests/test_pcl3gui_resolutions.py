@@ -280,3 +280,61 @@ def test_job_cost_time_follows_the_quantiser_and_the_depth():
 def test_cost_notes_depend_on_the_job_not_the_resolution(w_mm, h_mm, ppi, notes):
     w, h = round(w_mm / 25.4 * ppi), round(h_mm / 25.4 * ppi)
     assert pcl3gui.cost_notes(pcl3gui.job_cost(_info(w, h), 0, "round")) == notes
+
+
+# ─── qualities and extra passes (C7) ──────────────────────────────────────
+
+@pytest.mark.parametrize("quality,pjl", [("HIGH", "HIGH"), ("FAST", "DRAFT"), ("NORMAL", "NORMAL")])
+def test_pjl_quality(tmp_path, quality, pjl):
+    tif = write_tiff(tmp_path / "g.tif", golden_image())
+    job = make_job(tif, 300, 250, quality=quality)
+    job.validate()
+    head = pcl3gui.build_pjl_header(job, {**_GEOM, }, username="u", timestamp="t",
+                                    job_uuid="x", job_name="n").decode()
+    assert f"@PJL SET PRINTQUALITY = {pjl}\n" in head
+    assert head.count("PRINTQUALITY") == 1 and "EXTRAPASSES" not in head
+
+
+_GEOM = dict(paperwidth=1, paperlength=1, topmargin=1, leftmargin=1, bottommargin_pjl=1,
+             rightmargin=1, etm=0, elm=0, erm=0, ebm=1, ew=1, el=1)
+
+
+def test_extra_passes_written_only_when_on_in_its_place(tmp_path):
+    tif = write_tiff(tmp_path / "g.tif", golden_image())
+    off = make_job(tif, 300, 250)
+    on = make_job(tif, 300, 250, extra_passes="ON")
+    on.validate()
+    h_off = pcl3gui.build_pjl_header(off, _GEOM, username="u", timestamp="t", job_uuid="x",
+                                     job_name="n").decode().splitlines()
+    h_on = pcl3gui.build_pjl_header(on, _GEOM, username="u", timestamp="t", job_uuid="x",
+                                    job_name="n").decode().splitlines()
+    i = h_on.index("@PJL SET EXTRAPASSES = ON")
+    assert h_on[i - 1] == "@PJL SET EMULATEDPRINTER = NONE"
+    assert h_on[i + 1].startswith("@PJL SET GLOSSENHANCER")
+    assert h_on[:i] + h_on[i + 1:] == h_off
+
+
+def test_extra_passes_value_checked(tmp_path):
+    tif = write_tiff(tmp_path / "g.tif", golden_image())
+    job = make_job(tif, 300, 250, extra_passes="MAYBE")
+    assert any("invalid extra_passes" in i for i in pcl3gui.static_issues(job))
+    with pytest.raises(Z9GeometryError):
+        job.validate()
+
+
+def test_fast_and_extra_passes_build_and_verify(tmp_path):
+    tif = write_tiff(tmp_path / "g.tif", golden_image())
+    job = make_job(tif, 300, 250, quality="FAST", extra_passes="ON")
+    job.validate()
+    b = build(job, tmp_path / "g.prn")
+    assert b"@PJL SET PRINTQUALITY = DRAFT\n" in b.header and b"@PJL SET EXTRAPASSES = ON\n" in b.header
+    pcl3gui.verify_prn(b)
+
+
+@pytest.mark.parametrize("quality,ep,needle", [
+    ("FAST", "OFF", "quality FAST, Max Detail OFF)"),
+    ("HIGH", "ON", "Max Detail OFF, extra passes)"),
+])
+def test_notice_for_fast_and_extra_passes(quality, ep, needle):
+    run, msg = pcl3gui.qualification_notice(_job(quality=quality, ep=ep), Z9, 600)
+    assert run is None and needle in msg

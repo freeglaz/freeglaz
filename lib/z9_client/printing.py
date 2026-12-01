@@ -1154,6 +1154,12 @@ class PrintOps:
             (", mask sha256 " + q["mask_sha256"]) if q.get("mask_sha256")
             else (", kernel sha256 " + q["native_sha256"]) if q.get("native_sha256") else "",
             q.get("seconds", 0.0), build.size, build.seconds)
+        logger.info(
+            "PCL3GUI raster %d x %d px at %d ppi, longest row %d bytes%s", build.width,
+            build.height, build.ppi, build.max_row_bytes,
+            " (longer than any row the Z9 has received from freeglaz, %d bytes)"
+            % pcl3gui.LONGEST_ROW_RECEIVED_BYTES
+            if build.max_row_bytes > pcl3gui.LONGEST_ROW_RECEIVED_BYTES else "")
 
         # Safety check in place of the PDF preflight: the PRN must decode back to
         # exactly the rows that were encoded, under the expected header.

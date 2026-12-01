@@ -777,6 +777,12 @@ class QualifiedRun:
     image: str
     date: str
     reference: str         # freeglaz laboratory notes
+    # The largest raster printed with this combination: width and rows (pixels, after
+    # rotation) and its longest ESC*b#W row (bytes). A qualification covers these selectors
+    # up to that size, not every size (lot 186): beyond it, the notice says so.
+    max_width_px: int = 0
+    max_rows: int = 0
+    max_row_bytes: int = 0
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -784,19 +790,32 @@ class QualifiedRun:
 
 _PHOTOLUSTRE = ("HP DesignJet Z9 24in", "JGR9_09_26_06.1", "Canson Photolustre RC", "MANUALFEED")
 QUALIFIED_RUNS = (
+    # 28/11: 3539 x 2362 (rows up to 10 497 bytes), twice; 30/11: 4488 x 6141 (12 698 bytes).
     QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "OFF", "OFF", "fast600dpi", 12,
                  *_PHOTOLUSTRE, "FULLPAGE", "A4 sheets, photographs and gradients",
-                 "2026-11-28, 2026-11-30", "notes 181-183, 193"),
+                 "2026-11-28, 2026-11-30", "notes 181-183, 193",
+                 max_width_px=4488, max_rows=6141, max_row_bytes=12698),
     QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "ON", "OFF", "fast600dpi", 16,
                  *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
-                 "note 194 §11 (E1b)"),
+                 "note 194 §11 (E1b)", max_width_px=4488, max_rows=1890, max_row_bytes=10128),
     QualifiedRun(printer_model.FAMILY_Z9, 300, "HIGH", "OFF", "OFF", "fast600dpi", 12,
                  *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
-                 "note 194 §11 (E1a)"),
+                 "note 194 §11 (E1a)", max_width_px=2244, max_rows=945, max_row_bytes=5104),
     QualifiedRun(printer_model.FAMILY_Z9, 1200, "HIGH", "ON", "OFF", "fast1200dpi", 16,
                  *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
-                 "note 194 §11 (E1c)"),
+                 "note 194 §11 (E1c)", max_width_px=8976, max_rows=3780, max_row_bytes=20192),
 )
+# The widest raster and the longest row the Z9 has received from freeglaz on this path,
+# all combinations together. A limit of our experience, not of the printer: HP's own
+# PCL3GUI packer for large-format printers (SDK, T and XL models) writes rows of any length
+# in one ESC*b#W, and the DeskJet bound of 32767 bytes was never seen on this path
+# (freeglaz note 196 §12). Used for information only, never to refuse a job.
+WIDEST_RASTER_PRINTED_PX = max(r.max_width_px for r in QUALIFIED_RUNS)
+LONGEST_ROW_RECEIVED_BYTES = max(r.max_row_bytes for r in QUALIFIED_RUNS)
+# PAPERLENGTH range HP documented for earlier DesignJets (PJL Technical Reference Manual,
+# edition 12, 2003, p. 6-20 and table A-5): 0 to 432000 decipoints, 15.24 m. Not a
+# limit established on the Z9: beyond it the notice says so, the job is not refused.
+PJL_PAPERLENGTH_DOCUMENTED_MAX = 432000
 
 
 def same_paper(run: QualifiedRun, paper_name: Optional[str]) -> bool:
@@ -885,20 +904,68 @@ def declared_choices(modes: Optional[dict], color: str = "COLOR") -> list:
     return out
 
 
+def row_bytes_estimate(width: int) -> int:
+    """Upper estimate of the longest encoded row of a ``width``-pixel raster, in bytes:
+    method 12 stays near 3 bytes per pixel on photographs and noise (3.004 on uniform
+    noise, note 196 §12), far less on smooth content. The exact value is known once the
+    PRN is built (``BuildInfo.max_row_bytes``)."""
+    return math.ceil(width * EST_BYTES_PER_PIXEL)
+
+
+def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *,
+                    page_length: Optional[int] = None) -> list:
+    """What this job has beyond what was printed, as ``{"code", "text", ...}`` items.
+
+    A qualification covers its selectors on its paper source up to the size printed with
+    them, not every size (lot 186). These are reasons for caution, never for refusal:
+    - ``size``: a qualified combination, with a raster larger (``width`` x ``height``,
+      after rotation) than the largest printed with it;
+    - ``rows``: a raster wider than any freeglaz has printed, so rows longer than any the
+      Z9 has received from it (``row_bytes_estimate``);
+    - ``page_length``: a PJL page (``page_length``, decipoints) beyond the PAPERLENGTH
+      range HP documented for earlier DesignJets.
+    """
+    out = []
+    if run is not None and (width > run.max_width_px or height > run.max_rows):
+        out.append({"code": "size", "printed_width_px": run.max_width_px,
+                    "printed_rows": run.max_rows, "width_px": width, "rows": height,
+                    "text": f"This combination was printed with rasters up to "
+                            f"{run.max_width_px} x {run.max_rows} px; this one is {width} x "
+                            f"{height} px, so its acceptance by the Z9 is not verified"})
+    if width > WIDEST_RASTER_PRINTED_PX:
+        est = row_bytes_estimate(width)
+        out.append({"code": "rows", "width_px": width, "row_bytes_estimate": est,
+                    "widest_printed_px": WIDEST_RASTER_PRINTED_PX,
+                    "longest_row_received": LONGEST_ROW_RECEIVED_BYTES,
+                    "text": f"Its rows ({width} px, up to about {est} bytes each) are wider than "
+                            f"any raster freeglaz has printed ({WIDEST_RASTER_PRINTED_PX} px, "
+                            f"rows up to {LONGEST_ROW_RECEIVED_BYTES} bytes)"})
+    if page_length is not None and page_length > PJL_PAPERLENGTH_DOCUMENTED_MAX:
+        mm = page_length / 720 * 25.4
+        out.append({"code": "page_length", "page_length_mm": round(mm, 1),
+                    "documented_max_mm": round(PJL_PAPERLENGTH_DOCUMENTED_MAX / 720 * 25.4, 1),
+                    "text": f"The page is {mm / 1000:.2f} m long, beyond the PAPERLENGTH range "
+                            "HP documented for earlier DesignJets (0 to 432000 decipoints, "
+                            "15.24 m): not verified on the Z9"})
+    return out
+
+
 def qualification_notice(job, family: Optional[str], ppi: int, *,
-                         modes: Optional[dict] = None) -> tuple:
+                         modes: Optional[dict] = None, reserves: tuple = ()) -> tuple:
     """``(run, message)``: the one PCL3GUI notice of the preview, for a raster at ``ppi``.
 
     ``modes`` (the printer's declared modes for the paper, when read) refine the declared
-    rendering and say when the requested mode is not one the printer lists.
+    rendering and say when the requested mode is not one the printer lists. ``reserves``
+    (``raster_reserves``) are appended to the same message: one notice, not several.
     """
     ep = job_extra_passes(job)
     run = qualification(family, ppi, job.quality, job.max_detail, ep,
                         media_source=job.media_source)
+    tail = "".join(f". {r['text']}" for r in reserves)
     head = f"PCL3GUI (experimental, sheets only): raster sent at {ppi} ppi, not resampled"
     if run is not None:
         return run, (f"{head}; combination already printed ({run.printer}, {run.media}, "
-                     f"{run.reference})")
+                     f"{run.reference})" + tail)
     msg = (f"{head}. Combination not qualified (quality {job.quality}, Max Detail "
            f"{job.max_detail}" + (", extra passes" if ep == "ON" else "") + "): never printed "
            "on a Z9, so acceptance, print size and print mode are not verified")
@@ -906,13 +973,13 @@ def qualification_notice(job, family: Optional[str], ppi: int, *,
                              getattr(job, "rendermode", "COLOR") or "COLOR")
     if modes and declared is None:
         # A mode the printer does not list has no declared rendering to compare with.
-        return None, msg + ". The printer declares no such mode for this paper"
+        return None, msg + ". The printer declares no such mode for this paper" + tail
     rendering = declared["horiz_ppi"] if declared else declared_rendering_ppi(job.quality,
                                                                               job.max_detail)
     if ppi > rendering:
         msg += (". The raster is finer than the rendering the printer declares for this "
                 "mode, and HP documents no reduction by the printer: the result is unknown")
-    return None, msg
+    return None, msg + tail
 
 
 def estimate_prn_bytes(width: int, height: int) -> int:
@@ -982,6 +1049,8 @@ class BuildInfo:
     # Source depth, requested and applied method, algorithm and mask or kernel identity,
     # quantisation time (``_Quantize.report``), and the PRN size.
     quantization: dict = field(default_factory=dict)
+    # Longest ESC*b#W row written, in bytes (compared with LONGEST_ROW_RECEIVED_BYTES).
+    max_row_bytes: int = 0
 
 
 def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, job_uuid: str,
@@ -1039,9 +1108,12 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
                 seed = [WHITE] * W
                 cache = WHITE
                 y = 0
+                longest = 0
                 for rb in rows:
                     cur = _row_to_ints(rb, W)
                     e, cache = encode_row(cur, seed, cache, rb)
+                    if len(e) > longest:
+                        longest = len(e)
                     f.write(b"\x1b*b%dW" % len(e))
                     f.write(e)
                     sha.update(rb)
@@ -1075,7 +1147,8 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
     return BuildInfo(prn_path=prn_path, width=W, height=H, size=size,
                      raster_sha256=sha.hexdigest(), header=header,
                      seconds=time.monotonic() - t0, ppi=ppi,
-                     quantization={**quant.report(info), "prn_bytes": size})
+                     quantization={**quant.report(info), "prn_bytes": size},
+                     max_row_bytes=longest)
 
 
 # --------------------------------------------------------------------------- decoder (checks)

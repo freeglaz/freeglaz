@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import {
   backendMaxDetail, pcl3guiStatus, sourcePpiText, formatBytes, formatDuration, formatMegapixels,
   qualityOptions, comboDeclared, extraPassesShown, backendExtraPasses, PCL3GUI_QUALITIES,
+  reserveItems,
 } from './pcl3guiParams.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -108,6 +109,34 @@ const enq = JSON.parse(read(join(src, 'i18n/locales/en.json'))).queue;
 for (const k of ['recorded_mode', 'recorded_mode_hint']) assert(k in frq && k in enq, `queue.${k} in fr and en`);
 assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('job.recorded_mode &&'),
   'popover shows the recorded mode only when known');
+
+// 7. Reach of the qualification (lot 186): reserves of the one notice, localised, in both
+// languages; unknown codes dropped; the panel names the run's paper source.
+{
+  const info = { reserves: [
+    { code: 'size', printed_width_px: 4488, printed_rows: 6141, width_px: 14173, rows: 70866 },
+    { code: 'rows', width_px: 14173, row_bytes_estimate: 43937, widest_printed_px: 8976, longest_row_received: 20192 },
+    { code: 'page_length', page_length_mm: 15500 },
+    { code: 'unknown' },
+  ] };
+  const items = reserveItems(info, 'en');
+  assert(items.map((i) => i.code).join() === 'size,rows,page_length', 'reserves kept in order, unknown dropped');
+  assert(items[0].params.w === '14,173' && items[0].params.pw === '4,488', 'pixel counts localised (en)');
+  assert(items[1].params.longest === '20,192', 'longest row received shown');
+  assert(items[2].params.m === '15.5', 'page length in metres');
+  assert(reserveItems(info, 'fr')[1].params.bytes.replace(/\s/g, '') === '43937', 'bytes localised (fr)');
+  assert(reserveItems({}, 'fr').length === 0 && reserveItems(null, 'fr').length === 0, 'no reserves -> none');
+  const frp = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).print;
+  const enp = JSON.parse(read(join(src, 'i18n/locales/en.json'))).print;
+  for (const k of ['pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_page_length',
+    'pcl3gui_d_size', 'pcl3gui_d_size_value', 'pcl3gui_source_MANUALFEED', 'pcl3gui_source_ROLL']) {
+    assert(k in frp && k in enp, `print.${k} in fr and en`);
+  }
+  assert(!frp.pcl3gui_d_observed_value.includes('feuille manuelle')
+    && frp.pcl3gui_d_observed_value.includes('{{source}}'), 'observed run: source from the run, not hard-coded');
+  const panel = read(join(src, 'components/Sidebar/Pcl3guiPanel.jsx'));
+  assert(panel.includes('reserveItems(info, lang)') && panel.includes('pcl3gui-reserves'), 'panel shows the reserves');
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

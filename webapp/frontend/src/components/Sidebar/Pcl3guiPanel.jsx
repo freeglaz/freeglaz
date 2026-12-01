@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Label from '../ui/Label.jsx';
 import {
-  pcl3guiStatus, sourcePpiText, formatBytes, formatDuration, formatMegapixels,
+  pcl3guiStatus, sourcePpiText, formatBytes, formatDuration, formatMegapixels, reserveItems,
 } from '../../lib/pcl3guiParams.js';
 
 const DOT = { qualified: 'bg-ok', not_qualified: 'bg-warn', incompatible: 'bg-danger', pending: 'bg-text-faint' };
@@ -46,6 +46,9 @@ export default function Pcl3guiPanel({ info, advanced }) {
   const src = sourcePpiText(info, lang);
   const md = (req.max_detail ?? (advanced?.maxDetail ? 'ON' : 'OFF')) === 'ON';
   const unitKey = info?.source_unit === 3 ? 'cm' : info?.source_unit === 1 ? 'none' : 'inch';
+  const reserves = reserveItems(info, lang);
+  const nf = new Intl.NumberFormat(lang);
+  const size = info?.raster_px;
 
   return (
     <div data-testid="pcl3gui-panel" data-status={status} className="mt-1">
@@ -74,6 +77,15 @@ export default function Pcl3guiPanel({ info, advanced }) {
         )}
         {status === 'not_qualified' && (
           <p className="text-tiny text-text-muted pb-1">{t('print.pcl3gui_not_qualified_hint')}</p>
+        )}
+        {reserves.length > 0 && (
+          <div className="pb-1" data-testid="pcl3gui-reserves">
+            {reserves.map((r) => (
+              <p key={r.key} className="text-tiny text-text-muted" data-testid={`pcl3gui-reserve-${r.code}`}>
+                {t(r.key, r.params)}
+              </p>
+            ))}
+          </div>
         )}
         {cost && (
           <Line label={t('print.pcl3gui_job')} testid="pcl3gui-cost">
@@ -109,6 +121,15 @@ export default function Pcl3guiPanel({ info, advanced }) {
             <Detail label={t('print.pcl3gui_d_raster')}>
               {ppi ? t('print.pcl3gui_d_raster_value', { ppi }) : '—'}
             </Detail>
+            {size && (
+              <Detail label={t('print.pcl3gui_d_size')} testid="pcl3gui-d-size">
+                {t('print.pcl3gui_d_size_value', {
+                  w: nf.format(size[0]), h: nf.format(size[1]),
+                  bytes: nf.format(info.row_bytes_estimate ?? 0),
+                  len: nf.format(info.page_length_mm ?? 0),
+                })}
+              </Detail>
+            )}
             <Detail label={t('print.pcl3gui_d_requested')} testid="pcl3gui-d-requested">
               <span className="font-mono text-tiny">
                 PRINTQUALITY = {req.quality || '—'} · MAXDETAIL = {req.max_detail || '—'}
@@ -135,6 +156,7 @@ export default function Pcl3guiPanel({ info, advanced }) {
                   mode: run.recorded_mode, passes: run.passes, printer: run.printer,
                   firmware: run.firmware, media: run.media, date: run.date, ref: run.reference,
                   source: t(`print.pcl3gui_source_${run.media_source}`, { defaultValue: run.media_source }),
+                  pw: nf.format(run.max_width_px ?? 0), ph: nf.format(run.max_rows ?? 0),
                 })
                 : t('print.pcl3gui_d_observed_none')}
             </Detail>

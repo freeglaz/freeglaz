@@ -167,7 +167,9 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                   "qualification": None, "same_media": None,
                   "declared_rendering_ppi": None, "cost": None, "declared_mode": None,
                   "printer_modes": {"read": modes is not None,
-                                    "choices": pcl3gui.declared_choices(modes)}}
+                                    "choices": pcl3gui.declared_choices(modes)},
+                  "raster_px": None, "row_bytes_estimate": None, "page_length_mm": None,
+                  "reserves": []}
     if family != printer_model.FAMILY_Z9:
         blocking.append("PCL3GUI is validated on the Z9 (base model) only")
     if geometry is None:
@@ -183,8 +185,15 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
         orientation=params.orientation, quantization=params.quantization,
         extra_passes=getattr(params, "extra_passes", "OFF"),
         image_w_mm=geometry.image_width_mm, image_h_mm=geometry.image_height_mm,
+        offset_x_mm=geometry.pjl_left_margin_mm, offset_y_mm=geometry.pjl_top_margin_mm,
     )
     blocking += pcl3gui.static_issues(job)
+    try:
+        from lib.z9_client.printing import pjl_geometry
+        page_length = pjl_geometry(job)["paperlength"]
+        info["page_length_mm"] = round(page_length / 720 * 25.4, 1)
+    except KeyError:                  # a source without PJL margins: refused above
+        page_length = None
     notice = "PCL3GUI (experimental): 8-bit raster, Z9 base model, sheets only"
     if is_tiff:
         try:
@@ -206,7 +215,14 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                     warnings += warning_disk
                     info["cost"] = {**cost, "disk_free_bytes": free,
                                     "notes": pcl3gui.cost_notes(cost)}
-                    run, notice = pcl3gui.qualification_notice(job, family, ppi, modes=modes)
+                    W, H = pcl3gui.oriented_size(ri.width, ri.height, params.orientation)
+                    run = pcl3gui.qualification(family, ppi, params.quality, params.max_detail,
+                                                job.extra_passes, media_source=job.media_source)
+                    reserves = pcl3gui.raster_reserves(job, run, W, H, page_length=page_length)
+                    run, notice = pcl3gui.qualification_notice(job, family, ppi, modes=modes,
+                                                               reserves=reserves)
+                    info.update(raster_px=[W, H], row_bytes_estimate=pcl3gui.row_bytes_estimate(W),
+                                reserves=reserves)
                     info.update(
                         status="qualified" if run is not None else "not_qualified",
                         raster_ppi=ppi,

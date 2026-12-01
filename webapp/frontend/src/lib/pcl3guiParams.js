@@ -108,3 +108,28 @@ export function extraPassesShown(advanced, info, quality) {
 export function backendExtraPasses(advanced) {
   return advanced?.pdl === 'PCL3GUI' && advanced.extraPasses ? 'ON' : 'OFF';
 }
+
+// ─── How far the qualification reaches (lot 186, freeglaz note 196) ────────
+
+const RESERVES = ['size', 'rows', 'page_length'];
+
+/** The reserves of the preview (PrintPreview.pcl3gui.reserves) as { key, params } for the
+ * interface, numbers localised; unknown codes are dropped. Reasons for caution, never for
+ * refusal: they complete the one PCL3GUI notice. */
+export function reserveItems(info, lang) {
+  const nf = new Intl.NumberFormat(lang);
+  const m = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });
+  return (info?.reserves || [])
+    .filter((r) => RESERVES.includes(r?.code))
+    .map((r) => ({
+      code: r.code,
+      key: `print.pcl3gui_reserve_${r.code}`,
+      params: {
+        pw: nf.format(r.printed_width_px ?? 0), ph: nf.format(r.printed_rows ?? 0),
+        w: nf.format(r.width_px ?? 0), h: nf.format(r.rows ?? 0),
+        bytes: nf.format(r.row_bytes_estimate ?? 0), widest: nf.format(r.widest_printed_px ?? 0),
+        longest: nf.format(r.longest_row_received ?? 0),
+        m: m.format((r.page_length_mm ?? 0) / 1000),
+      },
+    }));
+}

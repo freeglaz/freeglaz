@@ -12,9 +12,11 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PIL import ImageCms
 
+from lib.z9_client import pcl3gui
 from lib.z9_client.exceptions import Z9ConnectionError
 from lib.z9_client.printing import PrintControl
 from webapp.backend.tests.test_pcl3gui import golden_image, golden_image16, write_tiff
@@ -350,3 +352,24 @@ def test_worker_passes_the_quantization_to_the_job(monkeypatch, tmp_path):
     assert seen == {"quantization": "bluenoise_tri", "pdl": "PCL3GUI"}
     done = events[-1]
     assert done.stage.value == "done"
+
+
+def test_preview_pcl3gui_larger_than_printed_keeps_one_notice(monkeypatch, tmp_path):
+    """1200 ppi, Max Detail ON (qualified by E1c, 8976 px wide): a 9000 px raster is beyond
+    the printed size and its rows beyond any received; said in the one notice, not refused."""
+    arr = np.ascontiguousarray(np.tile(golden_image(), (2, 30, 1))[:480, :9000])
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "max_detail": "ON"}, ppi=1200,
+                    arr=arr)
+    assert data["can_print"] is True, data["blocking_issues"]
+    p = data["pcl3gui"]
+    assert p["status"] == "qualified" and p["raster_px"] == [9000, 480]
+    assert [r["code"] for r in p["reserves"]] == ["size", "rows"]
+    assert p["row_bytes_estimate"] == pcl3gui.row_bytes_estimate(9000)
+    assert p["page_length_mm"] > 0
+    notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    assert len(notices) == 1 and "8976 x 3780 px" in notices[0] and "20192 bytes" in notices[0]
+
+
+def test_preview_pcl3gui_within_printed_size_has_no_reserve(monkeypatch, tmp_path):
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"})
+    assert data["pcl3gui"]["reserves"] == [] and data["pcl3gui"]["raster_px"] == [300, 250]

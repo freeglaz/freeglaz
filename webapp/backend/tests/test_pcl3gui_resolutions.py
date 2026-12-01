@@ -442,3 +442,78 @@ def test_same_paper_by_name_not_by_key():
     assert pcl3gui.same_paper(run, "  canson photolustre rc ")
     assert not pcl3gui.same_paper(run, "Canson Baryta Prestige")
     assert not pcl3gui.same_paper(run, None) and not pcl3gui.same_paper(run, "")
+
+
+# ─── reach of a qualification: raster size and row length (lot 186, note 196) ──
+
+def _run(ppi, md):
+    return pcl3gui.qualification(Z9, ppi, "HIGH", md, media_source="MANUALFEED")
+
+
+@pytest.mark.parametrize("ppi,md,w,h,rows_bytes", [
+    (600, "OFF", 4488, 6141, 12698),       # 30/11 (the 28/11 photographs were smaller)
+    (600, "ON", 4488, 1890, 10128),        # E1b
+    (300, "OFF", 2244, 945, 5104),         # E1a
+    (1200, "ON", 8976, 3780, 20192),       # E1c
+])
+def test_each_qualification_states_the_largest_raster_printed(ppi, md, w, h, rows_bytes):
+    run = _run(ppi, md)
+    assert (run.max_width_px, run.max_rows, run.max_row_bytes) == (w, h, rows_bytes)
+    assert run.as_dict()["max_width_px"] == w
+
+
+def test_experience_limits_are_the_largest_printed():
+    assert pcl3gui.WIDEST_RASTER_PRINTED_PX == 8976
+    assert pcl3gui.LONGEST_ROW_RECEIVED_BYTES == 20192
+    assert pcl3gui.PJL_PAPERLENGTH_DOCUMENTED_MAX == 432000
+
+
+def test_within_the_printed_size_there_is_no_reserve():
+    assert pcl3gui.raster_reserves(_job(), _run(600, "OFF"), 4488, 6141) == []
+    assert pcl3gui.raster_reserves(_job(), _run(1200, "ON"), 8976, 3780,
+                                   page_length=432000) == []
+
+
+def test_a_larger_raster_is_not_covered_by_the_qualification():
+    """Qualified selectors are not a qualification of every size: the notice says so."""
+    r = pcl3gui.raster_reserves(_job(), _run(600, "OFF"), 4489, 100)
+    assert [x["code"] for x in r] == ["size"]
+    assert (r[0]["printed_width_px"], r[0]["printed_rows"], r[0]["width_px"]) == (4488, 6141, 4489)
+    assert [x["code"] for x in pcl3gui.raster_reserves(_job(), _run(600, "OFF"), 100, 6142)] \
+        == ["size"]
+
+
+def test_rows_wider_than_any_printed_are_said_not_refused():
+    r = pcl3gui.raster_reserves(_job(), None, 14173, 100)
+    assert [x["code"] for x in r] == ["rows"]
+    assert r[0]["row_bytes_estimate"] == pcl3gui.row_bytes_estimate(14173) > 32767
+    assert r[0]["longest_row_received"] == 20192 and "20192 bytes" in r[0]["text"]
+    assert [x["code"] for x in pcl3gui.raster_reserves(_job(), _run(1200, "ON"), 9000, 100)] \
+        == ["size", "rows"]
+
+
+def test_a_page_beyond_the_documented_pjl_range_gets_a_notice_not_a_refusal():
+    """D2: the 0-432000 range is HP's documentation of earlier DesignJets (2003), not a
+    limit established on the Z9."""
+    r = pcl3gui.raster_reserves(_job(), None, 100, 100, page_length=432001)
+    assert [x["code"] for x in r] == ["page_length"] and "15.24 m" in r[0]["text"]
+    assert pcl3gui.raster_reserves(_job(), None, 100, 100, page_length=None) == []
+
+
+def test_reserves_join_the_one_notice():
+    reserves = pcl3gui.raster_reserves(_job(md="ON"), _run(1200, "ON"), 9000, 100,
+                                       page_length=500000)
+    run, msg = pcl3gui.qualification_notice(_job(md="ON"), Z9, 1200, reserves=reserves)
+    assert run is not None and "already printed" in msg
+    assert all(x["text"] in msg for x in reserves) and msg.count("PCL3GUI (experimental") == 1
+    run, msg = pcl3gui.qualification_notice(_job(), Z9, 150, reserves=reserves[1:])
+    assert run is None and "not qualified" in msg and reserves[1]["text"] in msg
+
+
+def test_the_longest_row_is_measured_when_built(tmp_path):
+    import re
+    tif = write_tiff(tmp_path / "g.tif", golden_image())
+    job = make_job(tif, 300, 250)
+    b = build(job, tmp_path / "g.prn")
+    lengths = [int(n) for n in re.findall(rb"\x1b\*b(\d+)W", b.prn_path.read_bytes())]
+    assert len(lengths) == 250 and b.max_row_bytes == max(lengths) > 0

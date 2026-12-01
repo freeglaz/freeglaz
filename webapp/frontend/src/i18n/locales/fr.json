@@ -324,7 +324,7 @@
     "pcl3gui_d_raster_value": "{{ppi}} ppp dans la configuration raster (CRD) et ESC&u, sans rééchantillonnage ni duplication",
     "pcl3gui_d_requested": "Mode demandé (PJL)",
     "pcl3gui_d_declared": "Mode déclaré par l'imprimante",
-    "pcl3gui_d_declared_table": "rendu {{ppi}} × {{ppi}} ppp pour ces réglages (table de la Z9) ; attendu, pas garanti",
+    "pcl3gui_d_declared_table": "rendu {{ppi}} × {{ppi}} ppp pour ces réglages (table de la Z9 ; modes de l'imprimante non lus) ; attendu, pas garanti",
     "pcl3gui_d_observed": "Mode observé précédemment",
     "pcl3gui_d_observed_value": "{{mode}}, {{passes}} passes : {{printer}}, micrologiciel {{firmware}}, {{media}}, feuille manuelle, {{date}} ({{ref}})",
     "pcl3gui_d_observed_none": "aucun : combinaison jamais imprimée sur une Z9",
@@ -335,7 +335,11 @@
     "pcl3gui_d_disk": "Espace disque temporaire",
     "pcl3gui_d_disk_value": "environ {{need}} (libre : {{free}})",
     "pcl3gui_d_send": "Envoi",
-    "pcl3gui_d_send_value": "au plus environ {{time}}, au débit observé sur un travail PDF"
+    "pcl3gui_d_send_value": "au plus environ {{time}}, au débit observé sur un travail PDF",
+    "pcl3gui_d_declared_live": "{{h}} × {{v}} ppp, {{passes}} passes, {{direction}}, pour ce papier ; attendu, pas garanti",
+    "pcl3gui_d_declared_none": "l'imprimante ne déclare aucun mode pour ces réglages sur ce papier",
+    "pcl3gui_direction_unidir": "unidirectionnel",
+    "pcl3gui_direction_bidir": "bidirectionnel"
   },
   "papers": {
     "section_favorites": "Favoris",

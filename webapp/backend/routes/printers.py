@@ -142,6 +142,7 @@ async def _swap_z9(app, new_client, *, demo: bool, mock_print: bool) -> None:
     app.state.demo = demo
     app.state.use_mock_print = mock_print
     app.state.capabilities_cache = {}
+    app.state.printmodes_cache = {}
     app.state.paper_icc_cache = {}
     await start_z9_subscribers(app)
 

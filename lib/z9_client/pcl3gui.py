@@ -811,17 +811,83 @@ def declared_rendering_ppi(quality: str, max_detail: str) -> int:
     return 1200 if (quality == "HIGH" and max_detail == "ON") else RESOLUTION_PPI
 
 
-def qualification_notice(job, family: Optional[str], ppi: int) -> tuple:
-    """``(run, message)``: the one PCL3GUI notice of the preview, for a raster at ``ppi``."""
-    run = qualification(family, ppi, job.quality, job.max_detail, job_extra_passes(job))
+# Job quality (webapp and PJL vocabulary of the PDF path) -> HP selector ``Quality`` of
+# getSupportedPrintmodes. AUTOSELECT is not offered yet: its PJL form is unknown (the SDK
+# omits the variable, the Z9 names the mode AUTOSELECT; note 195, Q2).
+QUALITY_SELECTOR = {"HIGH": "BEST", "FAST": "FAST", "NORMAL": "NORMAL"}
+OFFERED_QUALITIES = ("HIGH", "FAST")
+
+
+def _md_matches(max_detail: str, selector: Optional[str]) -> bool:
+    # PJL MAXDETAIL = OFF gives the modes the printer lists as MaximumDetail AUTO (it never
+    # lists OFF on the Z9): BEST/AUTO/OFF is what fast600dpi, 12 passes, came from.
+    return selector == "ON" if max_detail == "ON" else selector in ("AUTO", "OFF", None)
+
+
+def declared_mode(modes: Optional[dict], quality: str, max_detail: str,
+                  extra_passes: str = "OFF", color: str = "COLOR",
+                  gloss: Optional[str] = None) -> Optional[dict]:
+    """The contone mode the printer declares for these selectors on the loaded paper, from
+    ``parsers.parse_supported_printmodes``: rendering resolution, passes, direction, speed.
+    None when the printer lists no such mode (or the modes were not read). Declared, not
+    guaranteed (E1b)."""
+    if not modes:
+        return None
+    want_q = QUALITY_SELECTOR.get(quality)
+    found = []
+    for m in modes.get("contone", []):
+        s = m["selectors"]
+        if (s.get("Quality") == want_q and s.get("Color", "COLOR") == color
+                and _md_matches(max_detail, s.get("MaximumDetail"))
+                and s.get("ExtraPasses", "OFF") == extra_passes):
+            found.append(m)
+    if not found:
+        return None
+    # Gloss Enhancer changes no attribute (E0); prefer the matching one when listed.
+    m = next((m for m in found if gloss and m["selectors"].get("GlossEnhancer") == gloss), found[0])
+    a = m["attributes"]
+    return {"horiz_ppi": a.get("HorizResolution"), "vert_ppi": a.get("VertResolution"),
+            "passes": a.get("Passes"), "direction": a.get("Direction"), "speed": a.get("Speed"),
+            "print_quality": a.get("PrintQuality")}
+
+
+def declared_choices(modes: Optional[dict], color: str = "COLOR") -> list:
+    """The (quality, max_detail, extra_passes) combinations the printer declares for the
+    loaded paper, in job values, among the qualities offered (OFFERED_QUALITIES)."""
+    if not modes:
+        return []
+    out = []
+    for quality in OFFERED_QUALITIES:
+        for md in ("OFF", "ON"):
+            for ep in ("OFF", "ON"):
+                if declared_mode(modes, quality, md, ep, color) is not None:
+                    out.append({"quality": quality, "max_detail": md, "extra_passes": ep})
+    return out
+
+
+def qualification_notice(job, family: Optional[str], ppi: int, *,
+                         modes: Optional[dict] = None) -> tuple:
+    """``(run, message)``: the one PCL3GUI notice of the preview, for a raster at ``ppi``.
+
+    ``modes`` (the printer's declared modes for the paper, when read) refine the declared
+    rendering and say when the requested mode is not one the printer lists.
+    """
+    ep = job_extra_passes(job)
+    run = qualification(family, ppi, job.quality, job.max_detail, ep)
     head = f"PCL3GUI (experimental, sheets only): raster sent at {ppi} ppi, not resampled"
     if run is not None:
         return run, (f"{head}; this combination was printed on a {run.printer} "
                      f"({run.media}, {run.reference})")
     msg = (f"{head}. Combination not qualified (quality {job.quality}, Max Detail "
-           f"{job.max_detail}): never printed on a Z9, so acceptance, print size and print "
-           "mode are not verified")
-    if ppi > declared_rendering_ppi(job.quality, job.max_detail):
+           f"{job.max_detail}" + (", extra passes" if ep == "ON" else "") + "): never printed "
+           "on a Z9, so acceptance, print size and print mode are not verified")
+    declared = declared_mode(modes, job.quality, job.max_detail, ep,
+                             getattr(job, "rendermode", "COLOR") or "COLOR")
+    if modes and declared is None:
+        msg += ". The printer declares no such mode for this paper"
+    rendering = declared["horiz_ppi"] if declared else declared_rendering_ppi(job.quality,
+                                                                              job.max_detail)
+    if ppi > rendering:
         msg += (". The raster is finer than the rendering the printer declares for this "
                 "mode, and HP documents no reduction by the printer: the result is unknown")
     return None, msg

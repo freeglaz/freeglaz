@@ -116,9 +116,18 @@ export default function Pcl3guiPanel({ info, advanced }) {
               </span>
             </Detail>
             <Detail label={t('print.pcl3gui_d_declared')} testid="pcl3gui-d-declared">
-              {info?.declared_rendering_ppi
-                ? t('print.pcl3gui_d_declared_table', { ppi: info.declared_rendering_ppi })
-                : '—'}
+              {info?.declared_mode
+                ? t('print.pcl3gui_d_declared_live', {
+                  h: info.declared_mode.horiz_ppi, v: info.declared_mode.vert_ppi,
+                  passes: info.declared_mode.passes,
+                  direction: t(`print.pcl3gui_direction_${info.declared_mode.direction}`,
+                    { defaultValue: info.declared_mode.direction }),
+                })
+                : info?.printer_modes?.read
+                  ? t('print.pcl3gui_d_declared_none')
+                  : info?.declared_rendering_ppi
+                    ? t('print.pcl3gui_d_declared_table', { ppi: info.declared_rendering_ppi })
+                    : '—'}
             </Detail>
             <Detail label={t('print.pcl3gui_d_observed')} testid="pcl3gui-d-observed">
               {run

@@ -143,7 +143,8 @@ _LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
 }
 
 def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
-                           family: Optional[str], *, paper_id: Optional[str] = None
+                           family: Optional[str], *, paper_id: Optional[str] = None,
+                           modes: Optional[dict] = None
                            ) -> tuple[list[str], list[str], dict]:
     """Blocking issues, warnings and facts of the PCL3GUI path, for the print preview.
 
@@ -151,7 +152,9 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
     the Print button is disabled with the reason instead of failing at launch. One notice
     only says how the raster goes and whether the combination was printed on a Z9
     (qualified) or not (generable, not qualified: lot 187, note 195). The third value
-    describes the raster for the interface (``PrintPreview.pcl3gui``).
+    describes the raster for the interface (``PrintPreview.pcl3gui``). ``modes`` are the
+    modes the printer declares for the loaded paper (``printer_modes.get_modes``), None
+    when they could not be read.
     """
     from types import SimpleNamespace
     from lib.z9_client import pcl3gui, printer_model
@@ -162,7 +165,9 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                   "requested": {"quality": params.quality, "max_detail": params.max_detail,
                                 "extra_passes": getattr(params, "extra_passes", "OFF")},
                   "qualification": None, "same_media": None,
-                  "declared_rendering_ppi": None, "cost": None}
+                  "declared_rendering_ppi": None, "cost": None, "declared_mode": None,
+                  "printer_modes": {"read": modes is not None,
+                                    "choices": pcl3gui.declared_choices(modes)}}
     if family != printer_model.FAMILY_Z9:
         blocking.append("PCL3GUI is validated on the Z9 (base model) only")
     if geometry is None:
@@ -191,20 +196,25 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                 blocking += pcl3gui.quantization_issues(job, ri)
                 ppi, _ = pcl3gui.raster_resolution(ri)
                 if ppi is not None and not r_issues:
+                    declared = pcl3gui.declared_mode(modes, params.quality, params.max_detail,
+                                                     job.extra_passes, params.rendermode,
+                                                     params.gloss_enhancer)
+                    info["declared_mode"] = declared
                     cost = pcl3gui.job_cost(ri, params.orientation, params.quantization)
                     blocking_disk, warning_disk, free = _disk_check(cost["temp_disk_bytes"])
                     blocking += blocking_disk
                     warnings += warning_disk
                     info["cost"] = {**cost, "disk_free_bytes": free,
                                     "notes": pcl3gui.cost_notes(cost)}
-                    run, notice = pcl3gui.qualification_notice(job, family, ppi)
+                    run, notice = pcl3gui.qualification_notice(job, family, ppi, modes=modes)
                     info.update(
                         status="qualified" if run is not None else "not_qualified",
                         raster_ppi=ppi,
                         qualification=run.as_dict() if run is not None else None,
                         same_media=(run.media_id == paper_id) if run is not None else None,
-                        declared_rendering_ppi=pcl3gui.declared_rendering_ppi(
-                            params.quality, params.max_detail),
+                        declared_rendering_ppi=(declared["horiz_ppi"] if declared else
+                                                pcl3gui.declared_rendering_ppi(
+                                                    params.quality, params.max_detail)),
                     )
                 else:
                     info["status"] = "incompatible"

@@ -206,6 +206,7 @@ async def lifespan(app: FastAPI):
         logger.info("Argyll CMS available — bin=%s ref=%s",
                     _argyll["bin_dir"], _argyll["ref_dir"])
     app.state.capabilities_cache = {}
+    app.state.printmodes_cache = {}
     app.state.paper_icc_cache = {}
     app.state.job_store = JobStore()
     app.state.demo = False  # flipped by POST /api/printers/demo (offline demo)

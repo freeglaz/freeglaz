@@ -438,6 +438,17 @@ class PaperOps:
 
     # --- SOAP write operations ---
 
+    def supported_printmodes(self, paper_id):
+        """
+        Print modes the firmware declares for one paper (SOAP getSupportedPrintmodes,
+        read only): ``parsers.parse_supported_printmodes`` of the answer.
+
+        :param paper_id: MediumId of the paper
+        :return: dict {"outcome", "version", "media_id", "contone": [...], "halftone": [...]}
+        """
+        xml = self._client.soap.get_supported_printmodes(paper_id)
+        return parsers.parse_supported_printmodes(xml)
+
     def create(self, name, donor, language="en_US"):
         """
         Creates a custom paper by cloning an existing paper (donor).

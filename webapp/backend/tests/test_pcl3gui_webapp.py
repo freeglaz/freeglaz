@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import ImageCms
 
+from lib.z9_client.exceptions import Z9ConnectionError
 from lib.z9_client.printing import PrintControl
 from webapp.backend.tests.test_pcl3gui import golden_image, golden_image16, write_tiff
 
@@ -23,7 +24,7 @@ def _srgb_icc() -> bytes:
     return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
 
 
-def _fake_z9(model="HP DesignJet Z9+ 44in", send=None):
+def _fake_z9(model="HP DesignJet Z9+ 44in", send=None, modes=None):
     dashboard = {
         "identification": {"ModelName": model, "SerialNumber": "S", "FwReleaseName": "F"},
         "ink_levels": {}, "ink_warnings": [], "global_status": "Ready",
@@ -46,6 +47,11 @@ def _fake_z9(model="HP DesignJet Z9+ 44in", send=None):
         def capabilities(self, _):
             return None
 
+        def supported_printmodes(self, _):
+            if modes is None:
+                raise Z9ConnectionError("modes not read in this test")
+            return modes
+
     class _Jobs:
         def get_jobs_snapshot(self):
             return {"queue_status": "Running", "number_of_jobs": 0, "modification_number": 0,
@@ -66,15 +72,17 @@ def _upload_600ppi(storage_root: Path, ppi=600, arr=None):
     return fid
 
 
-def _preview(monkeypatch, tmp_path, params, model="HP DesignJet Z9+ 44in", ppi=600, arr=None):
+def _preview(monkeypatch, tmp_path, params, model="HP DesignJet Z9+ 44in", ppi=600, arr=None,
+             modes=None):
     from fastapi.testclient import TestClient
     from webapp.backend.main import app
     from webapp.backend.routes.status import get_z9
     monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
     fid = _upload_600ppi(tmp_path, ppi, arr)
     app.state.capabilities_cache = {}
+    app.state.printmodes_cache = {}
     app.state.paper_icc_cache = {}
-    app.dependency_overrides[get_z9] = lambda: _fake_z9(model)
+    app.dependency_overrides[get_z9] = lambda: _fake_z9(model, modes=modes)
     try:
         r = TestClient(app).post("/api/print/preview", json={"file_id": fid, "params": params})
     finally:

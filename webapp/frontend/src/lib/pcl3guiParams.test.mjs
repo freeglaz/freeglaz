@@ -55,6 +55,7 @@ const panel = read(join(src, 'components/Sidebar/Pcl3guiPanel.jsx'));
 const keys = new Set([...panel.matchAll(/t\('print\.(pcl3gui_[a-z_]+)'/g)].map((m) => m[1]));
 for (const st of ['qualified', 'not_qualified', 'incompatible', 'pending']) keys.add(`pcl3gui_status_${st}`);
 for (const u of ['inch', 'cm', 'none']) keys.add(`pcl3gui_d_file_value_${u}`);
+for (const d of ['unidir', 'bidir']) keys.add(`pcl3gui_direction_${d}`);
 assert(keys.size > 30, `panel keys found (${keys.size})`);
 const missing = [...keys].filter((k) => !(k in fr) || !(k in en));
 assert(missing.length === 0, `all panel keys in fr and en${missing.length ? ': missing ' + missing.join(', ') : ''}`);

@@ -156,6 +156,33 @@ class _MockPaper:
     def details(self, ref):  # noqa: ARG002
         return self.get(_DEMO_PAPER_ID)
 
+    def supported_printmodes(self, ref):  # noqa: ARG002
+        """The colour contone modes a real Z9 declared for a glossy paper (Canson
+        Photolustre RC, firmware JGR9_09_26_06.1, read on 2026-12-01, freeglaz note 194
+        E0), in the shape of ``parsers.parse_supported_printmodes``."""
+        rows = (  # Quality, MaximumDetail, ExtraPasses -> resolution, passes, direction, speed, PJL quality
+            ("BEST", "ON", "OFF", 1200, 16, "unidir", 40, "HIGH"),
+            ("BEST", "AUTO", "ON", 600, 12, "unidir", 40, "HIGH"),
+            ("BEST", "AUTO", "OFF", 600, 12, "bidir", 40, "HIGH"),
+            ("AUTOSELECT", "AUTO", "OFF", 600, 8, "bidir", 60, "AUTOSELECT"),
+            ("FAST", "AUTO", "OFF", 600, 6, "bidir", 60, "DRAFT"),
+        )
+        contone = []
+        for ge in ("FULLPAGE", "OFF"):
+            for q, md, ep, res, passes, direction, speed, pq in rows:
+                contone.append({
+                    "attributes": {"Bpp": 2, "Color": "COLOR", "Direction": direction,
+                                   "GlossEnhancer": ge, "HorizResolution": res,
+                                   "Passes": passes, "PrintQuality": pq, "Speed": speed,
+                                   "VertResolution": res},
+                    "selectors": {"Color": "COLOR", "MaximumDetail": md, "GlossEnhancer": ge,
+                                  "Econofast": "OFF", "Quality": q,
+                                  "ResolutionEnhancement": "OFF", "Unidirectional": "OFF",
+                                  "ExtraPasses": ep},
+                })
+        return {"outcome": "OK", "version": "DEMO", "media_id": _DEMO_PAPER_ID,
+                "contone": contone, "halftone": []}
+
     # Everything that mutates or fetches an ICC is unavailable in the demo.
     def _unavailable(self, *_a, **_k):
         raise Z9Error("Not available in demo mode")

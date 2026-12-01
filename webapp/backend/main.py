@@ -138,7 +138,10 @@ async def start_z9_subscribers(app: FastAPI) -> None:
         app.state.z9_status_subscriber = None
 
     if app.state.z9 is not None:
-        jobs_sub = Z9JobsSubscriber(app.state.z9)
+        from webapp.backend.services import job_statistics
+        watcher = job_statistics.watcher_for(app.state.z9)
+        jobs_sub = Z9JobsSubscriber(app.state.z9,
+                                    on_snapshot=watcher.on_snapshot if watcher else None)
         try:
             await jobs_sub.start()
             app.state.z9_jobs_subscriber = jobs_sub

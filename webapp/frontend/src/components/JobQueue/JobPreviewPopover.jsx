@@ -144,6 +144,15 @@ export default function JobPreviewPopover({ id, job, position }) {
           job.print_quality || '—',
         ].join(' · ')}
       </div>
+      {/* Mode the printer recorded for a PCL3GUI print of freeglaz, once read (lot 187, C8). */}
+      {job.recorded_mode && (
+        <div data-testid="job-recorded-mode" title={t('queue.recorded_mode_hint')}
+             className="px-2.5 pb-1.5 font-mono text-tiny text-text-faint tabular-nums">
+          {t('queue.recorded_mode', {
+            mode: job.recorded_mode.print_resolution_setting, passes: job.recorded_mode.passes,
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -186,7 +186,9 @@
     "clear_toast_error_default": "Échec du vidage de la file",
     "clear_toast_error_count": "Échec du vidage : {{count}} job(s) non supprimé(s)",
     "reprint_toast_default_error": "Réimpression échouée",
-    "item_unnamed_dash": "— sans nom —"
+    "item_unnamed_dash": "— sans nom —",
+    "recorded_mode": "Mode enregistré : {{mode}}, {{passes}} passes",
+    "recorded_mode_hint": "Mode que l'imprimante a enregistré pour ce travail (statistiques des travaux)"
   },
   "print": {
     "action_print": "Imprimer",
@@ -343,7 +345,9 @@
     "quality_not_declared": "Non déclarée par l'imprimante pour ce papier",
     "quality_modes_not_read": "Modes de l'imprimante non lus : seule la qualité qualifiée est proposée",
     "pcl3gui_undeclared_hint": "L'imprimante ne déclare pas ce mode pour ces réglages sur ce papier : réglage conservé, résultat non vérifié.",
-    "advanced_extra_passes": "Passes supplémentaires"
+    "advanced_extra_passes": "Passes supplémentaires",
+    "pcl3gui_d_recorded": "Mode enregistré pour ce travail",
+    "pcl3gui_d_recorded_value": "relevé auprès de l'imprimante une fois le tirage terminé, et affiché dans la file des travaux"
   },
   "papers": {
     "section_favorites": "Favoris",

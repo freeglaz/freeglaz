@@ -74,9 +74,13 @@ class Z9JobsSubscriber:
         "jobs": [],
     }
 
-    def __init__(self, z9: Z9Client, poll_interval: float = POLL_INTERVAL_DEFAULT):
+    def __init__(self, z9: Z9Client, poll_interval: float = POLL_INTERVAL_DEFAULT,
+                 on_snapshot=None):
         self._z9 = z9
         self._poll_interval = poll_interval
+        # Optional hook called with each new snapshot (job_statistics.Watcher); its
+        # errors are logged, never allowed to stop the polling.
+        self._on_snapshot = on_snapshot
         self._snapshot: dict[str, Any] = dict(self.EMPTY_SNAPSHOT)
         self._task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
@@ -160,6 +164,11 @@ class Z9JobsSubscriber:
                 # we run it in a thread so as not to block the event loop.
                 snapshot = await asyncio.to_thread(self._z9.jobs.get_jobs_snapshot)
                 self._snapshot = snapshot
+                if self._on_snapshot is not None:
+                    try:
+                        self._on_snapshot(snapshot)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("Snapshot hook failed")
                 if self._consecutive_failures > 0:
                     logger.info(
                         "Z9JobsSubscriber polling recovered after %d consecutive failures",

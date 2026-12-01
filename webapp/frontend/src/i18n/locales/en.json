@@ -186,7 +186,9 @@
     "clear_toast_error_default": "Queue clear failed",
     "clear_toast_error_count": "Clear failed: {{count}} job(s) not deleted",
     "reprint_toast_default_error": "Reprint failed",
-    "item_unnamed_dash": "— unnamed —"
+    "item_unnamed_dash": "— unnamed —",
+    "recorded_mode": "Recorded mode: {{mode}}, {{passes}} passes",
+    "recorded_mode_hint": "Mode the printer recorded for this job (job statistics)"
   },
   "print": {
     "action_print": "Print",
@@ -343,7 +345,9 @@
     "quality_not_declared": "Not declared by the printer for this paper",
     "quality_modes_not_read": "The printer's modes were not read: only the qualified quality is offered",
     "pcl3gui_undeclared_hint": "The printer declares no such mode for these settings on this paper: setting kept, result not verified.",
-    "advanced_extra_passes": "Extra passes"
+    "advanced_extra_passes": "Extra passes",
+    "pcl3gui_d_recorded": "Mode recorded for this job",
+    "pcl3gui_d_recorded_value": "read from the printer once the print is finished, and shown in the job queue"
   },
   "papers": {
     "section_favorites": "Favorites",

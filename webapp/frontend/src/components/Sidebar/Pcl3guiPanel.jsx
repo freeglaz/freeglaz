@@ -137,6 +137,9 @@ export default function Pcl3guiPanel({ info, advanced }) {
                 })
                 : t('print.pcl3gui_d_observed_none')}
             </Detail>
+            <Detail label={t('print.pcl3gui_d_recorded')} testid="pcl3gui-d-recorded">
+              {t('print.pcl3gui_d_recorded_value')}
+            </Detail>
             {cost && (
               <>
                 <Detail label={t('print.pcl3gui_d_volume')}>

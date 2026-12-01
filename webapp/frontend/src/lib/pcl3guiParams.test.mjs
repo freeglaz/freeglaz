@@ -100,5 +100,12 @@ for (const k of ['quality_not_declared', 'quality_modes_not_read', 'pcl3gui_unde
   assert(k in fr && k in en, `label ${k} in fr and en`);
 }
 
+// 6. Recorded mode (C8): labels in both languages, shown in the job popover.
+const frq = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).queue;
+const enq = JSON.parse(read(join(src, 'i18n/locales/en.json'))).queue;
+for (const k of ['recorded_mode', 'recorded_mode_hint']) assert(k in frq && k in enq, `queue.${k} in fr and en`);
+assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('job.recorded_mode &&'),
+  'popover shows the recorded mode only when known');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

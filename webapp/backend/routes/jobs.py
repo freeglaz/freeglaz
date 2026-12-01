@@ -78,7 +78,7 @@ def _enrich_jobs(jobs: list[dict]) -> list[dict]:
     to avoid mutating the subscriber's snapshot, which could be read
     concurrently by other consumers).
     """
-    from webapp.backend.services import job_mapping, job_preview
+    from webapp.backend.services import job_mapping, job_preview, job_statistics
 
     mapping = job_mapping.load()
     out: list[dict] = []
@@ -95,6 +95,8 @@ def _enrich_jobs(jobs: list[dict]) -> list[dict]:
         # can_reprint flag (the firmware only keeps the
         # resource for Completed / Cancelled).
         job["can_reprint"] = _can_reprint(job)
+        # Mode the printer recorded for a PCL3GUI print of freeglaz, once known (C8).
+        job["recorded_mode"] = job_statistics.recorded_for(firmware_uuid)
         out.append(job)
     return out
 

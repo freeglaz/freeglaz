@@ -40,6 +40,10 @@ Methods (identical, byte for byte, to the laboratory prototypes printed on 2026-
     different errors carried out of colour areas kept the channels out of step inside
     neighbouring grey areas. The lock changes nothing when the three errors are equal:
     output identical to the prototype for fully neutral and for fully chromatic images.
+    Version 2 also keeps exact extremes: an input sample of 0 or 65535 comes out as 0 or 255
+    (the prototype could turn a pure white or black sample next to another value into 254
+    or 1). Only the output byte is forced; the diffusion state is unchanged, so every other
+    sample is identical to version 1 and the one-level correction is given up there.
 ``bluenoise_tri``
     The same blue-noise mask turned into a triangular distribution,
     ``tau = sgn(x) (1 - sqrt(1 - |x|))`` with ``x = 2 t - 1``, then ``floor(v/257 + 0.5 + tau)``
@@ -249,15 +253,21 @@ class TriangularBlueNoiseQuantizer(Quantizer):
 
 class OstromoukhovQuantizer(Quantizer):
     method = OSTROMOUKHOV
-    algorithm = "ostromoukhov2001-serpentine-per-channel-neutral-lock/1"
+    algorithm = "ostromoukhov2001-serpentine-per-channel-neutral-lock-exact-extremes/2"
     stateful = True
     work_bytes_per_px = 9
 
-    def __init__(self, neutral_lock: bool = True):
-        # neutral_lock=False is the laboratory prototype, kept for the identity tests only.
+    def __init__(self, neutral_lock: bool = True, exact_extremes: Optional[bool] = None):
+        # neutral_lock=False is the laboratory prototype (no lock, no exact extremes), and
+        # exact_extremes=False version 1 (lock only): both kept for the identity tests only.
         self.neutral_lock = bool(neutral_lock)
-        if not self.neutral_lock:
+        self.exact_extremes = self.neutral_lock if exact_extremes is None else bool(exact_extremes)
+        if not self.neutral_lock and not self.exact_extremes:
             self.algorithm = "ostromoukhov2001-serpentine-per-channel/1 (prototype, no neutral lock)"
+        elif not self.exact_extremes:
+            self.algorithm = "ostromoukhov2001-serpentine-per-channel-neutral-lock/1"
+        elif not self.neutral_lock:
+            self.algorithm = "ostromoukhov2001-serpentine-per-channel-exact-extremes (tests only)"
         from . import native
         try:
             self._lib = native.load()
@@ -284,7 +294,7 @@ class OstromoukhovQuantizer(Quantizer):
         rc = self._lib.fgq_ostromoukhov_band(rgb.ctypes.data_as(ctypes.c_void_p),
                                              out.ctypes.data_as(ctypes.c_void_p), h, w, y0,
                                              self._err.ctypes.data_as(ctypes.c_void_p),
-                                             int(self.neutral_lock))
+                                             int(self.neutral_lock), int(self.exact_extremes))
         if rc != 0:
             raise Z9PrintError(f"error diffusion kernel failed (code {rc})")
         self._next_y = y0 + h

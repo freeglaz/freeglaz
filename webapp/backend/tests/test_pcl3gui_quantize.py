@@ -555,12 +555,12 @@ def test_native_wrong_interface_refused(tmp_path, native_kernel):
     if not cc:
         pytest.skip("no C compiler to build a fake kernel")
     src = tmp_path / "fake.c"
-    src.write_text("int fgq_abi_version(void) { return 2; }\n")
+    src.write_text("int fgq_abi_version(void) { return 1; }\n")      # the previous interface
     lib = tmp_path / "libfgquant_fake.so"
     subprocess.run([cc, "-shared", "-fPIC", "-o", str(lib), str(src)], check=True)
     native._reset_for_tests()
     try:
-        with pytest.raises(native.NativeUnavailable, match="interface 2, 1 expected"):
+        with pytest.raises(native.NativeUnavailable, match="interface 1, 2 expected"):
             native.load(lib)
     finally:
         native._reset_for_tests()
@@ -577,3 +577,48 @@ def test_native_invalid_file_refused(tmp_path, native_kernel):
     finally:
         native._reset_for_tests()
         native.load(native_kernel)
+
+
+# ─── Ostromoukhov version 2: exact extremes (output forced, diffusion state unchanged) ─
+
+def _adverse_extremes() -> np.ndarray:
+    """Pure white and black next to near-extreme values: version 1 turned some 0 into 1 and
+    65535 into 254 (note 193, consolidation of 2026-12-01)."""
+    h, w = 256, 768
+    img = np.zeros((h, w, 3), np.int64)
+    nw, nb = int(254.9 * 257), int(0.1 * 257)
+    img[:, :256] = 65535
+    img[::17, :256] = nw
+    img[:, 256:512] = (60000, 3000, 2500)
+    img[h // 2:, 256:512] = nb
+    img[:, 512:640] = 0
+    img[::19, 512:640] = nb
+    img[:, 640:] = (116 * 257 + ((np.arange(w)[None, 640:] - 640) * 8 * 257) // 128)[..., None]
+    img[200:, 640:700] = 65535                        # a neutral white patch inside the grey
+    return img.astype(np.uint16)
+
+
+def test_ostromoukhov_v1_altered_pure_white_and_black(q_for):
+    img = _adverse_extremes()
+    q_for("ostromoukhov")
+    v1 = run(quantize.OstromoukhovQuantizer(exact_extremes=False), img)
+    altered = ((img == 0) & (v1 != 0)) | ((img == 65535) & (v1 != 255))
+    assert altered.sum() > 100                        # why version 2 exists
+
+
+def test_ostromoukhov_v2_keeps_exact_extremes_and_nothing_else_changes(q_for):
+    img = _adverse_extremes()
+    v2 = run(q_for("ostromoukhov"), img, IRREGULAR)
+    v1 = run(quantize.OstromoukhovQuantizer(exact_extremes=False), img, IRREGULAR)
+    assert ((v2 == 0) | (img != 0)).all() and ((v2 == 255) | (img != 65535)).all()
+    extreme = (img == 0) | (img == 65535)
+    assert np.array_equal(v2[~extreme], v1[~extreme])          # diffusion state unchanged
+    changed = v2 != v1
+    assert (changed <= extreme).all() and np.abs(v2.astype(int) - v1)[changed].max() == 1
+    neutral_in = (img[..., 0] == img[..., 1]) & (img[..., 1] == img[..., 2])
+    assert ((v2[..., 0] == v2[..., 1]) & (v2[..., 1] == v2[..., 2]))[neutral_in].all()
+    assert np.array_equal(v2, run(q_for("ostromoukhov"), img))   # any band layout
+
+
+def test_ostromoukhov_algorithm_identifiers():
+    assert quantize.OstromoukhovQuantizer.algorithm.endswith("exact-extremes/2")

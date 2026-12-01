@@ -43,6 +43,16 @@
  * the case in a fully neutral image, the lock changes nothing: the output is the
  * prototype's, byte for byte, for fully neutral and for fully chromatic images.
  *
+ * Exact extremes (exact_extremes = 1, freeglaz addition, not in the prototype): an input sample of
+ * exactly 0 or 65535 is output as 0 or 255. Without it, a pure white or black sample next to another
+ * value could receive more than half a level of error and come out as 254 or 1. Only the OUTPUT
+ * byte is forced: the error passed to the neighbours stays the prototype's (u - q with the
+ * prototype's q). So the diffusion state, and every other output, are exactly those without this
+ * option; the one-level correction the prototype would have made on that sample is given up, not
+ * redistributed. Kept as is, it is the choice of note 193 (variant (d)): forcing and passing on the
+ * whole received error carried it through saturated flats to their exits, dropping it all changed
+ * the diffusion far around the extremes.
+ *
  * State: two rows of (w + 2) * 3 doubles, kept by the caller from one band to the next
  * (row y lives at index y % 2). The serpentine direction depends on the ABSOLUTE row y, so
  * the output does not depend on how the image is cut into bands.
@@ -64,7 +74,7 @@
 
 #pragma STDC FP_CONTRACT OFF
 
-#define FGQ_ABI 1
+#define FGQ_ABI 2
 
 static const unsigned short OSTRO[128][3] = {
     {13, 0, 5}, {13, 0, 5}, {21, 0, 10}, {7, 0, 4}, {8, 0, 5}, {47, 3, 28},
@@ -103,7 +113,8 @@ static double clamp255(double v) { return v < 0.0 ? 0.0 : (v > 255.0 ? 255.0 : v
  * zero at the start of a job, then kept unchanged between consecutive bands.
  * Returns 0, or -1 on invalid arguments (nothing written). */
 FGQ_EXPORT int fgq_ostromoukhov_band(const uint16_t *in, uint8_t *out, int h, int w,
-                                     long long y0, double *err, int neutral_lock)
+                                     long long y0, double *err, int neutral_lock,
+                                     int exact_extremes)
 {
     if (!in || !out || !err || h < 0 || w < 1 || y0 < 0)
         return -1;
@@ -135,8 +146,13 @@ FGQ_EXPORT int fgq_ostromoukhov_band(const uint16_t *in, uint8_t *out, int h, in
             for (int c = 0; c < 3; c++) {
                 double u = p[c] / 257.0 + e[c];
                 double q = clamp255(floor(u + 0.5));
-                o[c] = (uint8_t)q;
                 double ev = u - q;
+                if (exact_extremes && p[c] == 0)
+                    o[c] = 0;
+                else if (exact_extremes && p[c] == 65535)
+                    o[c] = 255;
+                else
+                    o[c] = (uint8_t)q;
                 e[c] = 0.0;
                 double fv = p[c] / 257.0;
                 int idx = (int)floor((fv - floor(fv)) * 256.0);

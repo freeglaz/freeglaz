@@ -33,7 +33,7 @@ from typing import Optional
 
 from .build import library_name
 
-ABI_VERSION = 1
+ABI_VERSION = 2
 HERE = Path(__file__).resolve().parent
 
 
@@ -83,7 +83,7 @@ def load(path: Optional[Path] = None) -> ctypes.CDLL:
             lib.fgq_ostromoukhov_band.restype = ctypes.c_int
             lib.fgq_ostromoukhov_band.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
                                                   ctypes.c_int, ctypes.c_longlong, ctypes.c_void_p,
-                                                  ctypes.c_int]
+                                                  ctypes.c_int, ctypes.c_int]
         except NativeUnavailable:
             raise
         except (OSError, AttributeError) as e:

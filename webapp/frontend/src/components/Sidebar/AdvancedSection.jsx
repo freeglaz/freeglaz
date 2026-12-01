@@ -3,6 +3,7 @@ import { ChevronRight, Crosshair, RotateCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
+import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
 
 function Row({ label, children }) {
   return (
@@ -163,6 +164,24 @@ export default function AdvancedSection({
                       { value: 'PCL3GUI', label: t('print.advanced_pdl_pcl3gui') },
                     ]}/>
           </Row>
+          {value.pdl === 'PCL3GUI' && (
+            // Label above the choice: the method names are too long to share one line with it.
+            <div className="py-1.5">
+              <div className="text-sm2 text-text-strong font-normal pb-1">
+                {t('print.advanced_quantization')}
+              </div>
+              <div className="flex justify-end">
+                <Select value={value.quantization || DEFAULT_QUANTIZATION}
+                        onChange={(v) => upd({ quantization: v })}
+                        options={QUANTIZATION_METHODS.map((m) => ({
+                          value: m, label: t(`print.advanced_quantization_${m}`),
+                        }))}/>
+              </div>
+              <p className="text-xs text-text-faint pt-1">
+                {t(`print.advanced_quantization_${value.quantization || DEFAULT_QUANTIZATION}_hint`)}
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

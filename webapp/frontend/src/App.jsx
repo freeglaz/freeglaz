@@ -29,6 +29,7 @@ import { deriveUIState, isWorkerActive, UIState } from './lib/state-machine.js';
 import { postPrint, postPrintCancel, wakeZ9, disableDemo } from './api/client.js';
 import { uiGEToBackend } from './api/mappings.js';
 import { rollCenterX, isCenteredX, horizontalLocked } from './lib/placement.js';
+import { backendQuantization, DEFAULT_QUANTIZATION } from './lib/quantization.js';
 
 const DEFAULT_PARAMS = { gloss: 'image', quality: 'HIGH', copies: 1 };
 // `positionX` / `positionY` are **absolute positions in mm from the
@@ -51,6 +52,10 @@ const DEFAULT_ADVANCED = {
   // Page description language: PDF (default) or PCL3GUI (experimental raster path,
   // Z9 base model on sheets). Back to PDF on every launch.
   pdl: 'PDF',
+  // 16 -> 8-bit reduction of the PCL3GUI path: 'round' (default, historical behaviour),
+  // 'bluenoise', 'ostromoukhov' or 'bluenoise_tri'. Back to 'round' on every launch;
+  // never sent with the PDF path, which keeps 16 bits.
+  quantization: DEFAULT_QUANTIZATION,
 };
 
 /** Auto center (mm) — null if paper / image dims unavailable. */
@@ -89,6 +94,7 @@ function toBackendParams(params, advanced, autoX, autoY) {
     drytime:        advanced.dryTime === 'Étendu' ? 'EXTENDED' : 'NORMAL',
     rendermode:     advanced.renderMode === 'Niveaux de gris' ? 'GRAYSCALE' : 'COLOR',
     pdl:            advanced.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF',
+    quantization:   backendQuantization(advanced),
   };
 }
 

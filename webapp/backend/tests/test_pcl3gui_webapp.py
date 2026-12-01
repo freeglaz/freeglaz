@@ -147,6 +147,28 @@ def test_preview_pcl3gui_max_detail_on(monkeypatch, tmp_path, ppi, status, needl
     assert data["pcl3gui"]["declared_rendering_ppi"] == 1200
 
 
+def test_preview_pcl3gui_cost_is_information(monkeypatch, tmp_path):
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"})
+    c = data["pcl3gui"]["cost"]
+    assert c["pixels"] == 300 * 250 and c["raster_bytes"] == 300 * 250 * 3
+    assert c["notes"] == [] and c["disk_free_bytes"] > 0
+    assert not any("disk" in w for w in data["warnings"])
+
+
+@pytest.mark.parametrize("free,blocked,warned", [
+    (10**12, False, False),
+    (100_000_000, False, True),     # the job needs ~67 MB (margin + PRN): more than half
+    (1_000_000, True, False),
+])
+def test_preview_pcl3gui_disk_space(monkeypatch, tmp_path, free, blocked, warned):
+    from webapp.backend.services import print_worker
+    monkeypatch.setattr(print_worker, "_free_bytes", lambda _p: free)
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"})
+    assert data["can_print"] is (not blocked)
+    assert any("Not enough free space" in m for m in data["blocking_issues"]) is blocked
+    assert any("more than half" in w for w in data["warnings"]) is warned
+
+
 def test_preview_pcl3gui_anisotropic_is_refused(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     from webapp.backend.main import app

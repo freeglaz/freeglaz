@@ -162,7 +162,7 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                   "requested": {"quality": params.quality, "max_detail": params.max_detail,
                                 "extra_passes": getattr(params, "extra_passes", "OFF")},
                   "qualification": None, "same_media": None,
-                  "declared_rendering_ppi": None}
+                  "declared_rendering_ppi": None, "cost": None}
     if family != printer_model.FAMILY_Z9:
         blocking.append("PCL3GUI is validated on the Z9 (base model) only")
     if geometry is None:
@@ -191,6 +191,12 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                 blocking += pcl3gui.quantization_issues(job, ri)
                 ppi, _ = pcl3gui.raster_resolution(ri)
                 if ppi is not None and not r_issues:
+                    cost = pcl3gui.job_cost(ri, params.orientation, params.quantization)
+                    blocking_disk, warning_disk, free = _disk_check(cost["temp_disk_bytes"])
+                    blocking += blocking_disk
+                    warnings += warning_disk
+                    info["cost"] = {**cost, "disk_free_bytes": free,
+                                    "notes": pcl3gui.cost_notes(cost)}
                     run, notice = pcl3gui.qualification_notice(job, family, ppi)
                     info.update(
                         status="qualified" if run is not None else "not_qualified",
@@ -212,6 +218,35 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
             info["status"] = "incompatible"
     warnings.insert(0, notice)
     return blocking, warnings, info
+
+
+def _free_bytes(path: Path) -> Optional[int]:
+    """Free space of the file system holding ``path`` (or its nearest existing parent)."""
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return shutil.disk_usage(p).free
+    except OSError:
+        return None
+
+
+def _disk_check(need: int) -> tuple[list[str], list[str], Optional[int]]:
+    """A job needing more than the free space of the working storage is refused (it could
+    not be written); more than half of it gets a warning; a large job alone gets neither."""
+    from lib.z9_client import pcl3gui
+    from webapp.backend.services import work_storage
+    root = work_storage.root()
+    free = _free_bytes(root)
+    if free is None:
+        return [], [], None
+    if need > free:
+        return [f"Not enough free space in {root}: {free / 1e9:.2f} GB free, about "
+                f"{need / 1e9:.2f} GB needed for this PCL3GUI job"], [], free
+    if need > pcl3gui.WARN_DISK_FRACTION * free:
+        return [], [f"This PCL3GUI job needs about {need / 1e9:.2f} GB of temporary disk "
+                    f"space, more than half of the {free / 1e9:.2f} GB free in {root}"], free
+    return [], [], free
 
 
 def _stage_progress(stage: str, data: dict, default: int) -> int:

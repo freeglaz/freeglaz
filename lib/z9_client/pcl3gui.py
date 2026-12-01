@@ -91,6 +91,25 @@ ROTATE_BAND_BYTES = 16 * 1024 * 1024
 # noise (measured 2.84-3.01 B/px, note 183); 3.1 B/px plus the row headers leaves room.
 EST_BYTES_PER_PIXEL = 3.1
 DISK_MARGIN_BYTES = 64 * 1024 * 1024
+# Throughput of the chain, for the time estimates shown before printing. Measured with
+# this code on the development machine (x86-64, 2026-12-01, 28.8 Mpx photo-like image,
+# freeglaz note 195): encoding 15 Mpx/s (notes 183-184 measured 10-11 Mpx/s; the slower
+# figure is kept), decoding check 6.4 Mpx/s, rotation through the temporary raster about
+# 300 Mpx/s, and per 16 -> 8-bit method below (8-bit sources skip it). Estimates only.
+EST_ENCODE_MPX_S = 10.0
+EST_VERIFY_MPX_S = 6.4
+EST_ROTATE_MPX_S = 300.0
+EST_QUANT_MPX_S = {"round": 1000.0, "bluenoise": 390.0, "ostromoukhov": 58.0,
+                   "bluenoise_tri": 98.0}
+# Ingestion rate of the Z9 observed on a PDF job (``printing.send_raw``); the rate of a
+# large PCL3GUI job has not been measured. Used only for an upper bound of the send time.
+EST_SEND_BYTES_S = 6.9e6
+# Informative thresholds (accepted on 2026-12-01, note 195 §6): a preparation
+# longer than 2 minutes, a PRN that may exceed 1 GB (its sending cannot be cancelled once
+# started). Above half of the free disk space, a warning; beyond it, a refusal.
+INFO_PREPARE_S = 120.0
+INFO_PRN_BYTES = 1_000_000_000
+WARN_DISK_FRACTION = 0.5
 PROGRESS_INTERVAL_S = 0.5
 
 assert array("I").itemsize == 4
@@ -817,6 +836,46 @@ def disk_need(width: int, height: int, orientation: int) -> int:
     if orientation:
         need += width * height * 3
     return need
+
+
+def job_cost(info: RasterInfo, orientation: int, quantization: str) -> dict:
+    """What a job costs before it is built: sizes and estimated times (``EST_*``).
+
+    ``raster_bytes`` is the 8-bit raster uncompressed; ``prn_max_bytes`` an upper bound of
+    the PRN (method 12 stays near 3 bytes per pixel on photographs and noise, far less on
+    smooth or repeated content), never a likely size: the real size is known once built
+    (``BuildInfo.size``). ``send_max_s`` follows from that bound at the rate observed on a
+    PDF job.
+    """
+    W, H = info.width, info.height
+    px = W * H
+    mpx = px / 1e6
+    quant_s = 0.0
+    if info.bits == 16:
+        quant_s = mpx / EST_QUANT_MPX_S.get(quantization, min(EST_QUANT_MPX_S.values()))
+    prepare_s = (quant_s + mpx / EST_ENCODE_MPX_S + mpx / EST_VERIFY_MPX_S
+                 + (mpx / EST_ROTATE_MPX_S if orientation else 0.0))
+    prn_max = estimate_prn_bytes(W, H)
+    return {
+        "pixels": px,
+        "source_bytes": px * info.samples * info.bits // 8,
+        "raster_bytes": px * 3,
+        "prn_max_bytes": prn_max,
+        "temp_disk_bytes": disk_need(W, H, orientation),
+        "prepare_s": round(prepare_s, 1),
+        "send_max_s": round(prn_max / EST_SEND_BYTES_S),
+    }
+
+
+def cost_notes(cost: dict) -> list:
+    """Informative notes on a job's cost (never errors): ``long_preparation`` above
+    INFO_PREPARE_S, ``long_transmission`` when the PRN may exceed INFO_PRN_BYTES."""
+    notes = []
+    if cost["prepare_s"] > INFO_PREPARE_S:
+        notes.append("long_preparation")
+    if cost["prn_max_bytes"] > INFO_PRN_BYTES:
+        notes.append("long_transmission")
+    return notes
 
 
 # --------------------------------------------------------------------------- build

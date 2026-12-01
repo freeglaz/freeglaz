@@ -237,3 +237,46 @@ def test_max_detail_on_is_built_at_any_resolution(tmp_path, ppi):
     assert b"@PJL SET MAXDETAIL = ON\n" in b.header
     assert b"EXTRAPASSES" not in b.header
     pcl3gui.verify_prn(b)
+
+
+# ─── cost of a job (C4) ───────────────────────────────────────────────────
+
+def _info(w, h, bits=8, samples=3) -> RasterInfo:
+    return RasterInfo(width=w, height=h, bits=bits, samples=samples, photometric=2,
+                      compression=1, xppi=600, yppi=600, unit=2)
+
+
+def test_job_cost_sizes_are_bounds_and_volumes():
+    c = pcl3gui.job_cost(_info(6000, 4000, bits=16), 0, "round")
+    assert c["pixels"] == 24_000_000
+    assert c["source_bytes"] == 24_000_000 * 6
+    assert c["raster_bytes"] == 24_000_000 * 3
+    assert c["prn_max_bytes"] == pcl3gui.estimate_prn_bytes(6000, 4000) > c["raster_bytes"]
+    assert c["temp_disk_bytes"] == pcl3gui.disk_need(6000, 4000, 0)
+    assert c["send_max_s"] == round(c["prn_max_bytes"] / pcl3gui.EST_SEND_BYTES_S)
+
+
+def test_job_cost_time_follows_the_quantiser_and_the_depth():
+    i16 = _info(60000, 40000, bits=16)      # 2400 Mpx: the methods' differences show
+    t = {m: pcl3gui.job_cost(i16, 0, m)["prepare_s"]
+         for m in ("round", "bluenoise", "bluenoise_tri", "ostromoukhov")}
+    assert t["round"] < t["bluenoise"] < t["bluenoise_tri"] < t["ostromoukhov"]
+    # an 8-bit source is not quantised: the method does not matter
+    i8 = _info(60000, 40000, bits=8)
+    assert pcl3gui.job_cost(i8, 0, "ostromoukhov")["prepare_s"] == \
+        pcl3gui.job_cost(i8, 0, "round")["prepare_s"] < t["round"]
+    # a rotation adds the pass through the temporary raster
+    assert pcl3gui.job_cost(i8, 90, "round")["prepare_s"] > pcl3gui.job_cost(i8, 0, "round")["prepare_s"]
+    assert pcl3gui.job_cost(i8, 90, "round")["temp_disk_bytes"] > pcl3gui.job_cost(i8, 0, "round")["temp_disk_bytes"]
+
+
+@pytest.mark.parametrize("w_mm,h_mm,ppi,notes", [
+    (200, 300, 1200, []),                                         # 20 x 30 cm at 1200: 134 Mpx
+    (610, 600, 600, []),                                          # 204 Mpx, PRN <= 0.63 GB
+    (610, 1000, 600, ["long_transmission"]),                      # 340 Mpx, PRN <= 1.05 GB
+    (420, 594, 1200, ["long_preparation", "long_transmission"]),  # A2 at 1200: 557 Mpx
+    (1000, 1500, 600, ["long_preparation", "long_transmission"]), # 100 x 150 cm at 600
+])
+def test_cost_notes_depend_on_the_job_not_the_resolution(w_mm, h_mm, ppi, notes):
+    w, h = round(w_mm / 25.4 * ppi), round(h_mm / 25.4 * ppi)
+    assert pcl3gui.cost_notes(pcl3gui.job_cost(_info(w, h), 0, "round")) == notes

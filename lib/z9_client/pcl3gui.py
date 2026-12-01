@@ -1303,3 +1303,92 @@ def verify_prn(build: BuildInfo, *, on_progress: Optional[ProgressFn] = None, ca
     if problems:
         raise Z9PrintError("PCL3GUI check failed, nothing was sent: " + "; ".join(problems))
     return {"rows": info["rows"], "width": info["width"], "sha256": build.raster_sha256}
+
+
+# --------------------------------------------------------------------------- self-test
+
+# The three combinations a Z9 printed on 2026-12-01 beside 600 ppi without Max Detail
+# (freeglaz note 194 §11: E1a, E1b, E1c), as (raster ppi, Max Detail).
+SELFTEST_COMBINATIONS = ((300, "OFF"), (600, "ON"), (1200, "ON"))
+SELFTEST_IDENT = dict(username="freeglaz-selftest", timestamp="20261201000000",
+                      job_uuid="00000000-0000-4187-8000-000000000187",
+                      job_name="selftest PCL3GUI (1 page) - freeglaz")
+
+
+def selftest_image() -> np.ndarray:
+    """48 x 64 16-bit RGB, integer arithmetic only: chromatic texture, flat runs, a ramp."""
+    y, x = np.mgrid[0:48, 0:64].astype(np.int64)
+    img = np.stack([(x * 1237 + y * 311) % 65536, (x * 733 + y * 1601) % 65536,
+                    (x * 97 + y * 2017 + 12345) % 65536], -1)
+    img[16:24] = 51400                     # a flat band: repeated rows and seed copies
+    img[30:34, 8:40] = (x[30:34, 8:40] * 1000)[..., None]
+    return img.astype(np.uint16)
+
+
+# SHA-256 of each self-test PRN (selftest_image, SELFTEST_IDENT, rounding, offsets 10 mm).
+# Encoding and rounding are integer operations: the bytes are the same on every platform.
+SELFTEST_PRN_SHA256 = {
+    300: "8365c8b4f06e061b43c7eacd89cbe7da6148043fa0095a60882981429f894b38",
+    600: "57bf5a482c9ba83335a1a92829b23fd78898695b642485db6a89f3aeb723b435",
+    1200: "55c06dc59f8a6fc5c50e7a22dca7bb99a11dd22691465029761e8b3f38c83e0f",
+}
+
+
+def selftest(work_dir=None) -> dict:
+    """Build, decode and check one small PRN per combination of SELFTEST_COMBINATIONS.
+
+    Offline, a few milliseconds, files in a temporary folder (``work_dir`` if given). For
+    each: the PJL header (PRINTQUALITY HIGH, the MAXDETAIL asked, neither RESOLUTION nor
+    EXTRAPASSES), the raster configuration (CRD = ESC&u = the resolution, one ESC&u), the
+    decoded raster against the rounded source (computed apart from the encoder), and the
+    PRN bytes against SELFTEST_PRN_SHA256. Used by the packaging checks.
+    """
+    import tempfile
+
+    import tifffile
+
+    from .printing import PrintJob, pjl_geometry
+
+    img = selftest_image()
+    h, w = img.shape[:2]
+    want_rows = hashlib.sha256(quantize.round16(img).tobytes()).hexdigest()
+    combos = {}
+    with tempfile.TemporaryDirectory(prefix="fg-raster-selftest-", dir=work_dir) as d:
+        for ppi, md in SELFTEST_COMBINATIONS:
+            tif = Path(d) / f"selftest_{ppi}.tif"
+            tifffile.imwrite(tif, img, photometric="rgb", resolution=(ppi, ppi),
+                             resolutionunit="INCH", metadata=None)
+            job = PrintJob(tiff_path=tif, paper_id="0" * 32, media_source="MANUALFEED",
+                           sheet_w_mm=210.0, sheet_h_mm=297.0, image_w_mm=w / ppi * 25.4,
+                           image_h_mm=h / ppi * 25.4, offset_x_mm=10.0, offset_y_mm=10.0,
+                           gloss="OFF", quality="HIGH", rendermode="COLOR", max_detail=md,
+                           drytime="NORMAL", cutter="ON", copies=1, pdl="PCL3GUI")
+            entry = {"ppi": ppi, "quality": "HIGH", "max_detail": md, "ok": False, "checks": {},
+                     "error": ""}
+            try:
+                b = build_prn(job, Path(d) / f"selftest_{ppi}.prn", pjl_geometry(job),
+                              check_disk=False, **SELFTEST_IDENT)
+                verify_prn(b)
+                rows = []
+                info = decode_prn(b.prn_path, rows.append)
+                data = b.prn_path.read_bytes()
+                head = b.header.decode("utf-8")
+                sha = hashlib.sha256(data).hexdigest()
+                entry.update(prn_sha256=sha, prn_bytes=b.size)
+                entry["checks"] = {
+                    "header": ("@PJL SET PRINTQUALITY = HIGH\n" in head
+                               and f"@PJL SET MAXDETAIL = {md}\n" in head
+                               and "RESOLUTION" not in head and "EXTRAPASSES" not in head
+                               and head.endswith("@PJL ENTER LANGUAGE=PCL3GUI\n")),
+                    "raster_configuration": (info["crd"] == crd(ppi) and info["unit"] == ppi
+                                             and data.count(b"\x1b&u") == 1),
+                    "decoded_raster": ((info["width"], info["rows"]) == (w, h)
+                                       and hashlib.sha256(b"".join(rows)).hexdigest() == want_rows),
+                    "prn_bytes": sha == SELFTEST_PRN_SHA256.get(ppi),
+                }
+                entry["ok"] = all(entry["checks"].values())
+            except Exception as e:  # noqa: BLE001 — reported, the check fails
+                entry["error"] = f"{type(e).__name__}: {e}"
+            combos[str(ppi)] = entry
+    return {"ok": all(c["ok"] for c in combos.values()), "combinations": combos,
+            "image": f"{w} x {h}, 16-bit, rounding", "reference": "freeglaz note 194 §11 (E1)"}

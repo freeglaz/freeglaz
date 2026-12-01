@@ -379,3 +379,41 @@ def test_unitless_300_ppi_on_both_paths(monkeypatch, tmp_path):
     assert pdf["can_print"] is True
     assert raster["can_print"] is False and raster["pcl3gui"]["status"] == "incompatible"
     assert any("no physical resolution unit" in m for m in raster["blocking_issues"])
+
+
+# ─── self-test of the raster path, run by the packaging checks ────────────
+
+def test_selftest_gives_the_recorded_bytes():
+    r = pcl3gui.selftest()
+    assert r["ok"] is True and set(r["combinations"]) == {"300", "600", "1200"}
+    for ppi, md in pcl3gui.SELFTEST_COMBINATIONS:
+        c = r["combinations"][str(ppi)]
+        assert (c["ppi"], c["max_detail"], c["error"]) == (ppi, md, "")
+        assert all(c["checks"].values()), c["checks"]
+        assert c["prn_sha256"] == pcl3gui.SELFTEST_PRN_SHA256[ppi]
+
+
+def test_selftest_detects_a_changed_stream(monkeypatch):
+    monkeypatch.setitem(pcl3gui.SELFTEST_PRN_SHA256, 600, "0" * 64)
+    r = pcl3gui.selftest()
+    assert r["ok"] is False
+    assert r["combinations"]["600"]["checks"]["prn_bytes"] is False
+    assert r["combinations"]["300"]["ok"] and r["combinations"]["1200"]["ok"]
+
+
+def test_selftest_reports_an_error_instead_of_raising(monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("encoder broken")
+    monkeypatch.setattr(pcl3gui, "encode_row", broken)
+    r = pcl3gui.selftest()
+    assert r["ok"] is False and all("encoder broken" in c["error"] for c in r["combinations"].values())
+
+
+def test_selftest_route(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from webapp.backend.main import app
+    monkeypatch.setenv("FREEGLAZ_WORK_DIR", str(tmp_path / "work"))
+    r = TestClient(app).get("/api/print/raster-selftest")
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert {k: v["prn_sha256"] for k, v in r.json()["combinations"].items()} == \
+        {str(k): v for k, v in pcl3gui.SELFTEST_PRN_SHA256.items()}

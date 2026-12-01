@@ -134,6 +134,7 @@ export default function Pcl3guiPanel({ info, advanced }) {
                 ? t('print.pcl3gui_d_observed_value', {
                   mode: run.recorded_mode, passes: run.passes, printer: run.printer,
                   firmware: run.firmware, media: run.media, date: run.date, ref: run.reference,
+                  source: t(`print.pcl3gui_source_${run.media_source}`, { defaultValue: run.media_source }),
                 })
                 : t('print.pcl3gui_d_observed_none')}
             </Detail>

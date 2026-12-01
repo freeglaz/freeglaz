@@ -176,7 +176,7 @@ Z9 = printer_model.FAMILY_Z9
     (1200, "ON", "note 194 §11 (E1c)"),
 ])
 def test_the_four_qualified_combinations(ppi, md, ref):
-    run = pcl3gui.qualification(Z9, ppi, "HIGH", md)
+    run = pcl3gui.qualification(Z9, ppi, "HIGH", md, media_source="MANUALFEED")
     assert run is not None and run.reference == ref
     assert run.printer == "HP DesignJet Z9 24in" and run.firmware == "JGR9_09_26_06.1"
     assert run.media == "Canson Photolustre RC" and run.media_source == "MANUALFEED"
@@ -194,12 +194,27 @@ def test_the_four_qualified_combinations(ppi, md, ref):
     (None, 600, "HIGH", "OFF", "OFF"),
 ])
 def test_neighbours_are_not_qualified(family, ppi, quality, md, ep):
-    assert pcl3gui.qualification(family, ppi, quality, md, ep) is None
+    assert pcl3gui.qualification(family, ppi, quality, md, ep, media_source="MANUALFEED") is None
 
 
-def _job(quality="HIGH", md="OFF", ep="OFF"):
+@pytest.mark.parametrize("ppi,md", [(600, "OFF"), (600, "ON"), (300, "OFF"), (1200, "ON")])
+def test_a_roll_job_is_never_announced_as_printed(ppi, md):
+    """The four combinations were printed on the manual feed: on the roll, whose page, cut and
+    transport differ, the same selectors are not qualified (lot 186, note 196)."""
+    assert pcl3gui.qualification(Z9, ppi, "HIGH", md, media_source="MANUALFEED") is not None
+    assert pcl3gui.qualification(Z9, ppi, "HIGH", md, media_source="ROLL") is None
+    run, msg = pcl3gui.qualification_notice(_job(md=md, source="ROLL"), Z9, ppi)
+    assert run is None and "already printed" not in msg and "not qualified" in msg
+
+
+def test_the_paper_source_has_no_default():
+    with pytest.raises(TypeError):
+        pcl3gui.qualification(Z9, 600, "HIGH", "OFF")
+
+
+def _job(quality="HIGH", md="OFF", ep="OFF", source="MANUALFEED"):
     from types import SimpleNamespace
-    return SimpleNamespace(quality=quality, max_detail=md, extra_passes=ep)
+    return SimpleNamespace(quality=quality, max_detail=md, extra_passes=ep, media_source=source)
 
 
 def test_notice_qualified_names_the_run():
@@ -421,7 +436,7 @@ def test_selftest_route(monkeypatch, tmp_path):
 
 
 def test_same_paper_by_name_not_by_key():
-    run = pcl3gui.qualification(Z9, 300, "HIGH", "OFF")
+    run = pcl3gui.qualification(Z9, 300, "HIGH", "OFF", media_source="MANUALFEED")
     assert not hasattr(run, "media_id")
     assert pcl3gui.same_paper(run, "Canson Photolustre RC")
     assert pcl3gui.same_paper(run, "  canson photolustre rc ")

@@ -754,8 +754,10 @@ def raster_issues(job, info: RasterInfo) -> list:
 class QualifiedRun:
     """A combination printed on a real printer, and what the printer recorded for it.
 
-    The key is (family, ppi, quality, max_detail, extra_passes), in PJL values. The rest is
-    the exact provenance. A combination qualified on one paper is reasonably reused on the
+    The key is (family, ppi, quality, max_detail, extra_passes, media_source), in PJL
+    values: a combination printed on the manual feed is not printed on the roll, whose
+    page, cut and transport differ (lot 186, freeglaz note 196). The rest is the exact
+    provenance. A combination qualified on one paper is reasonably reused on the
     others of the same printer model (lot 186, category 1); it is not a print on each of
     them, and the interface says on which paper it was printed. The paper is named, not
     identified by its key: a custom paper's key belongs to one printer (``same_paper``).
@@ -770,7 +772,7 @@ class QualifiedRun:
     printer: str
     firmware: str
     media: str
-    media_source: str
+    media_source: str      # PJL MEDIASOURCE: part of the key
     gloss: str
     image: str
     date: str
@@ -809,11 +811,14 @@ def job_extra_passes(job) -> str:
 
 
 def qualification(family: Optional[str], ppi: int, quality: str, max_detail: str,
-                  extra_passes: str = "OFF") -> Optional[QualifiedRun]:
-    """The run that qualifies this combination, or None (generable, not qualified)."""
-    key = (family, ppi, quality, max_detail, extra_passes)
+                  extra_passes: str = "OFF", *, media_source: str) -> Optional[QualifiedRun]:
+    """The run that qualifies this combination on this paper source (PJL MEDIASOURCE), or
+    None (generable, not qualified). The source has no default: a roll job must never be
+    announced as printed because a sheet was."""
+    key = (family, ppi, quality, max_detail, extra_passes, media_source)
     for run in QUALIFIED_RUNS:
-        if (run.family, run.ppi, run.quality, run.max_detail, run.extra_passes) == key:
+        if (run.family, run.ppi, run.quality, run.max_detail, run.extra_passes,
+                run.media_source) == key:
             return run
     return None
 
@@ -888,7 +893,8 @@ def qualification_notice(job, family: Optional[str], ppi: int, *,
     rendering and say when the requested mode is not one the printer lists.
     """
     ep = job_extra_passes(job)
-    run = qualification(family, ppi, job.quality, job.max_detail, ep)
+    run = qualification(family, ppi, job.quality, job.max_detail, ep,
+                        media_source=job.media_source)
     head = f"PCL3GUI (experimental, sheets only): raster sent at {ppi} ppi, not resampled"
     if run is not None:
         return run, (f"{head}; combination already printed ({run.printer}, {run.media}, "

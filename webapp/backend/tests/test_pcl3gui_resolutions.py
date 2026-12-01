@@ -338,3 +338,44 @@ def test_fast_and_extra_passes_build_and_verify(tmp_path):
 def test_notice_for_fast_and_extra_passes(quality, ep, needle):
     run, msg = pcl3gui.qualification_notice(_job(quality=quality, ep=ep), Z9, 600)
     assert run is None and needle in msg
+
+
+# ─── no physical unit (ResolutionUnit 1), whatever the value ──────────────
+
+@pytest.mark.parametrize("ppi", [72, 300, 600, 1200])
+def test_unitless_resolution_never_becomes_a_physical_one(tmp_path, ppi):
+    """PCL3GUI never infers a unit from the number: without ResolutionUnit inch or cm,
+    the print size is undefined and the raster is refused, even at a familiar value."""
+    tif = write_tiff(tmp_path / "u.tif", golden_image(), ppi=ppi, unit="NONE")
+    with pcl3gui.TiffRaster(tif) as r:
+        assert r.info.unit == 1 and r.info.xppi is None and r.info.yppi is None
+        resolved, issues = pcl3gui.raster_resolution(r.info)
+        assert resolved is None
+        assert issues == ["the TIFF has no physical resolution unit: its print size is undefined"]
+        assert pcl3gui.raster_issues(job_at(tif, ppi), r.info) == issues
+    with pytest.raises(Z9GeometryError, match="no physical resolution unit"):
+        build(job_at(tif, ppi), tmp_path / "u.prn")
+
+
+def test_unitless_300_ppi_on_both_paths(monkeypatch, tmp_path):
+    """The PDF path keeps its historical reading of a unit-less value as inches (not
+    changed by lot 187); the PCL3GUI path refuses the same file, with the reason."""
+    from webapp.backend.tests.test_pcl3gui_webapp import _fake_z9
+    from fastapi.testclient import TestClient
+    from webapp.backend.main import app
+    from webapp.backend.routes.status import get_z9
+    from webapp.backend.services import file_storage
+    monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
+    fid, d = file_storage.new_storage()
+    write_tiff(d / "source.tif", golden_image(), ppi=300, unit="NONE")
+    app.state.capabilities_cache, app.state.printmodes_cache, app.state.paper_icc_cache = {}, {}, {}
+    app.dependency_overrides[get_z9] = lambda: _fake_z9()
+    try:
+        c = TestClient(app)
+        pdf = c.post("/api/print/preview", json={"file_id": fid, "params": {}}).json()
+        raster = c.post("/api/print/preview", json={"file_id": fid, "params": {"pdl": "PCL3GUI"}}).json()
+    finally:
+        app.dependency_overrides.clear()
+    assert pdf["can_print"] is True
+    assert raster["can_print"] is False and raster["pcl3gui"]["status"] == "incompatible"
+    assert any("no physical resolution unit" in m for m in raster["blocking_issues"])

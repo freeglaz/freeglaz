@@ -80,3 +80,7 @@ out/
 
 # Backups locaux (jamais en VCS)
 *.bak
+
+# Native quantisation kernel, built by lib/z9_client/native/build.py (never committed)
+lib/z9_client/native/libfgquant.*
+lib/z9_client/native/fgquant.dll

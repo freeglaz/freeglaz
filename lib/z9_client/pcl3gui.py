@@ -35,9 +35,11 @@ produced by HP software. No HP code, binary or library is used or required. The 
 header reproduces the form physically validated on a Z9 (freeglaz notes 181-182).
 
 Pixels are never colour-converted: 8-bit samples go as they are, 16-bit samples are
-quantised explicitly to 8 bits (``R8 = (R16 + 128) // 257``, round to nearest), grey is
-replicated to R = G = B. The raster is declared DEVICECALIBRATED, like the PDF path's
-values interpreted in the loaded paper's resident profile.
+reduced to 8 bits once, by the quantisation method chosen for the job (``quantize.py``:
+rounding to nearest by default, ``R8 = (R16 + 128) // 257``, or blue noise, error
+diffusion, triangular blue noise), grey is replicated to R = G = B. The raster is declared
+DEVICECALIBRATED, like the PDF path's values interpreted in the loaded paper's resident
+profile.
 """
 from __future__ import annotations
 
@@ -49,14 +51,14 @@ import shutil
 import sys
 import time
 from array import array
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 import numpy as np
 from tifffile import TiffFile
 
-from . import tiff_codecs
+from . import quantize, tiff_codecs
 from .exceptions import Z9GeometryError, Z9PrintCancelled, Z9PrintError
 
 RESOLUTION_PPI = 600
@@ -315,17 +317,56 @@ class TiffRaster:
 def quantize_rgb8(band: np.ndarray, bits: int) -> np.ndarray:
     """(rows, width, samples) 8/16-bit -> contiguous (rows, width, 3) uint8, no colour change.
 
-    16-bit samples round to the nearest 8-bit value: ``(v + 128) // 257``, computed in
-    32 bits so that ``v + 128`` cannot overflow (65535 -> 255, 128 -> 0, 129 -> 1). It is
-    the exact inverse of the PDF path's 8 -> 16-bit promotion (``v * 257``).
+    The default method (``quantize.ROUND``). 16-bit samples round to the nearest 8-bit
+    value: ``(v + 128) // 257``, computed in 32 bits so that ``v + 128`` cannot overflow
+    (65535 -> 255, 128 -> 0, 129 -> 1). It is the exact inverse of the PDF path's 8 -> 16-bit
+    promotion (``v * 257``). 8-bit samples pass unchanged.
     """
-    rgb = np.repeat(band[..., :1], 3, axis=2) if band.shape[2] == 1 else band[..., :3]
-    if bits == 16:
-        wide = rgb.astype(np.uint32)      # one 32-bit temporary, updated in place
-        wide += 128
-        wide //= 257
-        return wide.astype(np.uint8)
-    return np.ascontiguousarray(rgb, dtype=np.uint8)
+    return quantize.round16(band) if bits == 16 else quantize.passthrough8(band)
+
+
+def job_quantization(job) -> str:
+    """The quantisation method requested by ``job`` (the default for jobs without one)."""
+    return getattr(job, "quantization", None) or quantize.DEFAULT_METHOD
+
+
+def quantization_issues(job, info: RasterInfo) -> list:
+    """Reasons the requested quantisation cannot run (16-bit sources only; never substituted)."""
+    method = job_quantization(job)
+    if method not in quantize.METHODS:
+        return [f"unknown quantisation method '{method}'"]
+    if info.bits != 16:
+        return []
+    ok, reason = quantize.availability(method)
+    return [] if ok else [reason]
+
+
+class _Quantize:
+    """The per-job 16 -> 8-bit step: the chosen quantiser, or none for an 8-bit source."""
+
+    def __init__(self, job, info: RasterInfo):
+        self.requested = job_quantization(job)
+        self.bits = info.bits
+        self.q = quantize.make(self.requested) if info.bits == 16 else None
+        self.seconds = 0.0
+
+    def bytes_per_px(self) -> int:
+        return self.q.work_bytes_per_px if self.q is not None else 12
+
+    def __call__(self, band: np.ndarray, y0: int) -> np.ndarray:
+        t0 = time.perf_counter()
+        out = self.q(band, y0) if self.q is not None else quantize.passthrough8(band)
+        self.seconds += time.perf_counter() - t0
+        return out
+
+    def report(self, info: RasterInfo) -> dict:
+        r = {"source_bits": info.bits, "source_samples": info.samples, "requested": self.requested}
+        if self.q is None:
+            r.update(applied="none", note="8-bit source: values sent unchanged, no quantisation")
+        else:
+            r.update(applied=self.q.method, **self.q.describe())
+        r["seconds"] = round(self.seconds, 3)
+        return r
 
 
 # --------------------------------------------------------------------------- rows (rotation)
@@ -334,18 +375,24 @@ def oriented_size(width: int, height: int, orientation: int) -> tuple:
     return (height, width) if orientation in (90, 270) else (width, height)
 
 
-def _bands8(raster: TiffRaster, cancel) -> Iterator[tuple]:
-    """``(y0, rows)`` of quantised 8-bit RGB, in slices small enough to bound memory."""
-    rows_q = max(1, QUANT_BAND_BYTES // (12 * raster.info.width))
+def _bands8(raster: TiffRaster, cancel, quant: Optional[_Quantize] = None) -> Iterator[tuple]:
+    """``(y0, rows)`` of quantised 8-bit RGB, in slices small enough to bound memory.
+
+    Consecutive, top to bottom, with absolute row numbers: the quantiser sees the source
+    in order, whatever its strip or tile layout.
+    """
+    if quant is None:
+        quant = _Quantize(None, raster.info)
+    rows_q = max(1, QUANT_BAND_BYTES // (quant.bytes_per_px() * raster.info.width))
     for y0, band in raster.bands(max_rows=rows_q):
         for r0 in range(0, band.shape[0], rows_q):
             _check_cancel(cancel)
-            yield y0 + r0, quantize_rgb8(band[r0:r0 + rows_q], raster.info.bits)
+            yield y0 + r0, quant(band[r0:r0 + rows_q], y0 + r0)
 
 
-def _rows_direct(raster: TiffRaster, cancel) -> Iterator[bytes]:
+def _rows_direct(raster: TiffRaster, cancel, quant: Optional[_Quantize] = None) -> Iterator[bytes]:
     stride = 3 * raster.info.width
-    for _y0, q in _bands8(raster, cancel):
+    for _y0, q in _bands8(raster, cancel, quant):
         b = q.tobytes()
         for k in range(0, len(b), stride):
             yield b[k:k + stride]
@@ -359,7 +406,7 @@ def _pwrite_all(fd: int, buf, offset: int) -> None:
 
 
 def _rotate_to_spool(raster: TiffRaster, orientation: int, spool: Path, cancel,
-                     tick: Callable[[int], None]) -> tuple:
+                     tick: Callable[[int], None], quant: Optional[_Quantize] = None) -> tuple:
     """Write the rotated 8-bit raster to ``spool`` (row-major RGB). Returns (W_out, H_out).
 
     Same result as ``np.rot90(image, k=orientation // 90)`` on the whole image (the PDF
@@ -373,7 +420,7 @@ def _rotate_to_spool(raster: TiffRaster, orientation: int, spool: Path, cancel,
     try:
         os.ftruncate(fd, Wo * Ho * 3)
         pending, y_pending = [], None
-        for y0, q in _bands8(raster, cancel):
+        for y0, q in _bands8(raster, cancel, quant):
             if y_pending is None:
                 y_pending = y0
             pending.append(q)
@@ -646,6 +693,9 @@ class BuildInfo:
     raster_sha256: str
     header: bytes
     seconds: float
+    # Source depth, requested and applied method, algorithm and mask or kernel identity,
+    # quantisation time (``_Quantize.report``), and the PRN size.
+    quantization: dict = field(default_factory=dict)
 
 
 def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, job_uuid: str,
@@ -668,6 +718,10 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
         problems = raster_issues(job, info)
         if problems:
             raise Z9GeometryError("PCL3GUI: " + "; ".join(problems), details=problems)
+        problems = quantization_issues(job, info)
+        if problems:
+            raise Z9PrintError("PCL3GUI: " + "; ".join(problems))
+        quant = _Quantize(job, info)
         W, H = oriented_size(info.width, info.height, job.orientation)
         if check_disk:
             need = disk_need(info.width, info.height, job.orientation)
@@ -684,12 +738,12 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
             stale.unlink(missing_ok=True)
         try:
             if job.orientation:
-                _rotate_to_spool(raster, job.orientation, spool, cancel, tick)
+                _rotate_to_spool(raster, job.orientation, spool, cancel, tick, quant)
                 raster.close()
                 rows = _rows_from_spool(spool, W, H, cancel)
                 done0 = info.height
             else:
-                rows = _rows_direct(raster, cancel)
+                rows = _rows_direct(raster, cancel, quant)
                 done0 = 0
             sha = hashlib.sha256()
             with open(part, "xb", buffering=1 << 22) as f:
@@ -730,9 +784,11 @@ def build_prn(job, prn_path, geometry: dict, *, username: str, timestamp: str, j
             spool.unlink(missing_ok=True)
     finally:
         raster.close()
-    return BuildInfo(prn_path=prn_path, width=W, height=H, size=prn_path.stat().st_size,
+    size = prn_path.stat().st_size
+    return BuildInfo(prn_path=prn_path, width=W, height=H, size=size,
                      raster_sha256=sha.hexdigest(), header=header,
-                     seconds=time.monotonic() - t0)
+                     seconds=time.monotonic() - t0,
+                     quantization={**quant.report(info), "prn_bytes": size})
 
 
 # --------------------------------------------------------------------------- decoder (checks)

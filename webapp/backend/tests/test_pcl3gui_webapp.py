@@ -16,7 +16,7 @@ import pytest
 from PIL import ImageCms
 
 from lib.z9_client.printing import PrintControl
-from webapp.backend.tests.test_pcl3gui import golden_image, write_tiff
+from webapp.backend.tests.test_pcl3gui import golden_image, golden_image16, write_tiff
 
 
 def _srgb_icc() -> bytes:
@@ -59,19 +59,19 @@ def _fake_z9(model="HP DesignJet Z9+ 44in", send=None):
                            print=SimpleNamespace(send=send), host="fake")
 
 
-def _upload_600ppi(storage_root: Path, ppi=600):
+def _upload_600ppi(storage_root: Path, ppi=600, arr=None):
     from webapp.backend.services import file_storage
     fid, d = file_storage.new_storage()
-    write_tiff(d / "source.tif", golden_image(), ppi=ppi)
+    write_tiff(d / "source.tif", golden_image() if arr is None else arr, ppi=ppi)
     return fid
 
 
-def _preview(monkeypatch, tmp_path, params, model="HP DesignJet Z9+ 44in", ppi=600):
+def _preview(monkeypatch, tmp_path, params, model="HP DesignJet Z9+ 44in", ppi=600, arr=None):
     from fastapi.testclient import TestClient
     from webapp.backend.main import app
     from webapp.backend.routes.status import get_z9
     monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
-    fid = _upload_600ppi(tmp_path, ppi)
+    fid = _upload_600ppi(tmp_path, ppi, arr)
     app.state.capabilities_cache = {}
     app.state.paper_icc_cache = {}
     app.dependency_overrides[get_z9] = lambda: _fake_z9(model)
@@ -191,3 +191,53 @@ def test_worker_task_cancel_cancels_the_control(monkeypatch, tmp_path):
         release.set()
 
     asyncio.run(scenario())
+
+
+# ─── 16 -> 8-bit quantisation (lib/z9_client/quantize.py) ──────────────────
+
+def test_params_quantization_default_and_values():
+    from pydantic import ValidationError
+    from webapp.backend.models import PrintParams
+    assert PrintParams().quantization == "round"
+    for m in ("round", "bluenoise", "ostromoukhov", "bluenoise_tri"):
+        assert PrintParams(pdl="PCL3GUI", quantization=m).quantization == m
+    with pytest.raises(ValidationError):
+        PrintParams(pdl="PCL3GUI", quantization="floyd")
+
+
+@pytest.mark.parametrize("method,label", [("round", "conventional rounding"), ("bluenoise", "blue noise"),
+                                          ("bluenoise_tri", "triangular blue noise")])
+def test_preview_16bit_names_the_method(monkeypatch, tmp_path, method, label):
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "quantization": method}, arr=golden_image16())
+    assert data["can_print"] is True, data["blocking_issues"]
+    assert any(w.endswith("reduced by " + label) for w in data["warnings"]), data["warnings"]
+
+
+def test_preview_blocks_ostromoukhov_without_kernel_16bit_only(monkeypatch, tmp_path):
+    from lib.z9_client import native
+    monkeypatch.setattr(native, "library_path", lambda: tmp_path / "missing.so")
+    native._reset_for_tests()
+    try:
+        params = {"pdl": "PCL3GUI", "quantization": "ostromoukhov"}
+        data = _preview(monkeypatch, tmp_path / "a", params, arr=golden_image16())
+        assert data["can_print"] is False
+        assert any("Ostromoukhov" in m and "unavailable" in m for m in data["blocking_issues"])
+        data = _preview(monkeypatch, tmp_path / "b", params)          # 8-bit: nothing to quantise
+        assert data["can_print"] is True, data["blocking_issues"]
+    finally:
+        native._reset_for_tests()
+
+
+def test_worker_passes_the_quantization_to_the_job(monkeypatch, tmp_path):
+    seen = {}
+
+    def send(job, on_progress=None, **_):
+        seen.update(quantization=job.quantization, pdl=job.pdl)
+        on_progress("done", {"quant_requested": job.quantization, "quant_applied": "none"})
+
+    _fid, events, coro = _run_worker(monkeypatch, tmp_path, send,
+                                     params={"pdl": "PCL3GUI", "quantization": "bluenoise_tri"})
+    asyncio.run(coro)
+    assert seen == {"quantization": "bluenoise_tri", "pdl": "PCL3GUI"}
+    done = events[-1]
+    assert done.stage.value == "done"

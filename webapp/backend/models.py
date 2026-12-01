@@ -160,6 +160,9 @@ class PrintParams(BaseModel):
     # an experimental 8-bit raster path, Z9 base model on sheets only (see
     # lib/z9_client/pcl3gui.py). Never chosen automatically.
     pdl: Literal["PDF", "PCL3GUI"] = "PDF"
+    # 16 -> 8-bit reduction of the PCL3GUI path (lib/z9_client/quantize.py). "round" keeps
+    # the historical behaviour and is the default; ignored by the PDF path (16 bits sent).
+    quantization: Literal["round", "bluenoise", "ostromoukhov", "bluenoise_tri"] = "round"
 
     media_source_override: Optional[Literal["AUTO", "MANUALFEED", "ROLL"]] = None
     sheet_width_mm_override: Optional[float] = None

@@ -464,6 +464,10 @@ class PrintJob:
     copies: int = 1
     username: str = ""                   # PJL JobAttribute JobAcct1
     pdl: str = PDL_PDF                   # PDF | PCL3GUI (experimental, see pcl3gui.py)
+    # 16 -> 8-bit reduction of the PCL3GUI path (quantize.METHODS): "round" (default,
+    # historical behaviour), "bluenoise", "ostromoukhov", "bluenoise_tri". No effect on the
+    # PDF path, which sends 16 bits.
+    quantization: str = "round"
     # Original filename (uploaded by the user, before internal renaming to
     # /tmp/.../source.<ext>). Optional: if provided, it is used as-is as the
     # base of the PJL JOB NAME; otherwise build_prn falls back to
@@ -575,6 +579,9 @@ class PrintJob:
         elif self.pdl == PDL_PCL3GUI:
             from . import pcl3gui
             errors.extend(pcl3gui.static_issues(self))
+        from .quantize import METHODS as _QUANT_METHODS
+        if self.quantization not in _QUANT_METHODS:
+            errors.append(f"invalid quantization '{self.quantization}' (expected: {_QUANT_METHODS})")
 
         # Geometry: offsets and overflows per the mechanical margins
         # specific to the media_source (MANUALFEED/ROLL)
@@ -672,6 +679,9 @@ class PrintResult:
     duration_seconds: float = 0.0
     preflight: Optional[PreflightReport] = None
     warnings: list = field(default_factory=list)  # non-blocking notices (e.g. GE dropped)
+    # PCL3GUI only: source depth, requested and applied quantisation, algorithm and mask or
+    # kernel identity, quantisation time and PRN size (pcl3gui.BuildInfo.quantization).
+    quantization: Optional[dict] = None
 
 
 def resolve_gloss_capability(requested_gloss: str, capable: Optional[bool]):
@@ -1123,6 +1133,16 @@ class PrintOps:
         )
         result.prn_path = prn_path
         result.prn_size_bytes = build.size
+        result.quantization = dict(build.quantization)
+        q = build.quantization
+        logger.info(
+            "PCL3GUI quantisation: source %s-bit, requested %s, applied %s (%s%s), %.3f s; "
+            "PRN %d bytes, raster built in %.1f s",
+            q.get("source_bits"), q.get("requested"), q.get("applied"),
+            q.get("algorithm") or q.get("note", ""),
+            (", mask sha256 " + q["mask_sha256"]) if q.get("mask_sha256")
+            else (", kernel sha256 " + q["native_sha256"]) if q.get("native_sha256") else "",
+            q.get("seconds", 0.0), build.size, build.seconds)
 
         # Safety check in place of the PDF preflight: the PRN must decode back to
         # exactly the rows that were encoded, under the expected header.
@@ -1161,7 +1181,9 @@ class PrintOps:
         result.nc_returncode = rc
         result.sent = (rc == 0)
         result.duration_seconds = time.time() - start
-        progress("done", result=result)
+        progress("done", result=result, quant_requested=build.quantization.get("requested"),
+                 quant_applied=build.quantization.get("applied"),
+                 quant_seconds=build.quantization.get("seconds"))
         return result
 
     # -----------------------------------------------------------

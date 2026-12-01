@@ -166,7 +166,7 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                       else geometry.media_source),
         page_layout=geometry.page_layout, max_detail=params.max_detail,
         quality=params.quality, rendermode=params.rendermode, copies=params.copies,
-        orientation=params.orientation,
+        orientation=params.orientation, quantization=params.quantization,
         image_w_mm=geometry.image_width_mm, image_h_mm=geometry.image_height_mm,
     )
     blocking += pcl3gui.static_issues(job)
@@ -174,9 +174,12 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
         try:
             with pcl3gui.TiffRaster(source) as raster:
                 blocking += pcl3gui.raster_issues(job, raster.info)
+                blocking += pcl3gui.quantization_issues(job, raster.info)
                 if raster.info.bits == 16:
-                    warnings.append("16-bit file: PCL3GUI sends 8 bits per channel "
-                                    "(rounded to the nearest value), like HP Click")
+                    from lib.z9_client import quantize
+                    label = quantize.LABELS.get(params.quantization, params.quantization)
+                    warnings.append(f"16-bit file: PCL3GUI sends 8 bits per channel, reduced by "
+                                    f"{label}")
         except Z9PrintError as e:
             blocking.append(str(e))
     return blocking, warnings
@@ -255,6 +258,7 @@ def _build_lib_job(
         cutter="ON",
         copies=params.copies,
         pdl=params.pdl,
+        quantization=params.quantization,
         # Orientation: the geometry (image_w/h_mm, sheet_h) already
         # reflects the transposed dims; the lib rotates the pixel buffer
         # accordingly.

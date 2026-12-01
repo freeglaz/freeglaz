@@ -191,6 +191,18 @@ def print_preview(
 # ═════════════════════════════════════════════════════════════════════════
 
 
+@router.get("/quantization")
+def quantization_methods() -> dict:
+    """PCL3GUI 16 -> 8-bit methods: availability in this installation and self-test.
+
+    Read-only (about a millisecond). Declared before ``/{job_id}`` so it is not taken for a
+    job id. Used by the packaging checks to prove the native kernel is bundled and gives the
+    recorded bytes on the platform.
+    """
+    from lib.z9_client import quantize
+    return {"default": quantize.DEFAULT_METHOD, "methods": quantize.selftest()}
+
+
 @router.post("", response_model=StartPrintResponse, status_code=202)
 async def start_print(
     body: StartPrintRequest,

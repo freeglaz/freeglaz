@@ -16,6 +16,19 @@ from lib.z9_client import Z9Client, pcl3gui, tiff_codecs
 from lib.z9_client.printing import PrintJob, TiffInfo, pjl_geometry
 from webapp.backend.tests.test_pcl3gui import IDENT, decoded, golden_image, make_job, write_tiff
 
+# One sRGB profile for every PDF compared here: LittleCMS stamps a profile with its creation
+# time (header, to the second), so a profile made per PDF made two builds differ whenever
+# they fell on either side of a second.
+_SRGB_ICC = None
+
+
+def _srgb_icc() -> bytes:
+    global _SRGB_ICC
+    if _SRGB_ICC is None:
+        from PIL import ImageCms
+        _SRGB_ICC = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    return _SRGB_ICC
+
 
 def _lzw_copy(src_arr, path, **kw):
     import pyvips
@@ -77,9 +90,7 @@ def _pdf_bytes(tif, out, monkeypatch):
     job = PrintJob(tiff_path=tif, paper_id="0123456789ABCDEF0123456789ABCDEF", media_source="MANUALFEED",
                    sheet_w_mm=210.0, sheet_h_mm=297.0, image_w_mm=ti.width_mm, image_h_mm=ti.height_mm,
                    offset_x_mm=10, offset_y_mm=10)
-    job.icc_override = b""
-    from PIL import ImageCms
-    job.icc_override = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    job.icc_override = _srgb_icc()
     return Z9Client("127.0.0.1").print.build_pdfx4(job, out).read_bytes()
 
 

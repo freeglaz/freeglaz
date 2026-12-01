@@ -26,7 +26,8 @@ export function pcl3guiStatus(info) {
 export function sourcePpiText(info, lang) {
   const [x, y] = info?.source_ppi || [];
   if (!(x > 0) || !(y > 0)) return null;
-  const nf = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });
+  // No thousands separator: a resolution reads 1200, as everywhere else in freeglaz.
+  const nf = new Intl.NumberFormat(lang, { maximumFractionDigits: 2, useGrouping: false });
   return Math.abs(x - y) < 0.005 ? nf.format(x) : `${nf.format(x)} × ${nf.format(y)}`;
 }
 

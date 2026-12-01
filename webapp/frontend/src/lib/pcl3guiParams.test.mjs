@@ -38,6 +38,7 @@ for (const st of ['qualified', 'not_qualified', 'incompatible']) assert(pcl3guiS
 assert(sourcePpiText({ source_ppi: [300, 300] }, 'en') === '300', 'one value when the axes agree');
 assert(sourcePpiText({ source_ppi: [299.9994, 299.9994] }, 'fr') === '300', '118.11 px/cm shown as 300');
 assert(sourcePpiText({ source_ppi: [300, 600] }, 'en') === '300 × 600', 'both values otherwise');
+assert(sourcePpiText({ source_ppi: [1200, 1200] }, 'fr') === '1200', 'no thousands separator');
 assert(sourcePpiText({ source_ppi: [0, 0] }, 'en') === null, 'invalid: nothing');
 assert(formatBytes(102_000_000, 'en') === '102 MB', `MB in English (${formatBytes(102_000_000, 'en')})`);
 assert(/^102\s?Mo$/.test(formatBytes(102_000_000, 'fr')), `Mo in French (${formatBytes(102_000_000, 'fr')})`);
@@ -64,6 +65,7 @@ const extra = Object.keys(fr).filter((k) => k.startsWith('pcl3gui_') && !(k in e
 assert(extra.length === 0, 'same pcl3gui keys in fr and en');
 const sidebar = read(join(src, 'components/Sidebar/Sidebar.jsx'));
 assert(/advanced\?\.pdl === 'PCL3GUI' && \(\s*<Pcl3guiPanel/.test(sidebar), 'panel only on the PCL3GUI path');
+assert(sidebar.indexOf('<Pcl3guiPanel') < sidebar.indexOf('<AdvancedSection'), 'panel right after the print settings');
 assert(read(join(src, 'api/client.js')).includes('pcl3gui:           raw.pcl3gui || null'), 'preview carries pcl3gui');
 assert(!/<Select[^>]*ppi/i.test(panel) && !/resolution_select/.test(panel), 'no resolution selector');
 assert(fr.pcl3gui_d_prn_value.includes('borne supérieure') && en.pcl3gui_d_prn_value.includes('upper bound'),

@@ -84,6 +84,12 @@ export default function Sidebar({
           glossSupported={paper?.gloss_enhancer_supported === true}
           qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}/>
 
+        {/* Right after the print settings, so the photographer sees it at once, even with
+            the advanced settings open below. */}
+        {advanced?.pdl === 'PCL3GUI' && (
+          <Pcl3guiPanel info={file?.preview?.pcl3gui ?? null} advanced={advanced}/>
+        )}
+
         <div className="h-2"/>
         <AdvancedSection
           value={advanced}
@@ -97,10 +103,6 @@ export default function Sidebar({
           quality={params?.quality}
           pcl3gui={file?.preview?.pcl3gui ?? null}
           disabled={dimAll}/>
-
-        {advanced?.pdl === 'PCL3GUI' && (
-          <Pcl3guiPanel info={file?.preview?.pcl3gui ?? null} advanced={advanced}/>
-        )}
 
         <div className="h-6"/>
       </div>

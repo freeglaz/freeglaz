@@ -214,3 +214,13 @@ def test_worker_passes_quality_and_extra_passes(monkeypatch, tmp_path):
                                   params={"pdl": "PCL3GUI", "quality": "FAST", "extra_passes": "ON"})
     asyncio.run(coro)
     assert seen == {"quality": "FAST", "extra_passes": "ON"}
+
+
+def test_undeclared_mode_notice_has_no_rendering_sentence(monkeypatch, tmp_path):
+    """FAST with Max Detail at 1200 ppi: the printer lists no such mode, so there is no
+    declared rendering to compare the raster with; one short notice."""
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "quality": "FAST", "max_detail": "ON"},
+                    ppi=1200, modes=modes())
+    notice = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    assert len(notice) == 1 and notice[0].endswith("The printer declares no such mode for this paper")
+    assert "finer than the rendering" not in notice[0]

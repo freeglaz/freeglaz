@@ -885,15 +885,16 @@ def qualification_notice(job, family: Optional[str], ppi: int, *,
     run = qualification(family, ppi, job.quality, job.max_detail, ep)
     head = f"PCL3GUI (experimental, sheets only): raster sent at {ppi} ppi, not resampled"
     if run is not None:
-        return run, (f"{head}; this combination was printed on a {run.printer} "
-                     f"({run.media}, {run.reference})")
+        return run, (f"{head}; combination already printed ({run.printer}, {run.media}, "
+                     f"{run.reference})")
     msg = (f"{head}. Combination not qualified (quality {job.quality}, Max Detail "
            f"{job.max_detail}" + (", extra passes" if ep == "ON" else "") + "): never printed "
            "on a Z9, so acceptance, print size and print mode are not verified")
     declared = declared_mode(modes, job.quality, job.max_detail, ep,
                              getattr(job, "rendermode", "COLOR") or "COLOR")
     if modes and declared is None:
-        msg += ". The printer declares no such mode for this paper"
+        # A mode the printer does not list has no declared rendering to compare with.
+        return None, msg + ". The printer declares no such mode for this paper"
     rendering = declared["horiz_ppi"] if declared else declared_rendering_ppi(job.quality,
                                                                               job.max_detail)
     if ppi > rendering:

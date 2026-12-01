@@ -65,6 +65,17 @@ check("health: version %s" % A.version, st == 200 and h.get("version") == A.vers
 check("health: ArgyllCMS available", isinstance(h.get("argyll"), dict) and h["argyll"].get("ok") is True,
       h.get("argyll"))
 
+# PCL3GUI quantisation (versions that have it): the native error-diffusion kernel is bundled
+# and every method gives the recorded bytes on this platform.
+st_q, q = get("/api/print/quantization")
+if st_q == 200 and isinstance(q, dict) and isinstance(q.get("methods"), dict):
+    qm = q["methods"]
+    check("quantisation: every method available and self-test identical",
+          all(isinstance(v, dict) and v.get("available") and v.get("ok") for v in qm.values()),
+          {k: (v.get("ok"), v.get("reason")) for k, v in qm.items() if isinstance(v, dict)})
+else:
+    check("quantisation endpoint (absent before this version)", False, st_q, required=False)
+
 if A.desktop:
     st, d = get("/api/desktop/instance")
     check("desktop instance", st == 200 and isinstance(d, dict) and d.get("desktop") is True, d)

@@ -108,6 +108,13 @@ uv sync --extra desktop
 > the extra too. To launch the desktop app, pass the extra **on the run
 > command** (§7).
 
+> **Optional — PCL3GUI error diffusion.** The "Error diffusion — Ostromoukhov"
+> reduction of the experimental PCL3GUI path uses a small native kernel. Build it
+> once, with the system C compiler (Xcode Command Line Tools, §2.1):
+> `python3 lib/z9_client/native/build.py`. Without it, that method is reported
+> unavailable (the print is refused with the reason, never done with another
+> method); the other methods and the PDF path do not need it.
+
 ---
 
 ## 5. Build the web UI

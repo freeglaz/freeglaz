@@ -103,6 +103,11 @@ modules:
   - name: freeglaz
     buildsystem: simple
     build-commands:
+      # Native kernel of the PCL3GUI error diffusion (lib/z9_client/native/fgquant.c), built
+      # with the SDK's C compiler and -ffp-contract=off. Nothing is compiled on the user's
+      # machine. Versions without it skip this line; for those that have it, the inside
+      # checks (packaging/ci/flatpak_inside_checks.py) require the kernel and its self-test.
+      - if [ -f lib/z9_client/native/build.py ]; then python3 lib/z9_client/native/build.py; fi
       - mkdir -p /app/share/freeglaz
       - cp -r lib webapp freeglaz /app/share/freeglaz/
       - install -Dm755 packaging/flatpak/freeglaz-launcher.sh /app/bin/freeglaz

@@ -78,6 +78,16 @@ check("ArgyllCMS licence and source note", Path("/app/argyll/License.txt").is_fi
       and Path("/app/argyll/ARGYLL_SOURCE.txt").is_file())
 check("ArgyllCMS udev rules shipped", Path("/app/argyll/usb/55-Argyll.rules").is_file())
 
+# PCL3GUI quantisation (lib/z9_client/quantize.py, when this version has it): the native
+# error-diffusion kernel is bundled and every method gives the recorded bytes here.
+if Path("/app/share/freeglaz/lib/z9_client/quantize.py").is_file():
+    from lib.z9_client import quantize
+    st = quantize.selftest()
+    out["quantization"] = st
+    check("quantisation: every method available and self-test identical",
+          all(v["available"] and v["ok"] for v in st.values()),
+          {m: (v["ok"], v["reason"]) for m, v in st.items()})
+
 
 def names(p):
     try:

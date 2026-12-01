@@ -7,7 +7,10 @@ The expected fingerprints were computed with the LABORATORY PROTOTYPES of freegl
 (``pcl3gui_high_precision/integration/reference_hashes.py``: the bench's independent
 rounding, float blue-noise mask, ``ed.c`` Ostromoukhov kernel and triangular mask), on the
 integer-only images of ``quant_reference_images.py``, in one band. The integrated code must
-give the same bytes in any band layout.
+give the same bytes in any band layout. ``bluenoise_tri`` is version 2 (uniform blue noise in
+the outer half levels), referenced by ``integration/triangular_v2_reference.py`` from the
+bench's triangular and uniform masks; ``bluenoise_tri_v1`` is the laboratory version printed
+on 2026-11-30.
 
 The Ostromoukhov kernel is native (``lib/z9_client/native``). When it is not built, these
 tests build it in a temporary directory with the platform C compiler; without a compiler
@@ -41,6 +44,7 @@ EXPECTED = {
         "round": "7f4e1b04cee44674ee3806826657468f0f990c0603088d3e74e886a96045f166",
         "bluenoise": "134fd05d9baa5c9b99c1eb23c60b065abab21599289198d7c282fd993b0039be",
         "ostromoukhov_prototype": "b50e889bcc4d6d1cd4b3949c3cc91bafd8266d74ae1476d8c82f9083ed7f7fe3",
+        "bluenoise_tri_v1": "f4fee8f62d830097d8243d117149ad8a60d2ffca4273067e269617c945eaf102",
         "bluenoise_tri": "f4fee8f62d830097d8243d117149ad8a60d2ffca4273067e269617c945eaf102",
     },
     "photo": {
@@ -48,6 +52,7 @@ EXPECTED = {
         "round": "d5e2ed7f2cd5e5fbc5414373e0a05e991f09bc8469d69a15b49d8af314dc10df",
         "bluenoise": "4d21126158ccb85ab12d7c6c342132f5ea31e9eaca55aa37448d418b9812a914",
         "ostromoukhov_prototype": "32f98978d451a82d675a63745a955aaffe8a20a8760428c8cad7aaa5a5a281fd",
+        "bluenoise_tri_v1": "14db667aae3fea771989186462d13c942db35d2695e7cf29811f04636a0798b9",
         "bluenoise_tri": "14db667aae3fea771989186462d13c942db35d2695e7cf29811f04636a0798b9",
     },
     "extremes": {
@@ -55,27 +60,31 @@ EXPECTED = {
         "round": "ebc737fca7695e8a13ff3b6b1d3c85e392910d02098a7f77b0d5356ace5b0306",
         "bluenoise": "9811d8937b7f39f03e66bcc6aec211f3cb28bf17175f01f251508ac1106a5a37",
         "ostromoukhov_prototype": "9c88bd4da6f4d0fb4ceb5499955273aa1a0a50357225d4f0b42a59cc189161b7",
-        "bluenoise_tri": "bb9c0318e0ccdca5e71677b45bc374a8df7726db2b2198669da91055ac359dce",
+        "bluenoise_tri_v1": "bb9c0318e0ccdca5e71677b45bc374a8df7726db2b2198669da91055ac359dce",
+        "bluenoise_tri": "3726fbfcdde0ec7260e1ed5bc4c820997c8da46dc3c10369152dc4bc50f639db",
     },
     "promoted8": {
         "image": "de6b7e9ca3e6544f96f2463145a8387ca6deee7a370632871edfcba41d142fbb",
         "round": "15e93fe044411cfbff111aeb8c11a46d36ce32be209b971041a444d4bb4fe29d",
         "bluenoise": "15e93fe044411cfbff111aeb8c11a46d36ce32be209b971041a444d4bb4fe29d",
         "ostromoukhov_prototype": "15e93fe044411cfbff111aeb8c11a46d36ce32be209b971041a444d4bb4fe29d",
-        "bluenoise_tri": "88475a37554d22a0237d2fdc6bd64a261b19edeced2e2e1690a916e411bdcce5",
+        "bluenoise_tri_v1": "88475a37554d22a0237d2fdc6bd64a261b19edeced2e2e1690a916e411bdcce5",
+        "bluenoise_tri": "2f14761df3244329501063bba773f803935186de093afd7914a4a77de01fe566",
     },
     "grey": {
         "image": "4ff0d2eec4489187fed7742958ae141f71f8170204dddff0d3cee8aa4125c175",
         "round": "caee638e66d3efb7bef51435fd6aaae8d32fe5de9158a154530d5ead520c4225",
         "bluenoise": "fbd60482749014c3299c767fd7e139504f9b85e56fa138abfa315a2455c3bfd3",
         "ostromoukhov_prototype": "b04640304b4e77fe8ee4d4af3676ff07847721b0c1d53a1ba5ee0784ef3ad366",
-        "bluenoise_tri": "c0dfdbfa77adaba76d42b542e0b075766e880fc29cf81bdc9f0ea7d461a34fa3",
+        "bluenoise_tri_v1": "c0dfdbfa77adaba76d42b542e0b075766e880fc29cf81bdc9f0ea7d461a34fa3",
+        "bluenoise_tri": "c4ffbd15e1d5a6ca52c5163a4d329f91ce4c80743efb4a405ca0693994733db6",
     },
     "mixed": {
         "image": "088977f8eec45cfb271a19df7c480b4ae4b252a5818de538805eb09ff086cb9b",
         "round": "e208c7ad31c39dad71ec16dbd15790b44145007ae9192866fcf5ff32fedda39c",
         "bluenoise": "08041b610009e4a9edfbb980f779a8c8f3928626c56ff0113c1a2a1902f75580",
         "ostromoukhov_prototype": "4c84629dd8d1baab0c4b49676045b825fb4142892fd03f1bdce46c66259af8f5",
+        "bluenoise_tri_v1": "9887c017c60252ca72a046f377b450df198f26ac9cd34100bc1438d346a570e1",
         "bluenoise_tri": "9887c017c60252ca72a046f377b450df198f26ac9cd34100bc1438d346a570e1",
     },
 }
@@ -130,6 +139,8 @@ def native_kernel(tmp_path_factory):
 def make(method: str, native_kernel=None, **kw) -> quantize.Quantizer:
     if method == "ostromoukhov_prototype":
         return quantize.OstromoukhovQuantizer(neutral_lock=False)
+    if method == "bluenoise_tri_v1":
+        return quantize.TriangularBlueNoiseQuantizer(extremes_fix=False)
     return quantize.make(method) if not kw else quantize._CLASSES[method](**kw)
 
 
@@ -157,7 +168,8 @@ def test_reference_images_are_the_laboratory_ones(image):
 
 
 @pytest.mark.parametrize("image", list(R.IMAGES))
-@pytest.mark.parametrize("method", ["round", "bluenoise", "ostromoukhov_prototype", "bluenoise_tri"])
+@pytest.mark.parametrize("method", ["round", "bluenoise", "ostromoukhov_prototype", "bluenoise_tri",
+                                    "bluenoise_tri_v1"])
 @pytest.mark.parametrize("bands", [None, [37], IRREGULAR], ids=["one", "regular", "irregular"])
 def test_identical_to_laboratory_prototypes(q_for, image, method, bands):
     img = R.IMAGES[image]()
@@ -236,14 +248,7 @@ def test_extremes_and_range(q_for, method):
     img = R.extremes()
     q = run(q_for(method), img, IRREGULAR)
     assert q.dtype == np.uint8
-    if method == "bluenoise_tri":
-        # Documented cost: pure black and pure white are not kept. Exactly 1 pixel in 8
-        # (mask thresholds above 7/8, resp. below 1/8) turns 0 into 1 and 255 into 254.
-        assert set(np.unique(q[8:12])) == {0, 1} and set(np.unique(q[12:16])) == {254, 255}
-        assert (q[8:12] == 1).mean() == pytest.approx(0.125, abs=0.01)
-        assert (q[12:16] == 254).mean() == pytest.approx(0.125, abs=0.01)
-    else:
-        assert (q[8:12] == 0).all() and (q[12:16] == 255).all()   # 0 -> 0 and 65535 -> 255
+    assert (q[8:12] == 0).all() and (q[12:16] == 255).all()       # 0 -> 0 and 65535 -> 255
     d = q.astype(np.int64) - img.astype(np.int64) / 257.0
     # Per pixel: under one level for the masks and rounding, under 1.5 for the triangular
     # (+-1 level of noise), under 2 for error diffusion (the accumulated error, up to about
@@ -484,3 +489,91 @@ def test_api_quantization_route(native_kernel):
     data = r.json()
     assert data["default"] == "round" and set(data["methods"]) == set(METHODS)
     assert all(v["ok"] for v in data["methods"].values())
+
+
+# ─── triangular version 2: uniform blue noise in the outer half levels ──────
+
+def test_triangular_v1_lost_pure_black_and_white():
+    # Why version 2 exists: version 1 clamped, 1 pixel in 8 turned 0 into 1 and 255 into 254.
+    img = R.extremes()
+    q = run(make("bluenoise_tri_v1"), img)
+    assert (q[8:12] == 1).mean() == pytest.approx(0.125, abs=0.01)
+    assert (q[12:16] == 254).mean() == pytest.approx(0.125, abs=0.01)
+
+
+def test_triangular_v2_equals_v1_in_the_central_levels():
+    for img in (R.extremes(), R.promoted8(), R.grey(), R.photo()):
+        a = run(quantize.make("bluenoise_tri"), img, IRREGULAR)
+        b = run(make("bluenoise_tri_v1"), img, IRREGULAR)
+        central = (img > quantize.TRI_UNIFORM_LOW_MAX) & (img < quantize.TRI_UNIFORM_HIGH_MIN)
+        assert np.array_equal(a[central], b[central])
+        u = run(quantize.make("bluenoise"), img, IRREGULAR)
+        assert np.array_equal(a[~central], u[~central])           # outer: the uniform method
+
+
+def _tile_of(v: int, c: int = 3) -> np.ndarray:
+    return np.full((256, 256, c), v, np.uint16)                   # one full mask period
+
+
+def test_triangular_v2_outer_levels_unbiased_and_monotone():
+    q = quantize.make("bluenoise_tri")
+    prev = None
+    for v in list(range(0, 400)) + list(range(65200, 65536)):
+        out = q(_tile_of(v, 1), 0)[..., 0].astype(np.int64)
+        assert abs(out.mean() - v / 257.0) < 1e-3, v
+        if prev is not None and prev[0] == v - 1:
+            assert (out >= prev[1]).all(), f"tone inversion at {v}"
+        prev = (v, out)
+    assert (q(_tile_of(0), 0) == 0).all() and (q(_tile_of(65535), 0) == 255).all()
+
+
+def test_triangular_v2_junction_has_no_contour():
+    # At v/257 = 0.5 and 254.5 the uniform and triangular rules give the same pattern: the
+    # neighbouring 16-bit codes on each side differ only where a threshold lies in between.
+    q = quantize.make("bluenoise_tri")
+    for lo in (128, 65406):
+        a = q(_tile_of(lo, 1), 0)[..., 0]
+        b = q(_tile_of(lo + 1, 1), 0)[..., 0]
+        assert (b >= a).all() and (b != a).mean() < 0.01, lo
+
+
+def test_triangular_v2_saturated_components_kept():
+    img = np.zeros((64, 512, 3), np.uint16)
+    img[..., 0] = 65535
+    img[..., 1] = (np.arange(512) * 128).astype(np.uint16)[None]
+    img[..., 2] = 0
+    q = run(quantize.make("bluenoise_tri"), img, IRREGULAR)
+    assert (q[..., 0] == 255).all() and (q[..., 2] == 0).all()
+
+
+# ─── native loader: explicit errors ─────────────────────────────────────────
+
+def test_native_wrong_interface_refused(tmp_path, native_kernel):
+    import shutil
+    import subprocess
+    cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    if not cc:
+        pytest.skip("no C compiler to build a fake kernel")
+    src = tmp_path / "fake.c"
+    src.write_text("int fgq_abi_version(void) { return 2; }\n")
+    lib = tmp_path / "libfgquant_fake.so"
+    subprocess.run([cc, "-shared", "-fPIC", "-o", str(lib), str(src)], check=True)
+    native._reset_for_tests()
+    try:
+        with pytest.raises(native.NativeUnavailable, match="interface 2, 1 expected"):
+            native.load(lib)
+    finally:
+        native._reset_for_tests()
+        native.load(native_kernel)
+
+
+def test_native_invalid_file_refused(tmp_path, native_kernel):
+    bad = tmp_path / "libfgquant.so"
+    bad.write_text("not a library")
+    native._reset_for_tests()
+    try:
+        with pytest.raises(native.NativeUnavailable, match="cannot be loaded"):
+            native.load(bad)
+    finally:
+        native._reset_for_tests()
+        native.load(native_kernel)

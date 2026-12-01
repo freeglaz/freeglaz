@@ -43,13 +43,19 @@ Methods (identical, byte for byte, to the laboratory prototypes printed on 2026-
 ``bluenoise_tri``
     The same blue-noise mask turned into a triangular distribution,
     ``tau = sgn(x) (1 - sqrt(1 - |x|))`` with ``x = 2 t - 1``, then ``floor(v/257 + 0.5 + tau)``
-    clamped to 0..255 (C. Peters' recipe). The error variance no longer depends on the
-    level (no noise modulation along a gradient), at a cost the user must know: up to
-    three codes per area; about a quarter of exactly representable values change (an
-    8-bit source promoted to 16 bits does not come back unchanged); pure black and pure
-    white are not kept either: 1 pixel in 8 turns 0 into 1 and 255 into 254, so a paper-
-    white area receives sparse ink dots; the clamping at 0 and 255 biases the extremes
-    (about +0.125 level at 0, -0.125 at 255). R = G = B stays R = G = B.
+    (C. Peters' recipe), for 0.5 < v/257 < 254.5 (129 <= v <= 65406). The error variance no
+    longer depends on the level (no noise modulation along a gradient). In the outer half
+    levels (v <= 128 and v >= 65407) the triangular noise would need codes -1 or 256 and
+    was clamped (version 1: 0 became 1 and 255 became 254 on one pixel in eight, bias 0.125
+    level); version 2 quantises them with the uniform blue noise of the same mask
+    (``bluenoise``): 0 -> 0 and 65535 -> 255 exactly, no clamping, unbiased. Exhaustively
+    checked (all 65536 values x all 65536 thresholds, note 193): the mean response stays
+    the identity (bias <= 1.4e-5 level), the error variance is 0.25 on both sides of each
+    junction, the two rules give the same pattern pixel by pixel at v/257 = 0.5 and 254.5,
+    and every pixel's output is non-decreasing in v (no tone inversion). The cost the user
+    must know: up to three codes per area, and about a quarter of the 8-bit values that a
+    16-bit file represents exactly (an 8-bit image converted to 16 bits) change by one
+    level; native 8-bit files are never quantised. R = G = B stays R = G = B.
 
 Masks and diffusion are indexed by ABSOLUTE raster coordinates (x, and y counted from the
 top of the source): the result does not depend on how the image is cut into bands, and
@@ -188,36 +194,57 @@ class BlueNoiseQuantizer(Quantizer):
         return {**super().describe(), **_mask_info()}
 
 
+# Outer half levels of the triangular method (v/257 < 0.5 or > 254.5): uniform blue noise there.
+TRI_UNIFORM_LOW_MAX = 128          # v <= 128   <=>  v/257 < 0.5
+TRI_UNIFORM_HIGH_MIN = 65407       # v >= 65407 <=>  v/257 > 254.5
+
+
 class TriangularBlueNoiseQuantizer(Quantizer):
     method = BLUENOISE_TRI
-    algorithm = "bluenoise-vac256-common-triangular/1"
-    work_bytes_per_px = 24
+    algorithm = "bluenoise-vac256-common-triangular/2"
+    work_bytes_per_px = 32
 
-    def __init__(self):
+    def __init__(self, extremes_fix: bool = True):
+        # extremes_fix=False is version 1 (the laboratory prototype printed on 2026-11-30),
+        # kept for the identity tests only.
+        self.extremes_fix = bool(extremes_fix)
+        if not self.extremes_fix:
+            self.algorithm = "bluenoise-vac256-common-triangular/1 (laboratory, clamped extremes)"
         r = mask_ranks()
         t = ((r.astype(np.float64) + 0.5) / (MASK_N * MASK_N)).astype(np.float32).astype(np.float64)
         x = 2 * t - 1
         self._tau = np.sign(x) * (1 - np.sqrt(1 - np.abs(x)))     # in ]-1, 1[
+        self._d = ((257 * (2 * r + 1)) // (2 * MASK_N * MASK_N)).astype(np.uint32)
 
     def __call__(self, band, y0):
         rgb = _rgb(band)
         h, w = rgb.shape[:2]
-        tau = self._tau[(np.arange(y0, y0 + h) % MASK_N)][:, np.arange(w) % MASK_N]
+        ys, xs = np.arange(y0, y0 + h) % MASK_N, np.arange(w) % MASK_N
+        tau = self._tau[ys][:, xs]
+        d = self._d[ys][:, xs] if self.extremes_fix else None
         out = np.empty((h, w, 3), np.uint8)
-        for c in range(3):                    # channel by channel: bounded float64 temporaries
-            f = rgb[..., c] / 257.0
+        for c in range(3):                    # channel by channel: bounded temporaries
+            v = rgb[..., c]
+            f = v / 257.0                     # version 1, unchanged: floor(v/257 + 0.5 + tau)
             f += 0.5
             f += tau
             np.floor(f, out=f)
-            np.clip(f, 0, 255, out=f)
+            np.clip(f, 0, 255, out=f)         # only ever acts in the outer half levels
             out[..., c] = f
+            if d is not None:
+                ext = (v <= TRI_UNIFORM_LOW_MAX) | (v >= TRI_UNIFORM_HIGH_MIN)
+                if ext.any():                 # uniform blue noise there, same mask: (v + D) // 257
+                    out[..., c][ext] = ((v[ext].astype(np.uint32) + d[ext]) // 257).astype(np.uint8)
         return out
 
     def describe(self):
-        return {**super().describe(), **_mask_info(),
-                "exact_values": "not preserved (about 25 % of exactly representable values change)",
-                "extremes": "0 and 255 not preserved: 1 pixel in 8 becomes 1, resp. 254 "
-                            "(bias about 0.125 level at the extremes)"}
+        r = {**super().describe(), **_mask_info(),
+             "exact_values": "about 25 % of the exactly representable 8-bit values of a 16-bit file "
+                             "change by one level (native 8-bit files are never quantised)"}
+        r["extremes"] = ("0 -> 0 and 65535 -> 255: uniform blue noise below 0.5 and above 254.5"
+                         if self.extremes_fix else
+                         "version 1: clamped, 1 pixel in 8 turns 0 into 1 and 255 into 254")
+        return r
 
 
 class OstromoukhovQuantizer(Quantizer):
@@ -314,7 +341,7 @@ SELFTEST_SHA256 = {
     ROUND: "56eb75ad4dbadcee92851679f875f2647071c5ea9380da02e4e2fcc3707070f0",
     BLUENOISE: "e05a09a0d588c6ad3c7431deb494fa0889ea24c90d10085ba154f2b433021078",
     OSTROMOUKHOV: "8116cef1bf1136c44b005af3e38c14b05afe1da6f438e04384821655b9694e8d",
-    BLUENOISE_TRI: "9cf38b005b11f7ed135940c5eea05c3115982014511bbcf3ac4b424e1487d625",
+    BLUENOISE_TRI: "5995cab1adc82b779ac620f449e8307a31221a4c58d2ad31661a10fd2e71a235",
 }
 
 

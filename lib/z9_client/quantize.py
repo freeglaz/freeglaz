@@ -355,9 +355,14 @@ SELFTEST_SHA256 = {
 }
 
 
-def selftest() -> dict:
+def selftest(full: bool = False) -> dict:
     """For each method: available (with the reason if not) and whether its output on the
-    self-test image matches the recorded bytes. Read-only, about a millisecond."""
+    self-test image matches the recorded bytes. Read-only, about a millisecond.
+
+    ``full=True`` also runs the six reference images of ``quantize_reference`` in two band
+    layouts (one band, then bands of 1, 7, 64, 3, 250, 2, 31 rows) against their recorded
+    fingerprints: ``reference`` = {image: ok}. About a second.
+    """
     img = selftest_image()
     out = {}
     for m in METHODS:
@@ -370,4 +375,33 @@ def selftest() -> dict:
         digest = hashlib.sha256(res.tobytes()).hexdigest()
         out[m] = {"available": True, "reason": "", "ok": digest == SELFTEST_SHA256[m],
                   "algorithm": q.algorithm, "sha256": digest}
+        if full:
+            from . import quantize_reference as R
+            ref = {}
+            for name, fn in R.IMAGES.items():
+                im = fn()
+                one = make(m)(im, 0)
+                banded, y, i, layout = [], 0, 0, (1, 7, 64, 3, 250, 2, 31)
+                qb = make(m)
+                while y < im.shape[0]:
+                    n = min(layout[i % len(layout)], im.shape[0] - y)
+                    banded.append(qb(im[y:y + n], y))
+                    y, i = y + n, i + 1
+                want = R.SHIPPED_SHA256[name][m]
+                ref[name] = (hashlib.sha256(one.tobytes()).hexdigest() == want
+                             and hashlib.sha256(np.concatenate(banded, 0).tobytes()).hexdigest() == want)
+            out[m]["reference"] = ref
+            out[m]["ok"] = out[m]["ok"] and all(ref.values())
     return out
+
+
+def installation() -> dict:
+    """Where the quantisation data and kernel are, for the packaging checks."""
+    from . import native
+    prov = MASK_FILE.parent / "PROVENANCE.md"
+    ok, reason = native.status()
+    info = native.info()
+    return {"mask": str(MASK_FILE), "mask_sha256_expected": MASK_SHA256,
+            "provenance": str(prov), "provenance_exists": prov.is_file(),
+            "native_library": str(native.library_path()), "native_loaded": ok, "native_reason": reason,
+            "native_sha256": info.get("sha256"), "native_abi": info.get("abi")}

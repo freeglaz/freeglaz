@@ -67,12 +67,17 @@ check("health: ArgyllCMS available", isinstance(h.get("argyll"), dict) and h["ar
 
 # PCL3GUI quantisation (versions that have it): the native error-diffusion kernel is bundled
 # and every method gives the recorded bytes on this platform.
-st_q, q = get("/api/print/quantization")
+st_q, q = get("/api/print/quantization?full=true")
 if st_q == 200 and isinstance(q, dict) and isinstance(q.get("methods"), dict):
     qm = q["methods"]
-    check("quantisation: every method available and self-test identical",
+    check("quantisation: every method available, self-test and the 6 reference images identical",
           all(isinstance(v, dict) and v.get("available") and v.get("ok") for v in qm.values()),
-          {k: (v.get("ok"), v.get("reason")) for k, v in qm.items() if isinstance(v, dict)})
+          {k: (v.get("ok"), v.get("reason"), v.get("reference")) for k, v in qm.items() if isinstance(v, dict)})
+    inst = q.get("installation") or {}
+    check("quantisation kernel inside the package (built at packaging time), loaded",
+          inst.get("native_loaded") is True and inside(inst.get("native_library")), inst)
+    check("blue-noise mask and its provenance inside the package",
+          inside(inst.get("mask")) and inst.get("provenance_exists") is True, inst)
 else:
     check("quantisation endpoint (absent before this version)", False, st_q, required=False)
 

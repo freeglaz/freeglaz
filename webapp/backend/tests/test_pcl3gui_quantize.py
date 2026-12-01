@@ -622,3 +622,27 @@ def test_ostromoukhov_v2_keeps_exact_extremes_and_nothing_else_changes(q_for):
 
 def test_ostromoukhov_algorithm_identifiers():
     assert quantize.OstromoukhovQuantizer.algorithm.endswith("exact-extremes/2")
+
+
+def test_full_selftest_reference_images(native_kernel):
+    st = quantize.selftest(full=True)
+    assert all(v["ok"] and all(v["reference"].values()) and len(v["reference"]) == 6 for v in st.values()), st
+
+
+def test_shipped_reference_fingerprints_match_the_test_references():
+    from lib.z9_client import quantize_reference as QR
+    for img, d in QR.SHIPPED_SHA256.items():
+        assert d["image"] == EXPECTED[img]["image"]
+        assert d["round"] == EXPECTED[img]["round"] and d["bluenoise"] == EXPECTED[img]["bluenoise"]
+        assert d["bluenoise_tri"] == EXPECTED[img]["bluenoise_tri"]
+        assert d["ostromoukhov"] == LOCKED.get(img, EXPECTED[img]["ostromoukhov_prototype"])
+
+
+def test_api_quantization_full_reports_installation(native_kernel):
+    from fastapi.testclient import TestClient
+    from webapp.backend.main import app
+    data = TestClient(app).get("/api/print/quantization?full=true").json()
+    assert all(v["ok"] for v in data["methods"].values())
+    inst = data["installation"]
+    assert inst["native_loaded"] and inst["provenance_exists"] and inst["native_abi"] == 2
+    assert inst["mask_sha256_expected"] == quantize.MASK_SHA256

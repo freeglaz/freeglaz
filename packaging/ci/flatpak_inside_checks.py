@@ -82,11 +82,16 @@ check("ArgyllCMS udev rules shipped", Path("/app/argyll/usb/55-Argyll.rules").is
 # error-diffusion kernel is bundled and every method gives the recorded bytes here.
 if Path("/app/share/freeglaz/lib/z9_client/quantize.py").is_file():
     from lib.z9_client import quantize
-    st = quantize.selftest()
-    out["quantization"] = st
-    check("quantisation: every method available and self-test identical",
+    st = quantize.selftest(full=True)
+    inst = quantize.installation()
+    out["quantization"] = {"selftest": st, "installation": inst}
+    check("quantisation: every method available, self-test and the 6 reference images identical",
           all(v["available"] and v["ok"] for v in st.values()),
-          {m: (v["ok"], v["reason"]) for m, v in st.items()})
+          {m: (v["ok"], v["reason"], v.get("reference")) for m, v in st.items()})
+    check("quantisation kernel bundled in /app (built at packaging time), loaded",
+          inst["native_loaded"] and inst["native_library"].startswith("/app/"), inst)
+    check("blue-noise mask and its provenance bundled in /app",
+          inst["mask"].startswith("/app/") and inst["provenance_exists"], inst)
 
 
 def names(p):

@@ -192,7 +192,7 @@ def print_preview(
 
 
 @router.get("/quantization")
-def quantization_methods() -> dict:
+def quantization_methods(full: bool = False) -> dict:
     """PCL3GUI 16 -> 8-bit methods: availability in this installation and self-test.
 
     Read-only (about a millisecond). Declared before ``/{job_id}`` so it is not taken for a
@@ -200,7 +200,10 @@ def quantization_methods() -> dict:
     recorded bytes on the platform.
     """
     from lib.z9_client import quantize
-    return {"default": quantize.DEFAULT_METHOD, "methods": quantize.selftest()}
+    out = {"default": quantize.DEFAULT_METHOD, "methods": quantize.selftest(full=full)}
+    if full:
+        out["installation"] = quantize.installation()
+    return out
 
 
 @router.post("", response_model=StartPrintResponse, status_code=202)

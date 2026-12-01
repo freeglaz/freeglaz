@@ -11,7 +11,9 @@ name: qualify
 # the mode.
 on:
   push:
-    branches: ['release/**']
+    # feat/pcl3gui: branch-local qualification of the PCL3GUI quantisation (note 193); remove before any merge.
+    # release_tool prepare takes the version from pyproject.toml for a non-release ref.
+    branches: ['release/**', 'feat/pcl3gui']
   workflow_dispatch:
     inputs:
       mode:

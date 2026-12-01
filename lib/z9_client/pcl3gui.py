@@ -649,8 +649,6 @@ def static_issues(job) -> list:
         out.append("PCL3GUI is validated on sheets only; roll printing awaits a physical test")
     if job.page_layout != "paperwidth":
         out.append(f"PCL3GUI does not support page layout '{job.page_layout}'")
-    if job.max_detail != "OFF":
-        out.append("PCL3GUI sends 600 ppi: Max Detail must be OFF")
     if job.quality not in SUPPORTED_QUALITY:
         out.append(f"PCL3GUI is validated in quality HIGH only (requested {job.quality})")
     if job.rendermode not in SUPPORTED_RENDERMODE:

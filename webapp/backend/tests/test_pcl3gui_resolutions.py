@@ -220,3 +220,20 @@ def test_notice_not_qualified_is_one_message():
 def test_notice_raster_finer_than_the_declared_rendering(ppi, md):
     run, msg = pcl3gui.qualification_notice(_job(md=md), Z9, ppi)
     assert run is None and "finer than the rendering the printer declares" in msg
+
+
+# ─── Max Detail, independent of the resolution (C3) ───────────────────────
+
+@pytest.mark.parametrize("ppi", [300, 600, 1200])
+def test_max_detail_on_is_built_at_any_resolution(tmp_path, ppi):
+    k = math.ceil(12 / 25.4 * ppi / 250)
+    img = np.ascontiguousarray(np.tile(golden_image(), (k, k, 1)))
+    h, w = img.shape[:2]
+    tif = write_tiff(tmp_path / "g.tif", img, ppi=ppi)
+    job = job_at(tif, ppi, w, h, max_detail="ON")
+    job.validate()
+    assert pcl3gui.static_issues(job) == []
+    b = build(job, tmp_path / "g.prn")
+    assert b"@PJL SET MAXDETAIL = ON\n" in b.header
+    assert b"EXTRAPASSES" not in b.header
+    pcl3gui.verify_prn(b)

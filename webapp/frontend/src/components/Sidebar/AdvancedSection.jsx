@@ -138,9 +138,9 @@ export default function AdvancedSection({
             </div>
           </Row>
           <Row label={t('print.advanced_max_detail')}>
-            {/* PCL3GUI sends 600 ppi: Max Detail is forced off (and sent OFF, see App.jsx). */}
-            <Toggle on={value.maxDetail && value.pdl !== 'PCL3GUI'}
-                    disabled={value.pdl === 'PCL3GUI'}
+            {/* One switch for both print paths, independent of the file's resolution
+                (lot 187): sent as it is (lib/pcl3guiParams.js). */}
+            <Toggle on={!!value.maxDetail}
                     onChange={(v) => upd({ maxDetail: v })}/>
           </Row>
           <Row label={t('print.advanced_dry_time')}>

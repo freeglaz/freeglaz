@@ -97,7 +97,6 @@ def test_preview_pdf_default_unchanged(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("params,model,ppi,needle", [
-    ({"pdl": "PCL3GUI", "max_detail": "ON"}, "HP DesignJet Z9+ 44in", 600, "Max Detail"),
     ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ Pro 64in", 600, "Z9 (base model) only"),
 ])
 def test_preview_pcl3gui_blocks(monkeypatch, tmp_path, params, model, ppi, needle):
@@ -129,6 +128,23 @@ def test_preview_pcl3gui_resolutions(monkeypatch, tmp_path, ppi, status, needle)
         assert p["qualification"] is None
     if ppi < 72:
         assert any("Low resolution" in w for w in data["warnings"])
+
+
+@pytest.mark.parametrize("ppi,status,needle", [
+    (600, "qualified", "note 194 §11 (E1b)"),
+    (1200, "qualified", "note 194 §11 (E1c)"),
+    (300, "not_qualified", "Combination not qualified (quality HIGH, Max Detail ON)"),
+])
+def test_preview_pcl3gui_max_detail_on(monkeypatch, tmp_path, ppi, status, needle):
+    """Max Detail is no longer refused on PCL3GUI, and is never changed: the user's
+    choice goes as it is, with the status of the combination."""
+    data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "max_detail": "ON"}, ppi=ppi)
+    assert data["can_print"] is True, data["blocking_issues"]
+    notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    assert len(notices) == 1 and needle in notices[0], data["warnings"]
+    assert data["pcl3gui"]["status"] == status
+    assert data["pcl3gui"]["requested"]["max_detail"] == "ON"
+    assert data["pcl3gui"]["declared_rendering_ppi"] == 1200
 
 
 def test_preview_pcl3gui_anisotropic_is_refused(monkeypatch, tmp_path):
@@ -190,6 +206,19 @@ def test_worker_pcl3gui_spool_on_disk_progress_and_cleanup(monkeypatch, tmp_path
     progress = [(e.stage.value, e.progress) for e in events]
     assert ("rendering", 44) in progress and ("preflight", 73) in progress
     assert ("sending", 95) in progress and progress[-1] == ("done", 100)
+
+
+def test_worker_pcl3gui_sends_max_detail_as_chosen(monkeypatch, tmp_path):
+    seen = {}
+
+    def send(job, on_progress=None, **_):
+        seen["max_detail"] = job.max_detail
+        on_progress("done", {})
+
+    _fid, _events, coro = _run_worker(monkeypatch, tmp_path, send,
+                                      params={"pdl": "PCL3GUI", "max_detail": "ON"})
+    asyncio.run(coro)
+    assert seen["max_detail"] == "ON"
 
 
 def test_worker_pdf_path_job_folder_and_control(monkeypatch, tmp_path):

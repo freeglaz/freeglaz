@@ -143,7 +143,7 @@ _LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
 }
 
 def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
-                           family: Optional[str], *, paper_id: Optional[str] = None,
+                           family: Optional[str], *, paper_name: Optional[str] = None,
                            modes: Optional[dict] = None
                            ) -> tuple[list[str], list[str], dict]:
     """Blocking issues, warnings and facts of the PCL3GUI path, for the print preview.
@@ -211,7 +211,8 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                         status="qualified" if run is not None else "not_qualified",
                         raster_ppi=ppi,
                         qualification=run.as_dict() if run is not None else None,
-                        same_media=(run.media_id == paper_id) if run is not None else None,
+                        same_media=(pcl3gui.same_paper(run, paper_name) if run is not None
+                                    else None),
                         declared_rendering_ppi=(declared["horiz_ppi"] if declared else
                                                 pcl3gui.declared_rendering_ppi(
                                                     params.quality, params.max_detail)),

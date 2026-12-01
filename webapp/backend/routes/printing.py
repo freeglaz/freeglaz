@@ -142,7 +142,7 @@ def print_preview(
                 cache = request.app.state.printmodes_cache = {}
             modes = printer_modes.get_modes(z9, loaded.id, cache)
         p_blocking, p_warnings, pcl3gui_info = pcl3gui_preview_issues(
-            src, params, geometry, family, paper_id=loaded.id if loaded is not None else None,
+            src, params, geometry, family, paper_name=loaded.name if loaded is not None else None,
             modes=modes)
         blocking.extend(p_blocking)
         # The 8 -> 16-bit promotion notice is about the PDF path: PCL3GUI sends 8 bits.

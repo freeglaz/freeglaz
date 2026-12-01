@@ -757,7 +757,8 @@ class QualifiedRun:
     The key is (family, ppi, quality, max_detail, extra_passes), in PJL values. The rest is
     the exact provenance. A combination qualified on one paper is reasonably reused on the
     others of the same printer model (lot 186, category 1); it is not a print on each of
-    them, and the interface says on which paper it was printed.
+    them, and the interface says on which paper it was printed. The paper is named, not
+    identified by its key: a custom paper's key belongs to one printer (``same_paper``).
     """
     family: str            # printer_model family
     ppi: int               # raster resolution: CRD and ESC&u
@@ -769,7 +770,6 @@ class QualifiedRun:
     printer: str
     firmware: str
     media: str
-    media_id: str
     media_source: str
     gloss: str
     image: str
@@ -780,8 +780,7 @@ class QualifiedRun:
         return dict(self.__dict__)
 
 
-_PHOTOLUSTRE = ("HP DesignJet Z9 24in", "JGR9_09_26_06.1", "Canson Photolustre RC",
-                "0000000000000000000000000000C057", "MANUALFEED")
+_PHOTOLUSTRE = ("HP DesignJet Z9 24in", "JGR9_09_26_06.1", "Canson Photolustre RC", "MANUALFEED")
 QUALIFIED_RUNS = (
     QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "OFF", "OFF", "fast600dpi", 12,
                  *_PHOTOLUSTRE, "FULLPAGE", "A4 sheets, photographs and gradients",
@@ -796,6 +795,13 @@ QUALIFIED_RUNS = (
                  *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
                  "note 194 §11 (E1c)"),
 )
+
+
+def same_paper(run: QualifiedRun, paper_name: Optional[str]) -> bool:
+    """Whether the loaded paper is the one ``run`` was printed on, by its name (case and
+    surrounding spaces ignored). Informative only: the interface then omits "printed on
+    another paper"."""
+    return bool(paper_name) and run.media.strip().casefold() == paper_name.strip().casefold()
 
 
 def job_extra_passes(job) -> str:

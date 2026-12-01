@@ -417,3 +417,13 @@ def test_selftest_route(monkeypatch, tmp_path):
     assert r.status_code == 200 and r.json()["ok"] is True
     assert {k: v["prn_sha256"] for k, v in r.json()["combinations"].items()} == \
         {str(k): v for k, v in pcl3gui.SELFTEST_PRN_SHA256.items()}
+
+
+
+def test_same_paper_by_name_not_by_key():
+    run = pcl3gui.qualification(Z9, 300, "HIGH", "OFF")
+    assert not hasattr(run, "media_id")
+    assert pcl3gui.same_paper(run, "Canson Photolustre RC")
+    assert pcl3gui.same_paper(run, "  canson photolustre rc ")
+    assert not pcl3gui.same_paper(run, "Canson Baryta Prestige")
+    assert not pcl3gui.same_paper(run, None) and not pcl3gui.same_paper(run, "")

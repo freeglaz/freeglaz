@@ -8,6 +8,7 @@ import { fmtPct } from '../../lib/format.js';
  *   - F_mismatch → orange banner above
  *   - E_printing → label + progress + Cancel button
  *   - C_oversized → disabled, label "Print · image too large"
+ *   - C_blocked → disabled, label "Cannot print" (the reasons are on the preview)
  *   - otherwise → solid HP Blue button or disabled neutral gray
  */
 export default function PrintButton({ state, progress = 0, geomStale = false, onPrint, onCancel }) {
@@ -60,7 +61,9 @@ export default function PrintButton({ state, progress = 0, geomStale = false, on
             ${printable
               ? 'bg-accent hover:bg-accent-press text-on-accent shadow-sm cursor-pointer'
               : 'bg-sunken-deep text-text-faint cursor-not-allowed'}`}>
-          {state === UIState.C_OVERSIZED ? t('print.action_print_oversized') : t('print.action_print')}
+          {state === UIState.C_OVERSIZED ? t('print.action_print_oversized')
+            : state === UIState.C_BLOCKED ? t('print.action_print_blocked')
+            : t('print.action_print')}
         </button>
       )}
     </div>

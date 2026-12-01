@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getFilePreviewUrl } from '../../api/client.js';
 
@@ -67,8 +67,10 @@ export default function PaperPreview({
   printable_x_mm, printable_y_mm, printable_w_mm, printable_h_mm,
   overflow_mm,
   blocking_issues = [],
+  warnings = [],
   centered = false,
   oversize = false,
+  blocked = oversize,
   position_x_mm = 0, position_y_mm = 0,
   draggable = false,
   dragAxis = 'xy',
@@ -262,8 +264,11 @@ export default function PaperPreview({
         </div>
       )}
 
-      {oversize && (
-        <div className="absolute top-3.5 right-3.5 z-[3] bg-danger text-white px-3 py-2 rounded flex items-start gap-2 text-xs font-medium shadow-lg max-w-[340px]">
+      {(blocked || warnings.length > 0) && (
+      <div className="absolute top-3.5 right-3.5 z-[3] flex flex-col gap-2 max-w-[340px]">
+      {blocked && (
+        <div data-preview-blocking={oversize ? 'oversize' : 'blocked'}
+             className="bg-danger text-white px-3 py-2 rounded flex items-start gap-2 text-xs font-medium shadow-lg">
           <AlertCircle size={13} strokeWidth={2} className="flex-shrink-0 mt-0.5"/>
           <div className="flex-1 min-w-0">
             {blocking_issues.length > 0 ? (
@@ -279,15 +284,30 @@ export default function PaperPreview({
               // Fallback if the backend did not return any messages
               // (theoretically never, but defensive for mocks
               // or an old backend).
-              <div>{t('print.preview_oversize_fallback')}</div>
+              <div>{oversize ? t('print.preview_oversize_fallback') : t('print.preview_blocked_fallback')}</div>
             )}
-            {overflowParts.length > 0 && (
+            {oversize && overflowParts.length > 0 && (
               <div className="font-mono text-[10.5px] opacity-75 mt-1">
                 {overflowParts.join(' · ')}
               </div>
             )}
           </div>
         </div>
+      )}
+      {warnings.length > 0 && (
+        // Non-blocking notices of the backend preview, kept apart from the blocking reasons.
+        <div data-preview-warnings={warnings.length}
+             className="bg-surface text-text-strong border border-warn px-3 py-2 rounded flex items-start gap-2 text-xs shadow-lg">
+          <AlertTriangle size={13} strokeWidth={2} className="flex-shrink-0 mt-0.5 text-warn"/>
+          <div className="flex-1 min-w-0">
+            <div className="font-medium mb-0.5">{t('print.preview_warnings_title', { count: warnings.length })}</div>
+            {warnings.map((msg, i) => (
+              <div key={i} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>{msg}</div>
+            ))}
+          </div>
+        </div>
+      )}
+      </div>
       )}
 
       {/* Paper frame */}

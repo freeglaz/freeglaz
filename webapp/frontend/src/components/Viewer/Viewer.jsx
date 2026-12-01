@@ -144,6 +144,8 @@ export default function Viewer({
           printable_h_mm={g?.printable_h_mm}
           overflow_mm={file.preview.overflow_mm}
           blocking_issues={file.preview.blocking_issues}
+          warnings={file.preview.warnings}
+          blocked={state === UIState.C_OVERSIZED || state === UIState.C_BLOCKED}
           centered={centered}
           oversize={state === UIState.C_OVERSIZED}
           position_x_mm={advanced?.positionX ?? autoX}

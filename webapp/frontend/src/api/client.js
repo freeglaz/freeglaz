@@ -5,6 +5,7 @@
 
 import * as mocks from './mocks.js';
 import i18n from '../i18n';
+import { hasOverflow } from '../lib/previewIssues.js';
 
 // Mocks are OPT-IN: active ONLY if VITE_USE_MOCKS==='true' (explicit dev).
 // Default (prod, fresh clone without .env) = REAL backend → the mock cannot leak
@@ -124,6 +125,8 @@ function mapPreview(raw) {
   const fits = raw.can_print;
   return {
     fits,
+    // Blocked because the image leaves the printable area (vs any other blocking reason).
+    oversize: !fits && hasOverflow(g),
     overflow_mm: fits ? undefined : {
       left:   g.overflow_left_mm   ?? 0,
       top:    g.overflow_top_mm    ?? 0,

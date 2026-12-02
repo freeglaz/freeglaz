@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from webapp.backend.services import job_preview
@@ -33,7 +34,7 @@ def test_thumbnail_reads_lzw(tmp_path):
     assert out is not None and out.size == (300, 250)
 
 
-def _run_with_finalize_spy(monkeypatch, tmp_path, gloss):
+def _run_with_finalize_spy(monkeypatch, tmp_path, gloss, **extra):
     from webapp.backend.services import job_lifecycle
     from webapp.backend.tests.test_pcl3gui_webapp import _run_worker
     seen = {}
@@ -50,7 +51,7 @@ def _run_with_finalize_spy(monkeypatch, tmp_path, gloss):
         on_progress("done", {})
 
     _fid, events, coro = _run_worker(monkeypatch, tmp_path, send,
-                                     params={"gloss_enhancer": gloss})
+                                     params={"gloss_enhancer": gloss, **extra})
     asyncio.run(coro)
     return seen
 
@@ -61,6 +62,18 @@ def test_composite_shows_the_gloss_enhancer_when_on(monkeypatch, tmp_path):
 
 def test_composite_hides_the_gloss_enhancer_when_off(monkeypatch, tmp_path):
     assert _run_with_finalize_spy(monkeypatch, tmp_path, "OFF")["gloss_enhancer"] is False
+
+
+@pytest.mark.parametrize("orientation", [0, 90, 180, 270])
+def test_composite_gets_the_job_orientation(monkeypatch, tmp_path, orientation):
+    """The thumbnail turns the source as the print does: the worker passes the orientation
+    with the oriented dimensions."""
+    seen = _run_with_finalize_spy(monkeypatch, tmp_path, "OFF", orientation=orientation)
+    ref = _run_with_finalize_spy(monkeypatch, tmp_path / "ref", "OFF")
+    assert seen["orientation"] == orientation
+    turned = orientation in (90, 270)
+    assert (seen["image_w_mm"], seen["image_h_mm"]) == (
+        (ref["image_h_mm"], ref["image_w_mm"]) if turned else (ref["image_w_mm"], ref["image_h_mm"]))
 
 
 def test_demo_job_queue_has_the_real_shape():

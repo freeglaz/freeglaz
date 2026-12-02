@@ -541,6 +541,8 @@ async def run_real_job(
                     # Effective GE: job.gloss after the lib's capability guard
                     # (FULLPAGE / OFF; the API never sends "image").
                     "gloss_enhancer": job.gloss == "FULLPAGE",
+                    # the dimensions above are oriented: the source is turned likewise
+                    "orientation": params.orientation,
                 }
                 await job_lifecycle.finalize_submitted_job_async(
                     z9, source, prn, before_uuids,

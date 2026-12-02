@@ -216,9 +216,10 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                     info["cost"] = {**cost, "disk_free_bytes": free,
                                     "notes": pcl3gui.cost_notes(cost)}
                     W, H = pcl3gui.oriented_size(ri.width, ri.height, params.orientation)
-                    run = pcl3gui.qualification(family, ppi, params.quality, params.max_detail,
-                                                job.extra_passes, media_source=job.media_source)
-                    reserves = pcl3gui.raster_reserves(job, run, W, H, page_length=page_length)
+                    runs = pcl3gui.qualifications(family, ppi, params.quality,
+                                                  params.max_detail, job.extra_passes,
+                                                  media_source=job.media_source)
+                    reserves = pcl3gui.raster_reserves(job, runs, W, H, page_length=page_length)
                     run, notice = pcl3gui.qualification_notice(job, family, ppi, modes=modes,
                                                                reserves=reserves)
                     info.update(raster_px=[W, H], row_bytes_estimate=pcl3gui.row_bytes_estimate(W),

@@ -124,7 +124,11 @@ assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_h
   ] };
   const items = reserveItems(info, 'en');
   assert(items.map((i) => i.code).join() === 'size,rows,page_length', 'reserves kept in order, unknown dropped');
-  assert(reserveItems({ reserves: [{ code: 'roll' }] }, 'fr')[0].key === 'print.pcl3gui_reserve_roll', 'roll reserve shown');
+  assert(reserveItems({ reserves: [{ code: 'roll' }] }, 'fr').length === 0, 'no roll reserve since the roll prints of 2/12');
+  const merged = reserveItems({ reserves: [{ code: 'size', printed_width_px: 13819, printed_rows: 402,
+    printed_rasters: [[5669, 3784], [13819, 402]], width_px: 13819, rows: 3784 }] }, 'en');
+  assert(merged[0].params.printed === '5,669 × 3,784 px, 13,819 × 402 px', 'size: every printed raster, each on its own');
+  assert(items[0].params.printed === '4,488 × 6,141 px', 'size: one run without the list keeps its own raster');
   assert(items[0].params.w === '14,173' && items[0].params.pw === '4,488', 'pixel counts localised (en)');
   assert(items[1].params.longest === '20,192', 'longest row received shown');
   assert(items[1].key === 'print.pcl3gui_reserve_rows_wider', 'wider than any printed: its own wording');
@@ -135,7 +139,9 @@ assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_h
   assert(reserveItems({}, 'fr').length === 0 && reserveItems(null, 'fr').length === 0, 'no reserves -> none');
   const frp = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).print;
   const enp = JSON.parse(read(join(src, 'i18n/locales/en.json'))).print;
-  for (const k of ['pcl3gui_not_qualified_roll_hint', 'pcl3gui_reserve_roll', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider', 'pcl3gui_reserve_page_length',
+  assert(!('pcl3gui_reserve_roll' in frp) && !('pcl3gui_reserve_roll' in enp), 'roll reserve text gone (fr, en)');
+  assert(frp.pcl3gui_reserve_size.includes('{{printed}}') && enp.pcl3gui_reserve_size.includes('{{printed}}'), 'size: the printed rasters listed');
+  for (const k of ['pcl3gui_not_qualified_roll_hint', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider', 'pcl3gui_reserve_page_length',
     'pcl3gui_d_size', 'pcl3gui_d_size_value', 'pcl3gui_source_MANUALFEED', 'pcl3gui_source_ROLL']) {
     assert(k in frp && k in enp, `print.${k} in fr and en`);
   }

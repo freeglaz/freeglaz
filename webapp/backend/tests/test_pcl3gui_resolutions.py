@@ -197,14 +197,53 @@ def test_neighbours_are_not_qualified(family, ppi, quality, md, ep):
     assert pcl3gui.qualification(family, ppi, quality, md, ep, media_source="MANUALFEED") is None
 
 
-@pytest.mark.parametrize("ppi,md", [(600, "OFF"), (600, "ON"), (300, "OFF"), (1200, "ON")])
-def test_a_roll_job_is_never_announced_as_printed(ppi, md):
-    """The four combinations were printed on the manual feed: on the roll, whose page, cut and
-    transport differ, the same selectors are not qualified (lot 186, note 196)."""
+@pytest.mark.parametrize("ppi,md", [(600, "OFF"), (300, "OFF"), (1200, "ON")])
+def test_a_roll_job_is_never_announced_as_printed_by_a_sheet(ppi, md):
+    """Printed on the manual feed only: on the roll, whose page, cut and transport differ, the
+    same selectors are not qualified (lot 186, note 196)."""
     assert pcl3gui.qualification(Z9, ppi, "HIGH", md, media_source="MANUALFEED") is not None
     assert pcl3gui.qualification(Z9, ppi, "HIGH", md, media_source="ROLL") is None
     run, msg = pcl3gui.qualification_notice(_job(md=md, source="ROLL"), Z9, ppi)
     assert run is None and "already printed" not in msg and "not qualified" in msg
+
+
+def test_the_roll_prints_of_2_december_qualify_their_own_combinations():
+    """600 HIGH Max Detail on the roll: the photograph and the strip (Photolustre RC); 600
+    HIGH with extra passes: the poster (a custom coated paper, named generically). Each
+    by a roll print, never by the sheet's."""
+    runs = pcl3gui.qualifications(Z9, 600, "HIGH", "ON", media_source="ROLL")
+    assert [(r.max_width_px, r.max_rows, r.max_row_bytes) for r in runs] \
+        == [(5669, 3784, 16938), (13819, 402, 82)]
+    assert {(r.media, r.media_source, r.recorded_mode, r.passes, r.date) for r in runs} \
+        == {("Canson Photolustre RC", "ROLL", "fast600dpi", 16, "2026-12-02")}
+    assert [r.gloss for r in runs] == ["FULLPAGE", "OFF"]
+    poster = pcl3gui.qualifications(Z9, 600, "HIGH", "OFF", "ON", media_source="ROLL")
+    assert [(r.max_width_px, r.max_rows, r.max_row_bytes, r.recorded_mode, r.passes)
+            for r in poster] == [(14034, 19866, 15723, "fast600dpi", 8)]
+    assert poster[0].media == "custom coated paper (profile made by the printer)"
+    run, msg = pcl3gui.qualification_notice(_job(md="ON", source="ROLL"), Z9, 600)
+    assert run is runs[0] and "already printed" in msg
+    # extra passes without Max Detail: printed on the roll only, not on a sheet
+    assert pcl3gui.qualification(Z9, 600, "HIGH", "OFF", "ON", media_source="MANUALFEED") is None
+
+
+def test_observations_are_never_merged_into_a_size_never_printed():
+    """The strip is wide and short, the photograph narrow and long: a raster as wide as one and
+    as long as the other was never printed, so it is not covered."""
+    runs = pcl3gui.qualifications(Z9, 600, "HIGH", "ON", media_source="ROLL")
+    job = _job(md="ON", source="ROLL")
+    assert pcl3gui.raster_reserves(job, runs, 5669, 3784) == []
+    # the strip's own size: covered as a size; its rows (82 bytes) were nearly blank, so the
+    # estimate for a photograph that wide still says so
+    r = pcl3gui.raster_reserves(job, runs, 13819, 402)
+    assert [x["code"] for x in r] == ["rows"] and r[0]["wider"] is False
+    r = pcl3gui.raster_reserves(job, runs, 13819, 3784)
+    assert [x["code"] for x in r] == ["size", "rows"]
+    assert r[0]["printed_rasters"] == [[5669, 3784], [13819, 402]]
+    assert "5669 x 3784 px and 13819 x 402 px, each on its own" in r[0]["text"]
+    # one run given alone keeps its own wording
+    one = pcl3gui.raster_reserves(job, runs[0], 6000, 100)
+    assert one[0]["printed_rasters"] == [[5669, 3784]] and "up to 5669 x 3784 px" in one[0]["text"]
 
 
 def test_the_paper_source_has_no_default():
@@ -418,19 +457,19 @@ def test_the_sheet_cases_of_the_selftest_are_unchanged():
 
 def test_selftest_roll_case():
     """Z9 base model, roll, 600 HIGH Max Detail, image 20 mm from the left and 7.5 mm from
-    the top: the page worked out by hand, the roll accepted and not announced as printed,
-    the raster decoded back. Generated, not qualified."""
+    the top: the page worked out by hand, the roll accepted and announced by a roll print
+    (2/12), never by the sheet's, the raster decoded back. Same bytes as before."""
     c = pcl3gui.selftest()["combinations"]["roll-600"]
     assert c["ok"] is True and c["error"] == "", c
     assert set(c["checks"]) == {
-        "accepted_on_the_roll", "not_announced_as_printed", "header", "paper_source",
+        "accepted_on_the_roll", "announced_by_a_roll_print", "header", "paper_source",
         "margins", "page_geometry", "page_length", "raster_configuration", "decoded_raster",
         "prn_bytes"}
     assert (c["ppi"], c["quality"], c["max_detail"], c["media_source"]) == (600, "HIGH", "ON", "ROLL")
     assert c["offset_mm"] == [20.0, 7.5] and c["prn_sha256"] == pcl3gui.SELFTEST_ROLL_PRN_SHA256
     assert c["pjl"] == pcl3gui.SELFTEST_ROLL_PJL
     assert c["pjl"]["PAPERLENGTH"] == "655" and c["pjl"]["MEDIASOURCE"] == "ROLL"
-    assert "not qualified" in c["scope"]
+    assert "nothing about the physical print" in c["scope"]
 
 
 def test_selftest_roll_case_detects_a_changed_page(monkeypatch):
@@ -444,13 +483,14 @@ def test_selftest_roll_case_detects_a_changed_page(monkeypatch):
     assert all(r["combinations"][k]["ok"] for k in ("300", "600", "1200"))
 
 
-def test_selftest_roll_case_fails_if_the_roll_were_announced_as_printed(monkeypatch):
-    sheet = pcl3gui.qualification(Z9, 600, "HIGH", "ON", media_source="MANUALFEED")
-    from dataclasses import replace
+def test_selftest_roll_case_fails_without_a_roll_print(monkeypatch):
+    """Should the roll prints leave the table, the roll would only have the sheet's print:
+    the check fails rather than announce the sheet's."""
     monkeypatch.setattr(pcl3gui, "QUALIFIED_RUNS",
-                        pcl3gui.QUALIFIED_RUNS + (replace(sheet, media_source="ROLL"),))
+                        tuple(r for r in pcl3gui.QUALIFIED_RUNS if r.media_source != "ROLL"))
     c = pcl3gui.selftest()["combinations"]["roll-600"]
-    assert c["ok"] is False and c["checks"]["not_announced_as_printed"] is False
+    assert c["ok"] is False and c["checks"]["announced_by_a_roll_print"] is False
+    assert c["prn_sha256"] == pcl3gui.SELFTEST_ROLL_PRN_SHA256
 
 
 def test_selftest_detects_a_changed_stream(monkeypatch):
@@ -510,7 +550,7 @@ def test_each_qualification_states_the_largest_raster_printed(ppi, md, w, h, row
 
 
 def test_experience_limits_are_the_largest_printed():
-    assert pcl3gui.WIDEST_RASTER_PRINTED_PX == 8976
+    assert pcl3gui.WIDEST_RASTER_PRINTED_PX == 14034      # the A1 poster of 2/12
     assert pcl3gui.LONGEST_ROW_RECEIVED_BYTES == 20192
     assert pcl3gui.PJL_PAPERLENGTH_DOCUMENTED_MAX == 432000
 
@@ -538,15 +578,17 @@ def test_rows_wider_than_any_printed_are_said_not_refused():
     assert [x["code"] for x in r] == ["rows"] and r[0]["wider"] is True
     assert r[0]["row_bytes_estimate"] == pcl3gui.row_bytes_estimate(14173) > 32767
     assert r[0]["longest_row_received"] == 20192 and "20192 bytes" in r[0]["text"]
-    assert "wider than any raster freeglaz has printed (8976 px)" in r[0]["text"]
+    assert "wider than any raster freeglaz has printed (14034 px)" in r[0]["text"]
     assert "estimate made before encoding" in r[0]["text"]
     assert "measured when the PRN is built" in r[0]["text"]
     assert [x["code"] for x in pcl3gui.raster_reserves(_job(), _run(1200, "ON"), 9000, 100)] \
         == ["size", "rows"]
+    r = pcl3gui.raster_reserves(_job(), None, 14035, 100)
+    assert r[0]["wider"] is True and pcl3gui.raster_reserves(_job(), None, 14034, 100)[0]["wider"] is False
 
 
 def test_width_and_row_length_are_kept_apart():
-    """A raster no wider than the widest printed (8976 px) can still have rows longer than
+    """A raster no wider than the widest printed (14034 px) can still have rows longer than
     the longest received (20192 bytes): the encoded length depends on the content. The
     preview only has the estimate; the length is measured when the PRN is built."""
     r = pcl3gui.raster_reserves(_job(), None, 7000, 100)

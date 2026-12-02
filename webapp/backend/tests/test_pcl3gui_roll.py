@@ -224,13 +224,14 @@ def _job(source="ROLL", md="OFF"):
                            media_source=source)
 
 
-def test_the_roll_is_generated_not_qualified():
+def test_a_combination_printed_on_sheets_only_is_not_qualified_on_the_roll():
     run, msg = pcl3gui.qualification_notice(_job(), Z9, 600,
                                             reserves=pcl3gui.raster_reserves(_job(), None, 300, 250))
     assert run is None
     assert "not qualified on this paper source" in msg
     assert "printed on the manual feed (notes 181-183, 193), never on the roll" in msg
-    assert "On the roll, freeglaz has never printed on this path" in msg
+    # the roll itself (placement, cut, gloss window) was printed on 2/12: no roll reserve
+    assert "freeglaz has never printed" not in msg
     assert msg.count("PCL3GUI (experimental") == 1
 
 
@@ -239,8 +240,9 @@ def test_selectors_never_printed_anywhere_say_so_on_the_roll():
     assert run is None and "never printed on a Z9" in msg
 
 
-def test_the_roll_reserve_comes_first_and_only_for_the_roll():
-    assert [r["code"] for r in pcl3gui.raster_reserves(_job(), None, 9000, 10)] == ["roll", "rows"]
+def test_no_roll_reserve_since_the_roll_prints_of_2_december():
+    assert [r["code"] for r in pcl3gui.raster_reserves(_job(), None, 9000, 10)] == ["rows"]
+    assert pcl3gui.raster_reserves(_job(), None, 300, 250) == []
     assert pcl3gui.raster_reserves(_job("MANUALFEED"), None, 300, 250) == []
 
 
@@ -279,13 +281,13 @@ def test_preview_roll_is_printable_and_not_qualified(monkeypatch, tmp_path):
     assert data["can_print"] is True, data["blocking_issues"]
     p = data["pcl3gui"]
     assert p["status"] == "not_qualified" and p["qualification"] is None
-    assert [r["code"] for r in p["reserves"]] == ["roll"]
+    assert p["reserves"] == []
     # 600 ppi, HIGH, Max Detail OFF (the API's default): printed on the manual feed, not on the roll
     assert p["qualified_on_sheet"]["reference"] == "notes 181-183, 193"
     assert p["page_length_mm"] == pytest.approx(5 + 250 / 600 * 25.4 + 5, abs=0.05)
     notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
     assert len(notices) == 1
-    assert "never on the roll" in notices[0] and "On the roll, freeglaz has never printed" in notices[0]
+    assert "never on the roll" in notices[0] and "freeglaz has never printed" not in notices[0]
     assert not any("sheets only" in w for w in data["warnings"] + data["blocking_issues"])
     g = data["geometry"]
     assert g["media_source"] == "ROLL" and g["image_x_mm"] == pytest.approx(5.0)

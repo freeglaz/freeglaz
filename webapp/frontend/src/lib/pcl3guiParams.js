@@ -111,7 +111,8 @@ export function backendExtraPasses(advanced) {
 
 // ─── How far the qualification reaches (lot 186, freeglaz note 196) ────────
 
-const RESERVES = ['roll', 'size', 'rows', 'page_length'];
+// No 'roll' reserve since the prints of 2/12 on the roll (note 196 §21).
+const RESERVES = ['size', 'rows', 'page_length'];
 
 /** The reserves of the preview (PrintPreview.pcl3gui.reserves) as { key, params } for the
  * interface, numbers localised; unknown codes are dropped. Reasons for caution, never for
@@ -128,6 +129,9 @@ export function reserveItems(info, lang) {
       key: `print.pcl3gui_reserve_${r.code}${r.code === 'rows' && r.wider ? '_wider' : ''}`,
       params: {
         pw: nf.format(r.printed_width_px ?? 0), ph: nf.format(r.printed_rows ?? 0),
+        // size: every raster printed with the combination, each on its own (never merged).
+        printed: (r.printed_rasters || [[r.printed_width_px ?? 0, r.printed_rows ?? 0]])
+          .map(([w, h]) => `${nf.format(w)} × ${nf.format(h)} px`).join(', '),
         w: nf.format(r.width_px ?? 0), h: nf.format(r.rows ?? 0),
         bytes: nf.format(r.row_bytes_estimate ?? 0), widest: nf.format(r.widest_printed_px ?? 0),
         longest: nf.format(r.longest_row_received ?? 0),

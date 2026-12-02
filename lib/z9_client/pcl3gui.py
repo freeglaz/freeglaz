@@ -792,6 +792,7 @@ class QualifiedRun:
 
 
 _PHOTOLUSTRE = ("HP DesignJet Z9 24in", "JGR9_09_26_06.1", "Canson Photolustre RC", "MANUALFEED")
+_PHOTOLUSTRE_ROLL = _PHOTOLUSTRE[:3] + ("ROLL",)
 QUALIFIED_RUNS = (
     # 28/11: 3539 x 2362 (rows up to 10 497 bytes), twice; 30/11: 4488 x 6141 (12 698 bytes).
     QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "OFF", "OFF", "fast600dpi", 12,
@@ -807,6 +808,24 @@ QUALIFIED_RUNS = (
     QualifiedRun(printer_model.FAMILY_Z9, 1200, "HIGH", "ON", "OFF", "fast1200dpi", 16,
                  *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
                  "note 194 §11 (E1c)", max_width_px=8976, max_rows=3780, max_row_bytes=20192),
+    # 2/12, first prints on the roll (24-inch roll 1), each from the interface, each kept
+    # apart: a raster as wide as the strip and as long as the photograph was never printed.
+    # The firmware was not read on 2/12; the version is the last one known.
+    QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "ON", "OFF", "fast600dpi", 16,
+                 *_PHOTOLUSTRE_ROLL, "FULLPAGE", "24 x 16 cm photograph, 20 mm offset",
+                 "2026-12-02", "note 196 §21 (photograph)",
+                 max_width_px=5669, max_rows=3784, max_row_bytes=16938),
+    QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "ON", "OFF", "fast600dpi", 16,
+                 *_PHOTOLUSTRE_ROLL, "OFF", "585 x 17 mm placement strip",
+                 "2026-12-02", "note 196 §21 (strip)",
+                 max_width_px=13819, max_rows=402, max_row_bytes=82),
+    # A custom paper with a profile made by the printer, named generically: it stands for
+    # that one paper, not for HP coated papers in general.
+    QualifiedRun(printer_model.FAMILY_Z9, 600, "HIGH", "OFF", "ON", "fast600dpi", 8,
+                 "HP DesignJet Z9 24in", "JGR9_09_26_06.1",
+                 "custom coated paper (profile made by the printer)", "ROLL", "OFF",
+                 "A1 poster, rotated 90 degrees", "2026-12-02", "note 196 §21 (poster)",
+                 max_width_px=14034, max_rows=19866, max_row_bytes=15723),
 )
 # The widest raster and the longest ESC*b#W row the Z9 has received from freeglaz on this
 # path, all combinations together. Two separate facts: the widest raster (E1c, a test
@@ -839,12 +858,19 @@ def qualification(family: Optional[str], ppi: int, quality: str, max_detail: str
     """The run that qualifies this combination on this paper source (PJL MEDIASOURCE), or
     None (generable, not qualified). The source has no default: a roll job must never be
     announced as printed because a sheet was."""
+    runs = qualifications(family, ppi, quality, max_detail, extra_passes,
+                          media_source=media_source)
+    return runs[0] if runs else None
+
+
+def qualifications(family: Optional[str], ppi: int, quality: str, max_detail: str,
+                   extra_passes: str = "OFF", *, media_source: str) -> tuple:
+    """Every run printed with this combination on this paper source, in table order. Each
+    covers the raster printed with it, not the union of their sizes (``raster_reserves``)."""
     key = (family, ppi, quality, max_detail, extra_passes, media_source)
-    for run in QUALIFIED_RUNS:
-        if (run.family, run.ppi, run.quality, run.max_detail, run.extra_passes,
-                run.media_source) == key:
-            return run
-    return None
+    return tuple(run for run in QUALIFIED_RUNS
+                 if (run.family, run.ppi, run.quality, run.max_detail, run.extra_passes,
+                     run.media_source) == key)
 
 
 def declared_rendering_ppi(quality: str, max_detail: str) -> int:
@@ -927,10 +953,12 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
     """What this job has beyond what was printed, as ``{"code", "text", ...}`` items.
 
     A qualification covers its selectors on its paper source up to the size printed with
-    them, not every size (lot 186). These are reasons for caution, never for refusal:
-    - ``roll``: a roll job (lot 186: nothing printed on the roll on this path yet);
-    - ``size``: a qualified combination, with a raster larger (``width`` x ``height``,
-      after rotation) than the largest printed with it;
+    them, not every size (lot 186). ``run`` is one QualifiedRun, several (``qualifications``)
+    or None. These are reasons for caution, never for refusal:
+    - ``size``: a qualified combination, with a raster (``width`` x ``height``, after
+      rotation) that no single run printed with it covers: each run covers its own raster,
+      never the union of their sizes (a raster as wide as one and as long as another was
+      not printed);
     - ``rows``: rows that may be longer than any the Z9 has received from freeglaz
       (LONGEST_ROW_RECEIVED_BYTES) by the estimate made before encoding
       (``row_bytes_estimate``), or a raster wider than any printed
@@ -942,18 +970,23 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
       range HP documented for earlier DesignJets.
     """
     out = []
-    if getattr(job, "media_source", None) == "ROLL":
-        out.append({"code": "roll",
-                    "text": "On the roll, freeglaz has never printed on this path: the PJL "
-                            "page is the PDF path's, cut at its end as in HP Click's roll "
-                            "jobs, but where a page narrower than the roll lands, the cut "
-                            "and the gloss window are not verified in PCL3GUI"})
-    if run is not None and (width > run.max_width_px or height > run.max_rows):
-        out.append({"code": "size", "printed_width_px": run.max_width_px,
-                    "printed_rows": run.max_rows, "width_px": width, "rows": height,
-                    "text": f"This combination was printed with rasters up to "
-                            f"{run.max_width_px} x {run.max_rows} px; this one is {width} x "
-                            f"{height} px, so its acceptance by the Z9 is not verified"})
+    # The roll itself (placement of a page narrower than the roll, cut at the end of the
+    # page, gloss window) was printed on 2/12 (note 196 §21): no roll reserve any more; a
+    # combination never printed on the roll is said by the notice itself.
+    runs = () if run is None else (run,) if isinstance(run, QualifiedRun) else tuple(run)
+    if runs and not any(width <= r.max_width_px and height <= r.max_rows for r in runs):
+        big = max(runs, key=lambda r: r.max_width_px * r.max_rows)
+        printed = [[r.max_width_px, r.max_rows] for r in runs]
+        sizes = " and ".join(f"{w} x {h} px" for w, h in printed)
+        out.append({"code": "size", "printed_width_px": big.max_width_px,
+                    "printed_rows": big.max_rows, "printed_rasters": printed,
+                    "width_px": width, "rows": height,
+                    "text": (f"This combination was printed with rasters up to {sizes}"
+                             if len(runs) == 1 else
+                             f"This combination was printed with rasters of {sizes}, each "
+                             f"on its own")
+                            + f"; this one is {width} x {height} px, so its acceptance by "
+                              "the Z9 is not verified"})
     est = row_bytes_estimate(width)
     wider = width > WIDEST_RASTER_PRINTED_PX
     if wider or est > LONGEST_ROW_RECEIVED_BYTES:
@@ -1516,7 +1549,7 @@ def _selftest_roll(d: Path) -> dict:
              "model": "HP DesignJet Z9 (base model)", "offset_mm": [c["offset_x_mm"],
                                                                   c["offset_y_mm"]],
              "ok": False, "checks": {}, "error": "",
-             "scope": "generated, not qualified: nothing about the physical print"}
+             "scope": "generated: the self-test says nothing about the physical print"}
     try:
         tif = d / "selftest_roll.tif"
         tifffile.imwrite(tif, img, photometric="rgb", resolution=(ppi, ppi),
@@ -1533,9 +1566,10 @@ def _selftest_roll(d: Path) -> dict:
         job.validate()
         accepted = static_issues(job) == []
         z9 = printer_model.FAMILY_Z9
-        never_printed = (
-            qualification(z9, ppi, c["quality"], md, media_source="ROLL") is None
-            and qualification(z9, ppi, c["quality"], md, media_source="MANUALFEED") is not None)
+        # Since 2/12 this combination was printed on the roll: it must be announced by a
+        # roll print, never by the sheet's (the paper source is part of the key).
+        roll_run = qualification(z9, ppi, c["quality"], md, media_source="ROLL")
+        announced_by_roll_print = roll_run is not None and roll_run.media_source == "ROLL"
         b = build_prn(job, d / "selftest_roll.prn", pjl_geometry(job), check_disk=False,
                       **SELFTEST_ROLL_IDENT)
         verify_prn(b)
@@ -1554,7 +1588,7 @@ def _selftest_roll(d: Path) -> dict:
                      pjl={k: got.get(k) for k in want})
         entry["checks"] = {
             "accepted_on_the_roll": accepted,
-            "not_announced_as_printed": never_printed,
+            "announced_by_a_roll_print": announced_by_roll_print,
             "header": (got.get("PRINTQUALITY") == "HIGH" and got.get("MAXDETAIL") == md
                        and "RESOLUTION" not in got and "EXTRAPASSES" not in got
                        and head.endswith("@PJL ENTER LANGUAGE=PCL3GUI\n")),
@@ -1588,8 +1622,8 @@ def selftest(work_dir=None) -> dict:
     decoded raster against the rounded source (computed apart from the encoder), and the
     PRN bytes against SELFTEST_PRN_SHA256. Then the roll case (SELFTEST_ROLL_KEY,
     ``_selftest_roll``): the same four checks, plus the paper source, the margins, the
-    page and its length against SELFTEST_ROLL_PJL, the job accepted on the roll and not
-    announced as printed. Used by the packaging checks.
+    page and its length against SELFTEST_ROLL_PJL, the job accepted on the roll and
+    announced by a roll print (2/12), never by the sheet's. Used by the packaging checks.
     """
     import tempfile
 

@@ -400,12 +400,57 @@ def test_unitless_300_ppi_on_both_paths(monkeypatch, tmp_path):
 
 def test_selftest_gives_the_recorded_bytes():
     r = pcl3gui.selftest()
-    assert r["ok"] is True and set(r["combinations"]) == {"300", "600", "1200"}
+    assert r["ok"] is True and set(r["combinations"]) == {"300", "600", "1200", "roll-600"}
     for ppi, md in pcl3gui.SELFTEST_COMBINATIONS:
         c = r["combinations"][str(ppi)]
         assert (c["ppi"], c["max_detail"], c["error"]) == (ppi, md, "")
         assert all(c["checks"].values()), c["checks"]
         assert c["prn_sha256"] == pcl3gui.SELFTEST_PRN_SHA256[ppi]
+
+
+def test_the_sheet_cases_of_the_selftest_are_unchanged():
+    """Lot 186 adds a roll case; the three sheet cases and their bytes stay those of lot 187
+    (qualified in the packages, note 195 §19)."""
+    assert pcl3gui.SELFTEST_COMBINATIONS == ((300, "OFF"), (600, "ON"), (1200, "ON"))
+    assert {k: v[:8] for k, v in pcl3gui.SELFTEST_PRN_SHA256.items()} == \
+        {300: "8365c8b4", 600: "57bf5a48", 1200: "55c06dc5"}
+
+
+def test_selftest_roll_case():
+    """Z9 base model, roll, 600 HIGH Max Detail, image 20 mm from the left and 7.5 mm from
+    the top: the page worked out by hand, the roll accepted and not announced as printed,
+    the raster decoded back. Generated, not qualified."""
+    c = pcl3gui.selftest()["combinations"]["roll-600"]
+    assert c["ok"] is True and c["error"] == "", c
+    assert set(c["checks"]) == {
+        "accepted_on_the_roll", "not_announced_as_printed", "header", "paper_source",
+        "margins", "page_geometry", "page_length", "raster_configuration", "decoded_raster",
+        "prn_bytes"}
+    assert (c["ppi"], c["quality"], c["max_detail"], c["media_source"]) == (600, "HIGH", "ON", "ROLL")
+    assert c["offset_mm"] == [20.0, 7.5] and c["prn_sha256"] == pcl3gui.SELFTEST_ROLL_PRN_SHA256
+    assert c["pjl"] == pcl3gui.SELFTEST_ROLL_PJL
+    assert c["pjl"]["PAPERLENGTH"] == "655" and c["pjl"]["MEDIASOURCE"] == "ROLL"
+    assert "not qualified" in c["scope"]
+
+
+def test_selftest_roll_case_detects_a_changed_page(monkeypatch):
+    monkeypatch.setitem(pcl3gui.SELFTEST_ROLL_PJL, "PAPERLENGTH", "1000")
+    monkeypatch.setitem(pcl3gui.SELFTEST_ROLL_PJL, "LEFTMARGIN", "0")
+    r = pcl3gui.selftest()
+    c = r["combinations"]["roll-600"]
+    assert r["ok"] is False and c["ok"] is False
+    assert c["checks"]["page_length"] is False and c["checks"]["margins"] is False
+    assert c["checks"]["decoded_raster"] and c["checks"]["prn_bytes"]
+    assert all(r["combinations"][k]["ok"] for k in ("300", "600", "1200"))
+
+
+def test_selftest_roll_case_fails_if_the_roll_were_announced_as_printed(monkeypatch):
+    sheet = pcl3gui.qualification(Z9, 600, "HIGH", "ON", media_source="MANUALFEED")
+    from dataclasses import replace
+    monkeypatch.setattr(pcl3gui, "QUALIFIED_RUNS",
+                        pcl3gui.QUALIFIED_RUNS + (replace(sheet, media_source="ROLL"),))
+    c = pcl3gui.selftest()["combinations"]["roll-600"]
+    assert c["ok"] is False and c["checks"]["not_announced_as_printed"] is False
 
 
 def test_selftest_detects_a_changed_stream(monkeypatch):
@@ -414,6 +459,7 @@ def test_selftest_detects_a_changed_stream(monkeypatch):
     assert r["ok"] is False
     assert r["combinations"]["600"]["checks"]["prn_bytes"] is False
     assert r["combinations"]["300"]["ok"] and r["combinations"]["1200"]["ok"]
+    assert r["combinations"]["roll-600"]["ok"]
 
 
 def test_selftest_reports_an_error_instead_of_raising(monkeypatch):
@@ -431,7 +477,8 @@ def test_selftest_route(monkeypatch, tmp_path):
     r = TestClient(app).get("/api/print/raster-selftest")
     assert r.status_code == 200 and r.json()["ok"] is True
     assert {k: v["prn_sha256"] for k, v in r.json()["combinations"].items()} == \
-        {str(k): v for k, v in pcl3gui.SELFTEST_PRN_SHA256.items()}
+        {**{str(k): v for k, v in pcl3gui.SELFTEST_PRN_SHA256.items()},
+         "roll-600": pcl3gui.SELFTEST_ROLL_PRN_SHA256}
 
 
 

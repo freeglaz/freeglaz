@@ -220,8 +220,9 @@ def quantization_methods(full: bool = False) -> dict:
 @router.get("/raster-selftest")
 def raster_selftest() -> dict:
     """PCL3GUI raster path self-test: one small PRN per combination a Z9 printed besides
-    600 ppi (300 ppi; 600 and 1200 ppi with Max Detail), built, decoded and checked
-    against the recorded bytes (``pcl3gui.selftest``). Read-only, offline, a few
+    600 ppi (300 ppi; 600 and 1200 ppi with Max Detail), and one roll job of the Z9 base
+    model (600 ppi with Max Detail, generated, not qualified), built, decoded and checked
+    against the recorded bytes and page (``pcl3gui.selftest``). Read-only, offline, a few
     milliseconds; declared before ``/{job_id}``. Used by the packaging checks.
     """
     from lib.z9_client import pcl3gui

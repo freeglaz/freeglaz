@@ -1457,6 +1457,128 @@ SELFTEST_PRN_SHA256 = {
 }
 
 
+# The roll of the Z9 base model (lot 186, freeglaz note 196): generated, not qualified.
+# One deterministic case checks the roll job the code builds, as a package sees it: 600 ppi
+# HIGH with Max Detail, the image placed 20 mm from the left and 7.5 mm from the top of a
+# 24-inch roll, an economical page (image + 5 mm at the bottom). It qualifies nothing
+# physically: where the page lands on the roll, the cut, the gloss window and the Z9's
+# acceptance are not verified by it.
+SELFTEST_ROLL_KEY = "roll-600"
+SELFTEST_ROLL = dict(ppi=600, quality="HIGH", max_detail="ON", roll_w_mm=609.6,
+                     offset_x_mm=20.0, offset_y_mm=7.5)
+# Its PJL page, worked out by hand from the job, in PJL units (720 per inch): image
+# 300 x 250 px at 600 ppi = 360 x 300; left 20 mm = 567, top 7.5 mm = 213; right and bottom
+# 142 on the roll (5 mm); EFFECTIVE* one unit inside, as on the sheet (EFFECTIVEBOTTOMMARGIN
+# = BOTTOMMARGIN, HP Click writes 141).
+SELFTEST_ROLL_PJL = {
+    "MEDIASOURCE": "ROLL",
+    "TOPMARGIN": "213", "LEFTMARGIN": "567", "BOTTOMMARGIN": "142", "RIGHTMARGIN": "142",
+    "EFFECTIVETOPMARGIN": "212", "EFFECTIVELEFTMARGIN": "566",
+    "EFFECTIVEBOTTOMMARGIN": "142", "EFFECTIVERIGHTMARGIN": "141",
+    "PAPERWIDTH": "1069", "EFFECTIVEWIDTH": "360", "EFFECTIVELENGTH": "300",
+    "PAPERLENGTH": "655",      # top + image + bottom = 213 + 300 + 142: the cut length
+}
+SELFTEST_ROLL_IDENT = dict(username="freeglaz-selftest", timestamp="20261202000000",
+                           job_uuid="00000000-0000-4186-8000-000000000186",
+                           job_name="selftest PCL3GUI roll (1 page) - freeglaz")
+
+
+def selftest_roll_image() -> np.ndarray:
+    """300 x 250 16-bit RGB (10 mm or more at 600 ppi), integer arithmetic only: chromatic
+    texture, a flat band, a ramp and a white patch."""
+    y, x = np.mgrid[0:250, 0:300].astype(np.int64)
+    img = np.stack([(x * 1237 + y * 311) % 65536, (x * 733 + y * 1601) % 65536,
+                    (x * 97 + y * 2017 + 12345) % 65536], -1)
+    img[100:140] = 51400
+    img[180:190, 20:200] = (x[180:190, 20:200] * 300)[..., None]
+    img[200:230, 220:300] = 65535
+    return img.astype(np.uint16)
+
+
+# SHA-256 of the roll self-test PRN (selftest_roll_image, SELFTEST_ROLL_IDENT, rounding);
+# the laboratory's own decoder gives the rounded source back from it (note 196 §17).
+SELFTEST_ROLL_PRN_SHA256 = "53b0b6196fd56c19bb2f77bc53f0b76c4a2379648a86de6f7270710f41f2146a"
+
+
+def _selftest_roll(d: Path) -> dict:
+    """The roll case of ``selftest``, in folder ``d``."""
+    import tifffile
+
+    from . import printer_model
+    from .printing import MECHANICAL_MARGINS_MM, PrintJob, pjl_geometry
+
+    c = SELFTEST_ROLL
+    ppi, md = c["ppi"], c["max_detail"]
+    img = selftest_roll_image()
+    h, w = img.shape[:2]
+    want_rows = hashlib.sha256(quantize.round16(img).tobytes()).hexdigest()
+    entry = {"ppi": ppi, "quality": c["quality"], "max_detail": md, "media_source": "ROLL",
+             "model": "HP DesignJet Z9 (base model)", "offset_mm": [c["offset_x_mm"],
+                                                                  c["offset_y_mm"]],
+             "ok": False, "checks": {}, "error": "",
+             "scope": "generated, not qualified: nothing about the physical print"}
+    try:
+        tif = d / "selftest_roll.tif"
+        tifffile.imwrite(tif, img, photometric="rgb", resolution=(ppi, ppi),
+                         resolutionunit="INCH", metadata=None)
+        image_h_mm = h / ppi * 25.4
+        job = PrintJob(tiff_path=tif, paper_id="0" * 32, media_source="ROLL",
+                       sheet_w_mm=c["roll_w_mm"],
+                       sheet_h_mm=(c["offset_y_mm"] + image_h_mm
+                                   + MECHANICAL_MARGINS_MM["ROLL"]["bottom"]),
+                       image_w_mm=w / ppi * 25.4, image_h_mm=image_h_mm,
+                       offset_x_mm=c["offset_x_mm"], offset_y_mm=c["offset_y_mm"],
+                       gloss="OFF", quality=c["quality"], rendermode="COLOR", max_detail=md,
+                       drytime="NORMAL", cutter="ON", copies=1, pdl="PCL3GUI")
+        job.validate()
+        accepted = static_issues(job) == []
+        z9 = printer_model.FAMILY_Z9
+        never_printed = (
+            qualification(z9, ppi, c["quality"], md, media_source="ROLL") is None
+            and qualification(z9, ppi, c["quality"], md, media_source="MANUALFEED") is not None)
+        b = build_prn(job, d / "selftest_roll.prn", pjl_geometry(job), check_disk=False,
+                      **SELFTEST_ROLL_IDENT)
+        verify_prn(b)
+        rows = []
+        info = decode_prn(b.prn_path, rows.append)
+        data = b.prn_path.read_bytes()
+        head = b.header.decode("utf-8")
+        got = {k: v[0] for k, v in parse_pjl(head)[0].items() if k != "JOBATTR"}
+        want = SELFTEST_ROLL_PJL
+
+        def same(*keys):
+            return all(got.get(k) == want[k] for k in keys)
+
+        sha = hashlib.sha256(data).hexdigest()
+        entry.update(prn_sha256=sha, prn_bytes=b.size, max_row_bytes=b.max_row_bytes,
+                     pjl={k: got.get(k) for k in want})
+        entry["checks"] = {
+            "accepted_on_the_roll": accepted,
+            "not_announced_as_printed": never_printed,
+            "header": (got.get("PRINTQUALITY") == "HIGH" and got.get("MAXDETAIL") == md
+                       and "RESOLUTION" not in got and "EXTRAPASSES" not in got
+                       and head.endswith("@PJL ENTER LANGUAGE=PCL3GUI\n")),
+            "paper_source": same("MEDIASOURCE"),
+            "margins": same("TOPMARGIN", "LEFTMARGIN", "BOTTOMMARGIN", "RIGHTMARGIN",
+                            "EFFECTIVETOPMARGIN", "EFFECTIVELEFTMARGIN",
+                            "EFFECTIVEBOTTOMMARGIN", "EFFECTIVERIGHTMARGIN"),
+            "page_geometry": same("PAPERWIDTH", "EFFECTIVEWIDTH", "EFFECTIVELENGTH"),
+            "page_length": (same("PAPERLENGTH") and int(got["PAPERLENGTH"])
+                            == int(got["TOPMARGIN"]) + int(got["EFFECTIVELENGTH"])
+                            + int(got["BOTTOMMARGIN"])),
+            "raster_configuration": (info["crd"] == crd(ppi) and info["unit"] == ppi
+                                     and data.count(b"\x1b&u") == 1
+                                     and data.count(b"\x1b*r%dS" % w) == 1),
+            "decoded_raster": ((info["width"], info["rows"]) == (w, h)
+                               and hashlib.sha256(b"".join(rows)).hexdigest() == want_rows),
+            "prn_bytes": sha == SELFTEST_ROLL_PRN_SHA256,
+        }
+        entry["ok"] = all(entry["checks"].values())
+    except Exception as e:  # noqa: BLE001 — reported, the check fails
+        entry["error"] = f"{type(e).__name__}: {e}"
+    return entry
+
+
 def selftest(work_dir=None) -> dict:
     """Build, decode and check one small PRN per combination of SELFTEST_COMBINATIONS.
 
@@ -1464,7 +1586,10 @@ def selftest(work_dir=None) -> dict:
     each: the PJL header (PRINTQUALITY HIGH, the MAXDETAIL asked, neither RESOLUTION nor
     EXTRAPASSES), the raster configuration (CRD = ESC&u = the resolution, one ESC&u), the
     decoded raster against the rounded source (computed apart from the encoder), and the
-    PRN bytes against SELFTEST_PRN_SHA256. Used by the packaging checks.
+    PRN bytes against SELFTEST_PRN_SHA256. Then the roll case (SELFTEST_ROLL_KEY,
+    ``_selftest_roll``): the same four checks, plus the paper source, the margins, the
+    page and its length against SELFTEST_ROLL_PJL, the job accepted on the roll and not
+    announced as printed. Used by the packaging checks.
     """
     import tempfile
 
@@ -1513,5 +1638,6 @@ def selftest(work_dir=None) -> dict:
             except Exception as e:  # noqa: BLE001 — reported, the check fails
                 entry["error"] = f"{type(e).__name__}: {e}"
             combos[str(ppi)] = entry
+        combos[SELFTEST_ROLL_KEY] = _selftest_roll(Path(d))
     return {"ok": all(c["ok"] for c in combos.values()), "combinations": combos,
             "image": f"{w} x {h}, 16-bit, rounding", "reference": "freeglaz note 194 §11 (E1)"}

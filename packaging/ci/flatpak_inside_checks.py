@@ -95,15 +95,17 @@ if Path("/app/share/freeglaz/lib/z9_client/quantize.py").is_file():
 
 
 # PCL3GUI raster path (lib/z9_client/pcl3gui.py, when this version has the self-test): one
-# small PRN per combination a Z9 printed besides 600 ppi, built, decoded and checked here.
+# small PRN per combination a Z9 printed besides 600 ppi, and one roll job of the Z9 base
+# model (generated, not qualified: lot 186), built, decoded and checked here.
 if Path("/app/share/freeglaz/lib/z9_client/pcl3gui.py").is_file():
     from lib.z9_client import pcl3gui
     if hasattr(pcl3gui, "selftest"):
         rs = pcl3gui.selftest()
         out["pcl3gui_raster"] = rs
-        check("PCL3GUI raster self-test: 300 HIGH, 600 HIGH Max Detail, 1200 HIGH Max Detail: header, "
-              "raster configuration, decoded raster and PRN bytes identical",
-              rs["ok"] and set(rs["combinations"]) == {"300", "600", "1200"},
+        check("PCL3GUI raster self-test: 300 HIGH, 600 HIGH Max Detail, 1200 HIGH Max Detail on the "
+              "sheet, 600 HIGH Max Detail on the roll: header, paper source, margins, page and its "
+              "length (roll), raster configuration, decoded raster and PRN bytes identical",
+              rs["ok"] and set(rs["combinations"]) == {"300", "600", "1200", "roll-600"},
               {k: (v["checks"], v["error"], v.get("prn_sha256")) for k, v in rs["combinations"].items()})
 
 

@@ -82,15 +82,18 @@ else:
     check("quantisation endpoint (absent before this version)", False, st_q, required=False)
 
 # PCL3GUI raster path (versions that have it): one small PRN per combination a Z9 printed
-# besides 600 ppi (300; 600 and 1200 with Max Detail), built, decoded and checked here.
+# besides 600 ppi (300; 600 and 1200 with Max Detail), and one roll job of the Z9 base model
+# (600 with Max Detail, offsets, generated, not qualified: lot 186), built, decoded and
+# checked here. The roll case says nothing about the physical print.
 st_r, r = get("/api/print/raster-selftest")
 if st_r == 404:
     check("PCL3GUI raster self-test endpoint (absent before this version)", False, st_r, required=False)
 else:
     rc = (r.get("combinations") if isinstance(r, dict) else None) or {}
-    check("PCL3GUI raster self-test: 300 HIGH, 600 HIGH Max Detail, 1200 HIGH Max Detail: header, "
-          "raster configuration, decoded raster and PRN bytes identical",
-          st_r == 200 and set(rc) == {"300", "600", "1200"} and r.get("ok") is True
+    check("PCL3GUI raster self-test: 300 HIGH, 600 HIGH Max Detail, 1200 HIGH Max Detail on the "
+          "sheet, 600 HIGH Max Detail on the roll: header, paper source, margins, page and its "
+          "length (roll), raster configuration, decoded raster and PRN bytes identical",
+          st_r == 200 and set(rc) == {"300", "600", "1200", "roll-600"} and r.get("ok") is True
           and all(v.get("ok") for v in rc.values()),
           {k: (v.get("checks"), v.get("error"), v.get("prn_sha256")) for k, v in rc.items()} or r)
 

@@ -167,7 +167,8 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                   "qualification": None, "same_media": None,
                   "declared_rendering_ppi": None, "cost": None, "declared_mode": None,
                   "printer_modes": {"read": modes is not None,
-                                    "choices": pcl3gui.declared_choices(modes)},
+                                    "choices": pcl3gui.declared_choices(modes,
+                                                                        params.rendermode)},
                   "raster_px": None, "row_bytes_estimate": None, "page_length_mm": None,
                   "reserves": [], "qualified_on_sheet": None}
     if family != printer_model.FAMILY_Z9:
@@ -218,7 +219,8 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                     W, H = pcl3gui.oriented_size(ri.width, ri.height, params.orientation)
                     runs = pcl3gui.qualifications(family, ppi, params.quality,
                                                   params.max_detail, job.extra_passes,
-                                                  media_source=job.media_source)
+                                                  media_source=job.media_source,
+                                                  rendermode=params.rendermode)
                     reserves = pcl3gui.raster_reserves(job, runs, W, H, page_length=page_length)
                     run, notice = pcl3gui.qualification_notice(job, family, ppi, modes=modes,
                                                                reserves=reserves)
@@ -229,7 +231,8 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                         # such, never taken for a print on this source.
                         sheet = pcl3gui.qualification(family, ppi, params.quality,
                                                       params.max_detail, job.extra_passes,
-                                                      media_source="MANUALFEED")
+                                                      media_source="MANUALFEED",
+                                                      rendermode=params.rendermode)
                         info["qualified_on_sheet"] = sheet.as_dict() if sheet else None
                     info.update(
                         status="qualified" if run is not None else "not_qualified",

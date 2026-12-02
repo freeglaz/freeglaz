@@ -83,7 +83,13 @@ SUPPORTED_MEDIA_SOURCES = ("MANUALFEED", "ROLL")
 # announced as such; AUTOSELECT is not offered (note 195, Q2).
 PJL_QUALITY = {"HIGH": "HIGH", "FAST": "DRAFT", "NORMAL": "NORMAL"}
 SUPPORTED_EXTRA_PASSES = ("OFF", "ON")
-SUPPORTED_RENDERMODE = ("COLOR",)
+# PJL RENDERMODE: COLOR, or GRAYSCALE when the user asks for it. A rendering mode of the
+# printer, independent of the raster (lot 186, note 197 §C): HP's library writes the same
+# RGB raster and CRD for every mode, the Z9 declares every contone mode in COLOR, GRAYSCALE
+# and BLACKANDWHITE alike, and the PDF path already prints GRAYSCALE. The raster, the CRD,
+# the quantisation and COLORSPACE stay those of COLOR: no desaturation on the host.
+# BLACKANDWHITE (semantics not established) and TRUEBLACK (not declared) are not offered.
+SUPPORTED_RENDERMODE = ("COLOR", "GRAYSCALE")
 
 # Resolution tolerance (pixels per inch: the two axes must agree within it) and size
 # consistency tolerance (mm: the raster at its whole resolution against the TIFF's size).
@@ -683,7 +689,7 @@ def static_issues(job) -> list:
         out.append(f"invalid extra_passes '{job_extra_passes(job)}' (expected: "
                    f"{SUPPORTED_EXTRA_PASSES})")
     if job.rendermode not in SUPPORTED_RENDERMODE:
-        out.append(f"PCL3GUI is validated in colour only (requested {job.rendermode})")
+        out.append(f"PCL3GUI prints in colour or greyscale only (requested {job.rendermode})")
     if job.copies != 1:
         out.append(f"PCL3GUI is validated for one copy only (requested {job.copies})")
     return out
@@ -757,8 +763,8 @@ def raster_issues(job, info: RasterInfo) -> list:
 class QualifiedRun:
     """A combination printed on a real printer, and what the printer recorded for it.
 
-    The key is (family, ppi, quality, max_detail, extra_passes, media_source), in PJL
-    values: a combination printed on the manual feed is not printed on the roll, whose
+    The key is (family, ppi, quality, max_detail, extra_passes, media_source, rendermode),
+    in PJL values: a combination printed on the manual feed is not printed on the roll, whose
     page, cut and transport differ (lot 186, freeglaz note 196). The rest is the exact
     provenance. A combination qualified on one paper is reasonably reused on the
     others of the same printer model (lot 186, category 1); it is not a print on each of
@@ -786,6 +792,9 @@ class QualifiedRun:
     max_width_px: int = 0
     max_rows: int = 0
     max_row_bytes: int = 0
+    # PJL RENDERMODE, part of the key: a greyscale job is never announced as printed
+    # because a colour one was.
+    rendermode: str = "COLOR"
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -854,23 +863,26 @@ def job_extra_passes(job) -> str:
 
 
 def qualification(family: Optional[str], ppi: int, quality: str, max_detail: str,
-                  extra_passes: str = "OFF", *, media_source: str) -> Optional[QualifiedRun]:
+                  extra_passes: str = "OFF", *, media_source: str,
+                  rendermode: str = "COLOR") -> Optional[QualifiedRun]:
     """The run that qualifies this combination on this paper source (PJL MEDIASOURCE), or
     None (generable, not qualified). The source has no default: a roll job must never be
     announced as printed because a sheet was."""
     runs = qualifications(family, ppi, quality, max_detail, extra_passes,
-                          media_source=media_source)
+                          media_source=media_source, rendermode=rendermode)
     return runs[0] if runs else None
 
 
 def qualifications(family: Optional[str], ppi: int, quality: str, max_detail: str,
-                   extra_passes: str = "OFF", *, media_source: str) -> tuple:
-    """Every run printed with this combination on this paper source, in table order. Each
-    covers the raster printed with it, not the union of their sizes (``raster_reserves``)."""
-    key = (family, ppi, quality, max_detail, extra_passes, media_source)
+                   extra_passes: str = "OFF", *, media_source: str,
+                   rendermode: str = "COLOR") -> tuple:
+    """Every run printed with this combination on this paper source, in this rendering mode,
+    in table order. Each covers the raster printed with it, not the union of their sizes
+    (``raster_reserves``)."""
+    key = (family, ppi, quality, max_detail, extra_passes, media_source, rendermode)
     return tuple(run for run in QUALIFIED_RUNS
                  if (run.family, run.ppi, run.quality, run.max_detail, run.extra_passes,
-                     run.media_source) == key)
+                     run.media_source, run.rendermode) == key)
 
 
 def declared_rendering_ppi(quality: str, max_detail: str) -> int:
@@ -1020,17 +1032,23 @@ def qualification_notice(job, family: Optional[str], ppi: int, *,
     (``raster_reserves``) are appended to the same message: one notice, not several.
     """
     ep = job_extra_passes(job)
+    rendermode = getattr(job, "rendermode", "COLOR") or "COLOR"
     run = qualification(family, ppi, job.quality, job.max_detail, ep,
-                        media_source=job.media_source)
+                        media_source=job.media_source, rendermode=rendermode)
     tail = "".join(f". {r['text']}" for r in reserves)
+    if rendermode == "GRAYSCALE":
+        # said before the reserves: the printer renders in grey, the host changes nothing
+        tail = (". Greyscale is the printer's rendering (RENDERMODE GRAYSCALE): the RGB values "
+                "are sent unchanged, and the printer may render a coloured image in grey") + tail
     head = f"PCL3GUI (experimental): raster sent at {ppi} ppi, not resampled"
     if run is not None:
         return run, (f"{head}; combination already printed ({run.printer}, {run.media}, "
                      f"{run.reference})" + tail)
     selectors = (f"quality {job.quality}, Max Detail {job.max_detail}"
-                 + (", extra passes" if ep == "ON" else ""))
+                 + (", extra passes" if ep == "ON" else "")
+                 + (", greyscale" if rendermode == "GRAYSCALE" else ""))
     on_sheet = (qualification(family, ppi, job.quality, job.max_detail, ep,
-                              media_source="MANUALFEED")
+                              media_source="MANUALFEED", rendermode=rendermode)
                 if job.media_source != "MANUALFEED" else None)
     if on_sheet is not None:
         msg = (f"{head}. Combination not qualified on this paper source ({selectors}): "
@@ -1040,8 +1058,7 @@ def qualification_notice(job, family: Optional[str], ppi: int, *,
     else:
         msg = (f"{head}. Combination not qualified ({selectors}): never printed on a Z9, so "
                "acceptance, print size and print mode are not verified")
-    declared = declared_mode(modes, job.quality, job.max_detail, ep,
-                             getattr(job, "rendermode", "COLOR") or "COLOR")
+    declared = declared_mode(modes, job.quality, job.max_detail, ep, rendermode)
     if modes and declared is None:
         # A mode the printer does not list has no declared rendering to compare with.
         return None, msg + ". The printer declares no such mode for this paper" + tail

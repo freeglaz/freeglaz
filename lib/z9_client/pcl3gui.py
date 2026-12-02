@@ -90,6 +90,10 @@ SUPPORTED_EXTRA_PASSES = ("OFF", "ON")
 # the quantisation and COLORSPACE stay those of COLOR: no desaturation on the host.
 # BLACKANDWHITE (semantics not established) and TRUEBLACK (not declared) are not offered.
 SUPPORTED_RENDERMODE = ("COLOR", "GRAYSCALE")
+# Copies: one job, one PRN, one transmission; the printer makes the copies (COPIES = N for
+# the job, PAGECOPIES = 1: HP's SDK documents job copies as multiplicative with the page
+# copies). 1 to 99, as HP Click and the interface. Never several jobs from the host.
+MAX_COPIES = 99
 
 # Resolution tolerance (pixels per inch: the two axes must agree within it) and size
 # consistency tolerance (mm: the raster at its whole resolution against the TIFF's size).
@@ -658,7 +662,7 @@ def build_pjl_header(job, geometry: dict, *, username: str, timestamp: str, job_
         f'@PJL SET MEDIAID = "{job.paper_id}"',
         f"@PJL SET MEDIASOURCE = {job.media_source}",
         "@PJL SET NESTMODE = OFF",
-        f"@PJL SET PAGECOPIES = {job.copies}",
+        "@PJL SET PAGECOPIES = 1",                 # the copies are the job's (COPIES)
         "@PJL SET PRINTAREA = FULLSIZE",
         f"@PJL SET PRINTQUALITY = {PJL_QUALITY.get(job.quality, job.quality)}",
         "@PJL SET RENDERINTENT = PERCEPTUAL",
@@ -690,8 +694,8 @@ def static_issues(job) -> list:
                    f"{SUPPORTED_EXTRA_PASSES})")
     if job.rendermode not in SUPPORTED_RENDERMODE:
         out.append(f"PCL3GUI prints in colour or greyscale only (requested {job.rendermode})")
-    if job.copies != 1:
-        out.append(f"PCL3GUI is validated for one copy only (requested {job.copies})")
+    if not isinstance(job.copies, int) or not 1 <= job.copies <= MAX_COPIES:
+        out.append(f"PCL3GUI prints 1 to {MAX_COPIES} copies (requested {job.copies})")
     return out
 
 
@@ -978,6 +982,8 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
       wider than the widest printed can still have longer rows (content), and a wider one
       may not. The length is only estimated here; the PRN's own is measured when it is
       built (``BuildInfo.max_row_bytes``, logged when sent);
+    - ``copies``: more than one copy, made by the printer from one job: never printed with
+      more than one copy, so not qualified by a one-copy print;
     - ``page_length``: a PJL page (``page_length``, decipoints) beyond the PAPERLENGTH
       range HP documented for earlier DesignJets.
     """
@@ -1013,6 +1019,13 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
                               "longest row the Z9 has received from freeglaz; the actual "
                               "length depends on the image and is measured when the PRN is "
                               "built"})
+    copies = getattr(job, "copies", 1) or 1
+    if isinstance(copies, int) and copies > 1:
+        out.append({"code": "copies", "copies": copies,
+                    "text": f"{copies} copies: one job, copied by the printer (COPIES = "
+                            f"{copies}, the page once). Never printed on the Z9 with more than "
+                            "one copy: the number printed, the cut between copies and the "
+                            "paper reported are not verified"})
     if page_length is not None and page_length > PJL_PAPERLENGTH_DOCUMENTED_MAX:
         mm = page_length / 720 * 25.4
         out.append({"code": "page_length", "page_length_mm": round(mm, 1),

@@ -513,3 +513,25 @@ def icc_match_status(
     if not paper_icc_color_hash and not paper_icc_name:
         return "unknown", "Paper ICC profile not resolved (Z9 unavailable?)"
     return "unknown", "Insufficient data to compare the ICC profiles"
+
+
+def copies_paper_estimate(geometry, copies: int) -> dict:
+    """The copies asked for and the paper they would take, from the page of one copy.
+
+    One job, copied by the printer: the PRN, its size, the disk and the preparation time are
+    those of one copy and are not multiplied. The paper is an estimate: on the roll, N times
+    the page cut for one copy (whether the printer cuts between copies, and how much paper a
+    short page really takes, are not established); on sheets, N sheets. ``geometry`` may be
+    None (no paper loaded): the request alone is returned.
+    """
+    out = {"requested": copies, "estimate": True}
+    if geometry is None or geometry.sheet_width_mm <= 0 or geometry.sheet_height_mm <= 0:
+        return out
+    if geometry.media_source == "ROLL":
+        per = round(geometry.sheet_height_mm, 1)
+        out.update(kind="roll", per_copy_mm=per, total_mm=round(per * copies, 1),
+                   width_mm=round(geometry.sheet_width_mm, 1))
+    else:
+        out.update(kind="sheets", sheets=copies,
+                   sheet_mm=[round(geometry.sheet_width_mm, 1), round(geometry.sheet_height_mm, 1)])
+    return out

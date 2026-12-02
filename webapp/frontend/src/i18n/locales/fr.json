@@ -191,7 +191,11 @@
     "recorded_mode_hint": "Mode que l'imprimante a enregistré pour ce travail (statistiques des travaux)",
     "reported_paper": "Papier rapporté : {{length}} × {{width}} mm",
     "requested_page": "page demandée : {{length}} × {{width}} mm",
-    "reported_paper_hint": "Papier que l'imprimante rapporte pour ce travail (statistiques des travaux), longueur × largeur : toute la feuille pour une feuille, la longueur de rouleau utilisée pour un rouleau. La page demandée est la page PJL envoyée par freeglaz. Ni l'une ni l'autre n'est une mesure physique."
+    "reported_paper_hint": "Papier que l'imprimante rapporte pour ce travail (statistiques des travaux), longueur × largeur : toute la feuille pour une feuille, la longueur de rouleau utilisée pour un rouleau. La page demandée est la page PJL envoyée par freeglaz. Ni l'une ni l'autre n'est une mesure physique.",
+    "copies_requested": "Copies demandées : {{n}}",
+    "copies_reported": "imprimées selon l'imprimante : {{n}}",
+    "sheets_reported": "feuilles rapportées : {{n}}",
+    "copies_hint": "Copies demandées, puis copies et feuilles que l'imprimante rapporte dans les statistiques des travaux. Rapportées, pas mesurées."
   },
   "print": {
     "action_print": "Imprimer",
@@ -359,7 +363,11 @@
     "pcl3gui_undeclared_hint": "L'imprimante ne déclare pas ce mode pour ces réglages sur ce papier : réglage conservé, résultat non vérifié.",
     "advanced_extra_passes": "Passes supplémentaires",
     "pcl3gui_d_recorded": "Mode enregistré pour ce travail",
-    "pcl3gui_d_recorded_value": "relevé auprès de l'imprimante une fois le tirage terminé, et affiché dans la file des travaux"
+    "pcl3gui_d_recorded_value": "relevé auprès de l'imprimante une fois le tirage terminé, et affiché dans la file des travaux",
+    "copies_estimate_roll": "{{n}} copies, un seul travail : environ {{total}} m de rouleau ({{per}} mm par copie), estimation.",
+    "copies_estimate_sheets": "{{n}} copies, un seul travail : {{n}} feuilles de {{w}} × {{h}} mm, estimation.",
+    "copies_estimate_hint": "L'imprimante fait les copies d'un seul travail. Le papier est estimé d'après la page d'une copie ; la coupe entre les copies n'est pas vérifiée.",
+    "pcl3gui_reserve_copies": "{{n}} copies : un seul travail, copié par l'imprimante. Jamais imprimé sur la Z9 avec plus d'une copie : le nombre de tirages, la coupe entre les copies et le papier rapporté ne sont pas vérifiés."
   },
   "papers": {
     "section_favorites": "Favoris",

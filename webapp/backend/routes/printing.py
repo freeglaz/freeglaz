@@ -131,6 +131,7 @@ def print_preview(
             )
             blocking.extend(g_blocking)
             warnings.extend(g_warnings)
+    copies_info = print_geometry.copies_paper_estimate(geometry, params.copies)
     pcl3gui_info = None
     if params.pdl == "PCL3GUI":
         from webapp.backend.services import printer_modes
@@ -192,6 +193,7 @@ def print_preview(
         icc_match=icc_match,
         icc_match_reason=icc_reason,
         pcl3gui=pcl3gui_info,
+        copies=copies_info,
     )
 
 

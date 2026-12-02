@@ -191,7 +191,11 @@
     "recorded_mode_hint": "Mode the printer recorded for this job (job statistics)",
     "reported_paper": "Paper reported: {{length}} × {{width}} mm",
     "requested_page": "page asked: {{length}} × {{width}} mm",
-    "reported_paper_hint": "Paper the printer reports for this job (job statistics), length × width: the whole sheet for a sheet, the length of roll used for a roll. The page asked is the PJL page freeglaz sent. Neither is a physical measurement."
+    "reported_paper_hint": "Paper the printer reports for this job (job statistics), length × width: the whole sheet for a sheet, the length of roll used for a roll. The page asked is the PJL page freeglaz sent. Neither is a physical measurement.",
+    "copies_requested": "Copies asked for: {{n}}",
+    "copies_reported": "printed according to the printer: {{n}}",
+    "sheets_reported": "sheets reported: {{n}}",
+    "copies_hint": "Copies asked for, then the copies and sheets the printer reports in its job statistics. Reported, not measured."
   },
   "print": {
     "action_print": "Print",
@@ -359,7 +363,11 @@
     "pcl3gui_undeclared_hint": "The printer declares no such mode for these settings on this paper: setting kept, result not verified.",
     "advanced_extra_passes": "Extra passes",
     "pcl3gui_d_recorded": "Mode recorded for this job",
-    "pcl3gui_d_recorded_value": "read from the printer once the print is finished, and shown in the job queue"
+    "pcl3gui_d_recorded_value": "read from the printer once the print is finished, and shown in the job queue",
+    "copies_estimate_roll": "{{n}} copies, one job: about {{total}} m of roll ({{per}} mm per copy), estimated.",
+    "copies_estimate_sheets": "{{n}} copies, one job: {{n}} sheets of {{w}} × {{h}} mm, estimated.",
+    "copies_estimate_hint": "The printer makes the copies of one job. The paper is estimated from the page of one copy; the cut between copies is not verified.",
+    "pcl3gui_reserve_copies": "{{n}} copies: one job, copied by the printer. Never printed on the Z9 with more than one copy: the number printed, the cut between copies and the paper reported are not verified."
   },
   "papers": {
     "section_favorites": "Favorites",

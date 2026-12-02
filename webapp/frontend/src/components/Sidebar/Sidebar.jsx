@@ -82,7 +82,8 @@ export default function Sidebar({
           onChange={onParamsChange}
           disabled={dimAll}
           glossSupported={paper?.gloss_enhancer_supported === true}
-          qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}/>
+          qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}
+          copiesInfo={file?.preview?.copies ?? null}/>
 
         {/* Right after the print settings, so the photographer sees it at once, even with
             the advanced settings open below. */}

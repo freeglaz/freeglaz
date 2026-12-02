@@ -112,7 +112,7 @@ export function backendExtraPasses(advanced) {
 // ─── How far the qualification reaches (lot 186, freeglaz note 196) ────────
 
 // No 'roll' reserve since the prints of 2/12 on the roll (note 196 §21).
-const RESERVES = ['size', 'rows', 'page_length'];
+const RESERVES = ['size', 'rows', 'copies', 'page_length'];
 
 /** The reserves of the preview (PrintPreview.pcl3gui.reserves) as { key, params } for the
  * interface, numbers localised; unknown codes are dropped. Reasons for caution, never for
@@ -136,6 +136,7 @@ export function reserveItems(info, lang) {
         bytes: nf.format(r.row_bytes_estimate ?? 0), widest: nf.format(r.widest_printed_px ?? 0),
         longest: nf.format(r.longest_row_received ?? 0),
         m: m.format((r.page_length_mm ?? 0) / 1000),
+        n: r.copies ?? 0,
       },
     }));
 }

@@ -287,6 +287,9 @@ class PrintPreview(BaseModel):
     # the combination (print_worker.pcl3gui_preview_issues). Facts for the interface;
     # what blocks and what warns stays in blocking_issues / warnings.
     pcl3gui: Optional[dict] = None
+    # Copies asked for and the paper they would take, estimated from the page of one copy
+    # (print_geometry.copies_paper_estimate). Both print paths. An estimate, never a measure.
+    copies: Optional[dict] = None
 
 
 class JobStage(str, Enum):

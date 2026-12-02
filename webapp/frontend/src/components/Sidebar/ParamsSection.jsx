@@ -3,6 +3,7 @@ import Label from '../ui/Label.jsx';
 import Field from '../ui/Field.jsx';
 import Segmented from '../ui/Segmented.jsx';
 import Stepper from '../ui/Stepper.jsx';
+import { copiesEstimate } from '../../lib/copies.js';
 
 /**
  * 3 controls only. No "Dimensions" section — this is non-negotiable,
@@ -15,8 +16,10 @@ import Stepper from '../ui/Stepper.jsx';
  */
 export default function ParamsSection({
   value, onChange, disabled = false, glossSupported = true, qualityOptions = null,
+  copiesInfo = null,
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const estimate = copiesEstimate(copiesInfo, value?.copies, i18n.language);
   const upd = (patch) => onChange?.({ ...value, ...patch });
   const glossOptions = [
     { value: 'image', label: t('print.gloss_enhancer_option_image') },
@@ -47,6 +50,13 @@ export default function ParamsSection({
       <Field label={t('print.copies_label')} dim={disabled}>
         <Stepper value={value.copies} onChange={(v) => upd({ copies: v })} disabled={disabled}/>
       </Field>
+      {/* N copies: one job copied by the printer; the paper is an estimate (lot 186). */}
+      {estimate && (
+        <p data-testid="copies-estimate" className="text-tiny text-text-faint -mt-1 mb-2"
+           title={t('print.copies_estimate_hint')}>
+          {t(estimate.key, estimate.params)}
+        </p>
+      )}
     </>
   );
 }

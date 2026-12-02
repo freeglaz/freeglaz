@@ -87,16 +87,24 @@ def _size_mm(elem) -> Optional[dict]:
     return {"length": round(length * factor, 1), "width": round(width * factor, 1)}
 
 
-def _media_fed(processing) -> Optional[float]:
+def _counter(processing, target: str, unit: str) -> Optional[float]:
     totals = _child(processing, "JobTotals")
     for counter in totals if totals is not None else ():
-        if _text(counter, "CounterTarget") == "mediaFed" and \
-                (_text(counter, "Unit") or "") == "squareInches":
+        if _text(counter, "CounterTarget") == target and (_text(counter, "Unit") or "") == unit:
             try:
                 return float(_text(counter, "ValueFloat"))
             except (TypeError, ValueError):
                 return None
     return None
+
+
+def _media_fed(processing) -> Optional[float]:
+    return _counter(processing, "mediaFed", "squareInches")
+
+
+def _count(processing, target: str, unit: str) -> Optional[int]:
+    v = _counter(processing, target, unit)
+    return None if v is None else int(v)
 
 
 def parse_job_statistics(xml_text: str) -> dict:
@@ -105,7 +113,9 @@ def parse_job_statistics(xml_text: str) -> dict:
     record = {"state", "print_resolution_setting", "passes", "cross_feed_dpi", "feed_dpi",
     "bits_per_pixel", "print_quality", "maximum_detail" (bool or None), "media_key",
     "media_input", "completed_at", "file_name", "media_size_mm", "image_size_mm",
-    "media_fed_sq_in"}; a field absent from the job is None.
+    "media_fed_sq_in", "copies", "sheets"}; a field absent from the job is None. ``copies``
+    and ``sheets`` are what the printer counted (0 for a cancelled job), reported, not
+    measured; whether the paper fields cover all the copies is not established.
     """
     root = ET.fromstring(xml_text)
     out = {}
@@ -136,6 +146,8 @@ def parse_job_statistics(xml_text: str) -> dict:
             "media_size_mm": _size_mm(_child(media, "MediaSizeDimensions")),
             "image_size_mm": _size_mm(_child(proc, "ImageSize")),
             "media_fed_sq_in": _media_fed(proc),
+            "copies": _count(proc, "copies", "items"),
+            "sheets": _count(proc, "sheets", "pages"),
         }
     return out
 
@@ -149,7 +161,7 @@ def recorded_mode(record: Optional[dict]) -> Optional[dict]:
         return None
     keys = ("print_resolution_setting", "passes", "cross_feed_dpi", "feed_dpi",
             "print_quality", "maximum_detail", "media_key", "completed_at",
-            "media_input", "media_size_mm", "image_size_mm")
+            "media_input", "media_size_mm", "image_size_mm", "copies", "sheets")
     return {k: record.get(k) for k in keys}
 
 

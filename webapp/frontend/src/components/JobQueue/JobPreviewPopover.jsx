@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, ImageOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getJobPreviewUrl } from '../../api/client.js';
+import { copiesLine } from '../../lib/copies.js';
 
 // Minimum margin between the popover and the viewport edges (top & bottom)
 const VIEWPORT_MARGIN_PX = 16;
@@ -31,6 +32,7 @@ const VIEWPORT_MARGIN_PX = 16;
  */
 export default function JobPreviewPopover({ id, job, position }) {
   const { t } = useTranslation();
+  const copies = copiesLine(job);
   const [state, setState] = useState('loading'); // 'loading' | 'ready' | 'error'
   const popoverRef = useRef(null);
   // topPx = effective vertical position after collision detection.
@@ -151,6 +153,17 @@ export default function JobPreviewPopover({ id, job, position }) {
           {t('queue.recorded_mode', {
             mode: job.recorded_mode.print_resolution_setting, passes: job.recorded_mode.passes,
           })}
+        </div>
+      )}
+      {/* Copies: asked for, then as the printer reports them (lot 186, note 197 §B). */}
+      {copies && (
+        <div data-testid="job-copies" title={t('queue.copies_hint')}
+             className="px-2.5 pb-1.5 font-mono text-tiny text-text-faint tabular-nums">
+          {[
+            copies.requested != null && t('queue.copies_requested', { n: copies.requested }),
+            copies.reported != null && t('queue.copies_reported', { n: copies.reported }),
+            copies.sheets != null && t('queue.sheets_reported', { n: copies.sheets }),
+          ].filter(Boolean).join(' · ')}
         </div>
       )}
       {/* Paper the printer reports for that job, next to the PJL page freeglaz asked for

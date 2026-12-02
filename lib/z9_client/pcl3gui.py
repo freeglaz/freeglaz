@@ -808,11 +808,13 @@ QUALIFIED_RUNS = (
                  *_PHOTOLUSTRE, "OFF", "190 x 80 mm test chart", "2026-12-01",
                  "note 194 §11 (E1c)", max_width_px=8976, max_rows=3780, max_row_bytes=20192),
 )
-# The widest raster and the longest row the Z9 has received from freeglaz on this path,
-# all combinations together. A limit of our experience, not of the printer: HP's own
-# PCL3GUI packer for large-format printers (SDK, T and XL models) writes rows of any length
-# in one ESC*b#W, and the DeskJet bound of 32767 bytes was never seen on this path
-# (freeglaz note 196 §12). Used for information only, never to refuse a job.
+# The widest raster and the longest ESC*b#W row the Z9 has received from freeglaz on this
+# path, all combinations together. Two separate facts: the widest raster (E1c, a test
+# chart) is not the one with the longest rows in general, since a row's encoded length
+# depends on its content as well as its width. Limits of our experience, not of the
+# printer: HP's own PCL3GUI packer for large-format printers (SDK, T and XL models) writes
+# rows of any length in one ESC*b#W, and the DeskJet bound of 32767 bytes does not apply to
+# it (freeglaz note 196 §12). Used for information only, never to refuse a job.
 WIDEST_RASTER_PRINTED_PX = max(r.max_width_px for r in QUALIFIED_RUNS)
 LONGEST_ROW_RECEIVED_BYTES = max(r.max_row_bytes for r in QUALIFIED_RUNS)
 # PAPERLENGTH range HP documented for earlier DesignJets (PJL Technical Reference Manual,
@@ -908,10 +910,15 @@ def declared_choices(modes: Optional[dict], color: str = "COLOR") -> list:
 
 
 def row_bytes_estimate(width: int) -> int:
-    """Upper estimate of the longest encoded row of a ``width``-pixel raster, in bytes:
-    method 12 stays near 3 bytes per pixel on photographs and noise (3.004 on uniform
-    noise, note 196 §12), far less on smooth content. The exact value is known once the
-    PRN is built (``BuildInfo.max_row_bytes``)."""
+    """Estimate, made before encoding, of the longest encoded row of a ``width``-pixel
+    raster, in bytes: an upper estimate, not the length the PRN will have.
+
+    ``encode_row`` writes each new pixel in 3 bytes. The most it wrote on any content
+    tried is a row of new pixels only: 3 bytes per pixel, one command byte and a count
+    byte every 255 pixels (3.004 bytes per pixel on uniform noise; freeglaz note 196 §16),
+    under 3.1 bytes per pixel from 20 pixels on. Smooth content gives far less.
+    The length actually written is measured when the PRN is built
+    (``BuildInfo.max_row_bytes``)."""
     return math.ceil(width * EST_BYTES_PER_PIXEL)
 
 
@@ -924,8 +931,13 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
     - ``roll``: a roll job (lot 186: nothing printed on the roll on this path yet);
     - ``size``: a qualified combination, with a raster larger (``width`` x ``height``,
       after rotation) than the largest printed with it;
-    - ``rows``: a raster wider than any freeglaz has printed, so rows longer than any the
-      Z9 has received from it (``row_bytes_estimate``);
+    - ``rows``: rows that may be longer than any the Z9 has received from freeglaz
+      (LONGEST_ROW_RECEIVED_BYTES) by the estimate made before encoding
+      (``row_bytes_estimate``), or a raster wider than any printed
+      (WIDEST_RASTER_PRINTED_PX, ``wider``). Width and length are kept apart: a raster no
+      wider than the widest printed can still have longer rows (content), and a wider one
+      may not. The length is only estimated here; the PRN's own is measured when it is
+      built (``BuildInfo.max_row_bytes``, logged when sent);
     - ``page_length``: a PJL page (``page_length``, decipoints) beyond the PAPERLENGTH
       range HP documented for earlier DesignJets.
     """
@@ -942,14 +954,20 @@ def raster_reserves(job, run: Optional[QualifiedRun], width: int, height: int, *
                     "text": f"This combination was printed with rasters up to "
                             f"{run.max_width_px} x {run.max_rows} px; this one is {width} x "
                             f"{height} px, so its acceptance by the Z9 is not verified"})
-    if width > WIDEST_RASTER_PRINTED_PX:
-        est = row_bytes_estimate(width)
+    est = row_bytes_estimate(width)
+    wider = width > WIDEST_RASTER_PRINTED_PX
+    if wider or est > LONGEST_ROW_RECEIVED_BYTES:
         out.append({"code": "rows", "width_px": width, "row_bytes_estimate": est,
-                    "widest_printed_px": WIDEST_RASTER_PRINTED_PX,
+                    "wider": wider, "widest_printed_px": WIDEST_RASTER_PRINTED_PX,
                     "longest_row_received": LONGEST_ROW_RECEIVED_BYTES,
-                    "text": f"Its rows ({width} px, up to about {est} bytes each) are wider than "
-                            f"any raster freeglaz has printed ({WIDEST_RASTER_PRINTED_PX} px, "
-                            f"rows up to {LONGEST_ROW_RECEIVED_BYTES} bytes)"})
+                    "text": f"Rows of {width} px"
+                            + (f", wider than any raster freeglaz has printed "
+                               f"({WIDEST_RASTER_PRINTED_PX} px)" if wider else "")
+                            + f": up to about {est} bytes each by the estimate made before "
+                              f"encoding, against {LONGEST_ROW_RECEIVED_BYTES} bytes for the "
+                              "longest row the Z9 has received from freeglaz; the actual "
+                              "length depends on the image and is measured when the PRN is "
+                              "built"})
     if page_length is not None and page_length > PJL_PAPERLENGTH_DOCUMENTED_MAX:
         mm = page_length / 720 * 25.4
         out.append({"code": "page_length", "page_length_mm": round(mm, 1),

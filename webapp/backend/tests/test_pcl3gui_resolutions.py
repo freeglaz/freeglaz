@@ -468,10 +468,13 @@ def test_experience_limits_are_the_largest_printed():
     assert pcl3gui.PJL_PAPERLENGTH_DOCUMENTED_MAX == 432000
 
 
-def test_within_the_printed_size_there_is_no_reserve():
+def test_within_the_printed_size_there_is_no_size_reserve():
     assert pcl3gui.raster_reserves(_job(), _run(600, "OFF"), 4488, 6141) == []
-    assert pcl3gui.raster_reserves(_job(), _run(1200, "ON"), 8976, 3780,
-                                   page_length=432000) == []
+    # E1c's own size: covered as a size, but its 20192-byte rows came from a test chart; a
+    # photograph as wide may encode longer rows, so the row reserve stays (estimate only).
+    r = pcl3gui.raster_reserves(_job(), _run(1200, "ON"), 8976, 3780, page_length=432000)
+    assert [x["code"] for x in r] == ["rows"] and r[0]["wider"] is False
+    assert r[0]["row_bytes_estimate"] == pcl3gui.row_bytes_estimate(8976) > 20192
 
 
 def test_a_larger_raster_is_not_covered_by_the_qualification():
@@ -485,11 +488,55 @@ def test_a_larger_raster_is_not_covered_by_the_qualification():
 
 def test_rows_wider_than_any_printed_are_said_not_refused():
     r = pcl3gui.raster_reserves(_job(), None, 14173, 100)
-    assert [x["code"] for x in r] == ["rows"]
+    assert [x["code"] for x in r] == ["rows"] and r[0]["wider"] is True
     assert r[0]["row_bytes_estimate"] == pcl3gui.row_bytes_estimate(14173) > 32767
     assert r[0]["longest_row_received"] == 20192 and "20192 bytes" in r[0]["text"]
+    assert "wider than any raster freeglaz has printed (8976 px)" in r[0]["text"]
+    assert "estimate made before encoding" in r[0]["text"]
+    assert "measured when the PRN is built" in r[0]["text"]
     assert [x["code"] for x in pcl3gui.raster_reserves(_job(), _run(1200, "ON"), 9000, 100)] \
         == ["size", "rows"]
+
+
+def test_width_and_row_length_are_kept_apart():
+    """A raster no wider than the widest printed (8976 px) can still have rows longer than
+    the longest received (20192 bytes): the encoded length depends on the content. The
+    preview only has the estimate; the length is measured when the PRN is built."""
+    r = pcl3gui.raster_reserves(_job(), None, 7000, 100)
+    assert [x["code"] for x in r] == ["rows"] and r[0]["wider"] is False
+    assert r[0]["row_bytes_estimate"] == 21700 and "wider" not in r[0]["text"]
+    assert "Rows of 7000 px: up to about 21700 bytes each" in r[0]["text"]
+    # The estimate is an upper one: under 20192 bytes there is nothing to say.
+    assert pcl3gui.row_bytes_estimate(6513) <= 20192 < pcl3gui.row_bytes_estimate(6514)
+    assert pcl3gui.raster_reserves(_job(), None, 6513, 100) == []
+    assert [x["code"] for x in pcl3gui.raster_reserves(_job(), None, 6514, 100)] == ["rows"]
+
+
+def _encoded_length(cur, seed, cache):
+    rb = b"".join(v.to_bytes(3, "big") for v in cur)
+    return len(pcl3gui.encode_row(cur, seed, cache, rb)[0])
+
+
+def test_the_estimate_is_above_every_row_encoded():
+    """row_bytes_estimate bounds the encoder from 20 px on, on the content that makes it write
+    the most (new pixels only: 3 bytes each, a command byte, a count byte every 255 pixels)
+    and on mixes of seed copies, runs and new pixels (freeglaz note 196 §16)."""
+    import random
+    rng = random.Random(186)
+    new = lambda: rng.getrandbits(24) | 1   # never white: no free cache hit
+    for w in (20, 21, 63, 255, 263, 1000, 6513, 6514, 8976):
+        seed = [new() for _ in range(w)]
+        noise = [new() for _ in range(w)]
+        assert _encoded_length(noise, seed, pcl3gui.WHITE) == 3 * w + 2 + (w - 8) // 255
+        for _ in range(40 if w < 2000 else 5):
+            ps, pr = rng.random() * 0.3, rng.random() * 0.3
+            cur = []
+            while len(cur) < w:
+                x = rng.random()
+                cur.append(seed[len(cur)] if x < ps else cur[-1] if (x < ps + pr and cur)
+                           else new())
+            assert _encoded_length(cur, seed, rng.choice([pcl3gui.WHITE, cur[0]])) \
+                <= pcl3gui.row_bytes_estimate(w)
 
 
 def test_a_page_beyond_the_documented_pjl_range_gets_a_notice_not_a_refusal():

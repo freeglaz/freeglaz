@@ -414,15 +414,23 @@ def _ops_to(sink: _Sink):
     return ops
 
 
-def test_send_streams_the_verified_prn(tmp_path):
+def test_send_streams_the_verified_prn(tmp_path, caplog):
+    import logging
+    import re
     sink = _Sink()
     tif = write_tiff(tmp_path / "golden.tif", golden_image())
     job = make_job(tif, 300, 250, source_filename="golden.tif")
     stages = []
-    res = _ops_to(sink).send(job, work_dir=tmp_path / "spool",
-                             on_progress=lambda s, d: stages.append(s))
+    with caplog.at_level(logging.INFO, logger="lib.z9_client.printing"):
+        res = _ops_to(sink).send(job, work_dir=tmp_path / "spool",
+                                 on_progress=lambda s, d: stages.append(s))
     sink.thread.join(5)
     assert res.sent and res.prn_path.read_bytes() == bytes(sink.data)
+    # The longest row is measured on the PRN built, beside the preview's estimate.
+    longest = max(int(n) for n in re.findall(rb"\x1b\*b(\d+)W", bytes(sink.data)))
+    assert (f"PCL3GUI raster 300 x 250 px at 600 ppi; longest row measured: {longest} bytes "
+            f"(estimated before encoding: at most about {pcl3gui.row_bytes_estimate(300)})"
+            ) in caplog.text
     assert sink.data.startswith(pcl3gui.UEL + b"@PJL SET STRINGCODESET=UTF8\n")
     assert b'@PJL JOB NAME="golden.tif PCL3GUI (1 page) - freeglaz"' in sink.data
     order = [s for i, s in enumerate(stages) if i == 0 or stages[i - 1] != s]

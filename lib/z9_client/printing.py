@@ -1154,12 +1154,19 @@ class PrintOps:
             (", mask sha256 " + q["mask_sha256"]) if q.get("mask_sha256")
             else (", kernel sha256 " + q["native_sha256"]) if q.get("native_sha256") else "",
             q.get("seconds", 0.0), build.size, build.seconds)
+        # Measured here, after encoding (the preview only had row_bytes_estimate); compared
+        # with what the Z9 has received from freeglaz, width and length apart.
         logger.info(
-            "PCL3GUI raster %d x %d px at %d ppi, longest row %d bytes%s", build.width,
+            "PCL3GUI raster %d x %d px at %d ppi; longest row measured: %d bytes "
+            "(estimated before encoding: at most about %d)%s%s", build.width,
             build.height, build.ppi, build.max_row_bytes,
-            " (longer than any row the Z9 has received from freeglaz, %d bytes)"
+            pcl3gui.row_bytes_estimate(build.width),
+            "; longer than any row the Z9 has received from freeglaz (%d bytes)"
             % pcl3gui.LONGEST_ROW_RECEIVED_BYTES
-            if build.max_row_bytes > pcl3gui.LONGEST_ROW_RECEIVED_BYTES else "")
+            if build.max_row_bytes > pcl3gui.LONGEST_ROW_RECEIVED_BYTES else "",
+            "; wider than any raster freeglaz has printed (%d px)"
+            % pcl3gui.WIDEST_RASTER_PRINTED_PX
+            if build.width > pcl3gui.WIDEST_RASTER_PRINTED_PX else "")
 
         # Safety check in place of the PDF preflight: the PRN must decode back to
         # exactly the rows that were encoded, under the expected header.

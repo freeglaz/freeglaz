@@ -118,7 +118,7 @@ assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_h
 {
   const info = { reserves: [
     { code: 'size', printed_width_px: 4488, printed_rows: 6141, width_px: 14173, rows: 70866 },
-    { code: 'rows', width_px: 14173, row_bytes_estimate: 43937, widest_printed_px: 8976, longest_row_received: 20192 },
+    { code: 'rows', wider: true, width_px: 14173, row_bytes_estimate: 43937, widest_printed_px: 8976, longest_row_received: 20192 },
     { code: 'page_length', page_length_mm: 15500 },
     { code: 'unknown' },
   ] };
@@ -127,17 +127,25 @@ assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_h
   assert(reserveItems({ reserves: [{ code: 'roll' }] }, 'fr')[0].key === 'print.pcl3gui_reserve_roll', 'roll reserve shown');
   assert(items[0].params.w === '14,173' && items[0].params.pw === '4,488', 'pixel counts localised (en)');
   assert(items[1].params.longest === '20,192', 'longest row received shown');
+  assert(items[1].key === 'print.pcl3gui_reserve_rows_wider', 'wider than any printed: its own wording');
+  const narrow = reserveItems({ reserves: [{ code: 'rows', wider: false, width_px: 7000, row_bytes_estimate: 21700 }] }, 'en');
+  assert(narrow[0].key === 'print.pcl3gui_reserve_rows', 'not wider: the estimated length only');
   assert(items[2].params.m === '15.5', 'page length in metres');
   assert(reserveItems(info, 'fr')[1].params.bytes.replace(/\s/g, '') === '43937', 'bytes localised (fr)');
   assert(reserveItems({}, 'fr').length === 0 && reserveItems(null, 'fr').length === 0, 'no reserves -> none');
   const frp = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).print;
   const enp = JSON.parse(read(join(src, 'i18n/locales/en.json'))).print;
-  for (const k of ['pcl3gui_not_qualified_roll_hint', 'pcl3gui_reserve_roll', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_page_length',
+  for (const k of ['pcl3gui_not_qualified_roll_hint', 'pcl3gui_reserve_roll', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider', 'pcl3gui_reserve_page_length',
     'pcl3gui_d_size', 'pcl3gui_d_size_value', 'pcl3gui_source_MANUALFEED', 'pcl3gui_source_ROLL']) {
     assert(k in frp && k in enp, `print.${k} in fr and en`);
   }
   assert(!frp.pcl3gui_d_observed_value.includes('feuille manuelle')
     && frp.pcl3gui_d_observed_value.includes('{{source}}'), 'observed run: source from the run, not hard-coded');
+  for (const k of ['pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider']) {
+    assert(/avant l'encodage/.test(frp[k]) && /mesurée à la construction du PRN/.test(frp[k]), `${k}: estimate, then measured (fr)`);
+    assert(/before encoding/.test(enp[k]) && /measured when the PRN is built/.test(enp[k]), `${k}: estimate, then measured (en)`);
+  }
+  assert(!/plus larges/.test(frp.pcl3gui_reserve_rows) && !/wider/.test(enp.pcl3gui_reserve_rows), 'not wider: width not claimed');
   const panel = read(join(src, 'components/Sidebar/Pcl3guiPanel.jsx'));
   assert(panel.includes('reserveItems(info, lang)') && panel.includes('pcl3gui-reserves'), 'panel shows the reserves');
   assert(panel.includes('info?.qualified_on_sheet'), 'roll: the panel names the sheet print, not "never printed"');

@@ -123,7 +123,9 @@ export function reserveItems(info, lang) {
     .filter((r) => RESERVES.includes(r?.code))
     .map((r) => ({
       code: r.code,
-      key: `print.pcl3gui_reserve_${r.code}`,
+      // rows: the estimate before encoding against the longest row received, and, when
+      // the raster is also wider than any printed, that too (lot 186: width and length apart).
+      key: `print.pcl3gui_reserve_${r.code}${r.code === 'rows' && r.wider ? '_wider' : ''}`,
       params: {
         pw: nf.format(r.printed_width_px ?? 0), ph: nf.format(r.printed_rows ?? 0),
         w: nf.format(r.width_px ?? 0), h: nf.format(r.rows ?? 0),

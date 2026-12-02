@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronRight, Crosshair, RotateCw } from 'lucide-react';
+import { ChevronRight, Crosshair, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
@@ -134,7 +134,7 @@ export default function AdvancedSection({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-sunken
                            hover:bg-sunken-deep text-xs2 text-text-strong font-medium
                            transition-colors ml-auto">
-                <RotateCw size={11} strokeWidth={2}/>
+                <RotateCcw size={11} strokeWidth={2}/>
                 {t('print.advanced_orientation_button')}
               </button>
             </div>

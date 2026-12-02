@@ -236,7 +236,7 @@
     "advanced_center_tooltip": "Position X = (largeur feuille − largeur image) / 2, idem Y",
     "advanced_orientation": "Orientation",
     "advanced_orientation_button": "Tourner 90°",
-    "advanced_orientation_tooltip": "Tourne le contenu de 90° (cumul : 0 → 90 → 180 → 270). Les pixels sont réellement tournés.",
+    "advanced_orientation_tooltip": "Tourne le contenu de 90° dans le sens inverse des aiguilles d'une montre (cumul : 0 → 90 → 180 → 270), comme à l'impression. Les pixels sont réellement tournés.",
     "advanced_orientation_auto": "auto",
     "advanced_orientation_manual": "manuel",
     "advanced_dry_time_normal": "Normal",

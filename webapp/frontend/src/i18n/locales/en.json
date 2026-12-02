@@ -236,7 +236,7 @@
     "advanced_center_tooltip": "Position X = (sheet width − image width) / 2, same for Y",
     "advanced_orientation": "Orientation",
     "advanced_orientation_button": "Rotate 90°",
-    "advanced_orientation_tooltip": "Rotates the content by 90° (cumulative: 0 → 90 → 180 → 270). Pixels are actually rotated.",
+    "advanced_orientation_tooltip": "Rotates the content by 90° counter-clockwise (cumulative: 0 → 90 → 180 → 270), as printed. Pixels are actually rotated.",
     "advanced_orientation_auto": "auto",
     "advanced_orientation_manual": "manual",
     "advanced_dry_time_normal": "Normal",

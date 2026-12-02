@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getFilePreviewUrl } from '../../api/client.js';
+import { previewRotation } from '../../lib/orientation.js';
 
 /**
  * Geometric preview of the paper + image inside it.
@@ -374,7 +375,8 @@ export default function PaperPreview({
                 // would shrink it so rotate() no longer fills the container (grey gap).
                 maxWidth: 'none',
                 left: (iw - imgNativeW) / 2, top: (ih - imgNativeH) / 2,
-                transform: `rotate(${orientation}deg)`,
+                // the turn the print makes (counter-clockwise, lib/orientation.js)
+                transform: previewRotation(orientation),
                 transformOrigin: 'center center',
                 objectFit: 'cover',
                 filter: oversize ? 'grayscale(1)' : 'none',

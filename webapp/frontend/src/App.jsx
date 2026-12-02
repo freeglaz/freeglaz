@@ -31,6 +31,7 @@ import { uiGEToBackend } from './api/mappings.js';
 import { rollCenterX, isCenteredX, horizontalLocked } from './lib/placement.js';
 import { backendQuantization, DEFAULT_QUANTIZATION } from './lib/quantization.js';
 import { backendMaxDetail, backendExtraPasses } from './lib/pcl3guiParams.js';
+import { nextOrientation } from './lib/orientation.js';
 
 const DEFAULT_PARAMS = { gloss: 'image', quality: 'HIGH', copies: 1 };
 // `positionX` / `positionY` are **absolute positions in mm from the
@@ -522,7 +523,7 @@ export default function App() {
   function handleRotate90() {
     setAdvanced((a) => ({
       ...a,
-      orientation: (a.orientation + 90) % 360,
+      orientation: nextOrientation(a.orientation),
       orientationTouched: true,
       positionX: null, positionY: null,
     }));

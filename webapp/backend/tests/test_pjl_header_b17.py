@@ -251,3 +251,46 @@ def test_jobacct6_and_7_set_to_freeglaz(sample_print_job, tmp_path):
     h = _extract_pjl_header(prn_path)
     assert _parse_jobacct(h, "6") == "freeglaz"
     assert _parse_jobacct(h, "7") == _FREEGLAZ_VERSION
+
+
+# ─── Copies: the job's, never the page's too ──────────────────────────────
+
+def _pjl_lines(prn_path: Path) -> list:
+    return [l for l in _extract_pjl_header(prn_path).splitlines() if l.startswith("@PJL")]
+
+
+@pytest.mark.parametrize("copies", [1, 2, 99])
+def test_copies_are_job_copies_page_printed_once(sample_print_job, tmp_path, copies):
+    """N copies: COPIES = N for the job, PAGECOPIES = 1. HP's SDK documents job copies as
+    multiplicative with the page copies, so N in both could print N x N sheets."""
+    ops = _make_print_ops(tmp_path)
+    pdf_path = tmp_path / "src.pdf"
+    ops.build_pdfx4(sample_print_job, pdf_path)
+    sample_print_job.copies = copies
+    prn = tmp_path / "out.prn"
+    ops.build_prn(sample_print_job, pdf_path, prn)
+    lines = _pjl_lines(prn)
+    assert lines.count(f"@PJL SET COPIES = {copies}") == 1
+    assert lines.count("@PJL SET PAGECOPIES = 1") == 1
+    assert sum(1 for l in lines if "COPIES" in l) == 2
+
+
+def test_copies_change_only_the_copies_line(sample_print_job, tmp_path, monkeypatch):
+    """Two copies and one copy give the same PRN but for the COPIES line (same job
+    identity, same PDF)."""
+    import lib.z9_client.printing as printing
+    monkeypatch.setattr(printing.uuid, "uuid4", lambda: printing.uuid.UUID(int=7))
+    ops = _make_print_ops(tmp_path)
+    pdf_path = tmp_path / "src.pdf"
+    ops.build_pdfx4(sample_print_job, pdf_path)
+    out = {}
+    for n in (1, 2):
+        sample_print_job.copies = n
+        prn = tmp_path / f"out{n}.prn"
+        with patch.object(printing, "datetime") as dt:
+            dt.now.return_value.strftime.return_value = "20261202120000"
+            ops.build_prn(sample_print_job, pdf_path, prn)
+        out[n] = prn.read_bytes()
+    one, two = out[1], out[2]
+    assert one.replace(b"@PJL SET COPIES = 1\r\n", b"@PJL SET COPIES = 2\r\n", 1) == two \
+        or one.replace(b"@PJL SET COPIES = 1\n", b"@PJL SET COPIES = 2\n", 1) == two

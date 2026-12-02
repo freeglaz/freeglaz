@@ -1486,7 +1486,11 @@ class PrintOps:
             f'@PJL SET MEDIAID = "{job.paper_id}"',
             f"@PJL SET MEDIASOURCE = {job.media_source}",
             "@PJL SET NESTMODE = OFF",
-            f"@PJL SET PAGECOPIES = {job.copies}",
+            # The copies are the job's (COPIES above); the page itself is printed once.
+            # HP's SDK documents job copies as "multiplicative with the surface copies":
+            # N in both variables could print N x N sheets. Never observed on the Z9,
+            # but one copy per page can never print more than the N copies asked for.
+            "@PJL SET PAGECOPIES = 1",
             "@PJL SET PRINTAREA = FULLSIZE",
             f"@PJL SET PRINTQUALITY = {job.quality}",
             "@PJL SET RET = ON",

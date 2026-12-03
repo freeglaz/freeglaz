@@ -23,6 +23,7 @@ const SAME = new Set(['print.advanced_max_detail', 'print.gloss_enhancer_label',
   'print.advanced_orientation_auto', 'print.advanced_dry_time_normal', 'print.sidebar_app_title',
   'print.paper_card_gloss_enhancer', 'print.paper_card_max_detail', 'print.icc_tooltip_mismatch_reason',
   'print.details_qualification', 'print.details_file_converted', 'queue.modal_remove_unnamed',
+  'queue.pages_one', 'queue.pages_other', 'queue.technical_mode',
   'preview_msg.unknown_other']);
 for (const ns of ['print', 'queue', 'preview_msg']) {
   const a = Object.keys(fr[ns]).sort().join(), b = Object.keys(en[ns]).sort().join();

@@ -3,6 +3,7 @@ import { Loader2, ImageOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getJobPreviewUrl } from '../../api/client.js';
 import { copiesLine } from '../../lib/copies.js';
+import { jobDisplayName, jobPath, qualityKey, mm } from '../../lib/queueJob.js';
 
 // Minimum margin between the popover and the viewport edges (top & bottom)
 const VIEWPORT_MARGIN_PX = 16;
@@ -31,8 +32,11 @@ const VIEWPORT_MARGIN_PX = 16;
  * @param {{top: number}} p.position — vertical coordinate of the job at click time
  */
 export default function JobPreviewPopover({ id, job, position }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language;
   const copies = copiesLine(job);
+  const rec = job.recorded_mode || null;
+  const quality = qualityKey(rec?.print_quality || job.print_quality);
   const [state, setState] = useState('loading'); // 'loading' | 'ready' | 'error'
   const popoverRef = useRef(null);
   // topPx = effective vertical position after collision detection.
@@ -103,7 +107,7 @@ export default function JobPreviewPopover({ id, job, position }) {
       ref={popoverRef}
       id={id}
       role="region"
-      aria-label={t('queue.preview_aria', { name: job.name || t('queue.preview_default_name') })}
+      aria-label={t('queue.preview_aria', { name: jobDisplayName(job) || t('queue.preview_default_name') })}
       className="fixed z-50 w-[240px] bg-surface border border-border-soft rounded-lg shadow-xl overflow-hidden pointer-events-none"
       style={{
         right: 480,  // panel width 460 + margin 20
@@ -138,21 +142,22 @@ export default function JobPreviewPopover({ id, job, position }) {
           onError={() => setState('error')}
           className={`absolute inset-0 w-full h-full object-contain transition-opacity ${state === 'ready' ? 'opacity-100' : 'opacity-0'}`}/>
       </div>
-      {/* Meta line in mono — page · pdl · quality */}
-      <div className="px-2.5 py-1.5 font-mono text-tiny text-text-faint border-t border-border-soft tabular-nums">
+      {/* The same facts for every job, whatever the print path (note 198, P9). */}
+      <div className="px-2.5 py-1.5 text-tiny text-text-muted border-t border-border-soft tabular-nums" data-testid="job-meta">
         {[
-          `page ${1}/${job.number_of_pages || 1}`,
-          job.pdl_name || '—',
-          job.print_quality || '—',
-        ].join(' · ')}
+          t('queue.pages', { count: job.number_of_pages || 1 }),
+          jobPath(job),
+          quality ? t(quality) : null,
+        ].filter(Boolean).join(' · ')}
       </div>
-      {/* Mode the printer recorded for a PCL3GUI print of freeglaz, once read (lot 187, C8). */}
-      {job.recorded_mode && (
+      {/* Quality and passes the printer recorded for a print of freeglaz, once read. */}
+      {rec && (
         <div data-testid="job-recorded-mode" title={t('queue.recorded_mode_hint')}
-             className="px-2.5 pb-1.5 font-mono text-tiny text-text-faint tabular-nums">
-          {t('queue.recorded_mode', {
-            mode: job.recorded_mode.print_resolution_setting, passes: job.recorded_mode.passes,
+             className="px-2.5 pb-1.5 text-tiny text-text-muted tabular-nums">
+          {t('queue.recorded', {
+            quality: quality ? t(quality) : '—', passes: rec.passes,
           })}
+          {rec.maximum_detail === true && ` · ${t('print.paper_card_max_detail')}`}
         </div>
       )}
       {/* Copies: asked for, then as the printer reports them (lot 186, note 197 §B). */}
@@ -166,17 +171,24 @@ export default function JobPreviewPopover({ id, job, position }) {
           ].filter(Boolean).join(' · ')}
         </div>
       )}
-      {/* Paper the printer reports for that job, next to the PJL page freeglaz asked for
-          (lot 186): values reported, not measured; informative only. */}
-      {job.recorded_mode?.media_size_mm && (
+      {/* Paper the printer reports for that job: reported, not measured. */}
+      {rec?.media_size_mm && (
         <div data-testid="job-reported-paper" title={t('queue.reported_paper_hint')}
-             className="px-2.5 pb-1.5 font-mono text-tiny text-text-faint tabular-nums">
+             className="px-2.5 pb-1.5 text-tiny text-text-muted tabular-nums">
           {t('queue.reported_paper', {
-            length: job.recorded_mode.media_size_mm.length, width: job.recorded_mode.media_size_mm.width,
+            length: mm(rec.media_size_mm.length, lang), width: mm(rec.media_size_mm.width, lang),
           })}
-          {job.requested_page_mm && ` · ${t('queue.requested_page', {
-            length: job.requested_page_mm.length, width: job.requested_page_mm.width,
-          })}`}
+        </div>
+      )}
+      {/* Technical line: the printer's internal mode name and the PJL page freeglaz asked. */}
+      {(rec || job.requested_page_mm) && (
+        <div data-testid="job-technical" className="px-2.5 pb-1.5 font-mono text-[10px] text-text-faint tabular-nums">
+          {[
+            rec && t('queue.technical_mode', { mode: rec.print_resolution_setting, passes: rec.passes }),
+            job.requested_page_mm && t('queue.requested_page', {
+              length: mm(job.requested_page_mm.length, lang), width: mm(job.requested_page_mm.width, lang),
+            }),
+          ].filter(Boolean).join(' · ')}
         </div>
       )}
     </div>

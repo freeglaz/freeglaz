@@ -126,10 +126,10 @@ for (const k of ['quality_not_declared', 'quality_modes_not_read', 'pcl3gui_unde
 // 6. Recorded mode (C8): labels in both languages, shown in the job popover.
 const frq = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).queue;
 const enq = JSON.parse(read(join(src, 'i18n/locales/en.json'))).queue;
-for (const k of ['recorded_mode', 'recorded_mode_hint', 'reported_paper', 'requested_page', 'reported_paper_hint']) assert(k in frq && k in enq, `queue.${k} in fr and en`);
-assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('job.recorded_mode &&'),
+for (const k of ['recorded', 'recorded_mode_hint', 'reported_paper', 'requested_page', 'reported_paper_hint', 'technical_mode']) assert(k in frq && k in enq, `queue.${k} in fr and en`);
+assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('{rec && ('),
   'popover shows the recorded mode only when known');
-assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('job.recorded_mode?.media_size_mm &&'),
+assert(read(join(src, 'components/JobQueue/JobPreviewPopover.jsx')).includes('rec?.media_size_mm &&'),
   'popover shows the reported paper only when known');
 assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_hint), 'reported, not measured (fr)');
 

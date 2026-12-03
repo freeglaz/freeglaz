@@ -237,6 +237,15 @@ def finalize_submitted_job(
         job_statistics.expect_page(firmware_uuid, extract_page_from_prn(prn_path))
     except Exception:  # noqa: BLE001 - informative only, never affects the job
         logger.exception("finalize_submitted_job: requested page not kept")
+    # The document's name as the user knows it (Unicode, as uploaded), for the queue:
+    # the PJL JOB NAME only carries its PJL-safe form (note 198, P9).
+    try:
+        from webapp.backend.services import file_storage, job_statistics
+        name = file_storage.get_original_name(Path(source_path).parent.name)
+        if name:
+            job_statistics.expect_name(firmware_uuid, name)
+    except Exception:  # noqa: BLE001 - informative only, never affects the job
+        logger.exception("finalize_submitted_job: document name not kept")
     return jobacct5, firmware_uuid
 
 

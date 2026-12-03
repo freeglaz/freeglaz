@@ -88,8 +88,25 @@ def test_watcher_records_a_completed_pcl3gui_job_of_freeglaz():
     assert reader.calls == 1 and reader.closed
 
 
+def test_watcher_records_a_pdf_job_of_freeglaz_too():
+    """The queue shows the same facts whatever the print path (note 198, P9)."""
+    reader = _Reader([stats()])
+    w = job_statistics.Watcher(lambda: reader, is_freeglaz_job=lambda u: True, delays=(0, 0, 0))
+    _run(w, _snapshot(E1C, pdl="PDF"))
+    assert job_statistics.recorded_for(E1C)["passes"] == 16 and reader.calls == 1
+
+
+def test_document_name_kept_by_queue_id():
+    job_statistics.reset()
+    job_statistics.expect_name(E1C.lower(), "Portrait été.tif")
+    job_statistics.expect_name(E1A, None)
+    assert job_statistics.display_name_for(E1C) == "Portrait été.tif"
+    assert job_statistics.display_name_for(E1A) is None
+    job_statistics.reset()
+    assert job_statistics.display_name_for(E1C) is None
+
+
 @pytest.mark.parametrize("snap,freeglaz", [
-    (_snapshot(E1C, pdl="PDF"), True),
     (_snapshot(E1C, status="Printing"), True),
     (_snapshot(E1C), False),                   # not submitted by freeglaz
 ])
@@ -274,6 +291,7 @@ def test_jobs_route_carries_the_reported_paper_and_the_page_asked(monkeypatch):
     from webapp.backend.main import app
     job_statistics._store(E1C, js.recorded_mode(stats()[E1C]))
     job_statistics.expect_page(E1C, {"length": 102.4, "width": 200.0})
+    job_statistics.expect_name(E1C, "Portrait été.tif")
 
     class _Sub:
         def current_snapshot(self):
@@ -287,3 +305,5 @@ def test_jobs_route_carries_the_reported_paper_and_the_page_asked(monkeypatch):
     assert jobs[0]["recorded_mode"]["media_size_mm"] == {"length": 294.0, "width": 210.0}
     assert jobs[0]["requested_page_mm"] == {"length": 102.4, "width": 200.0}
     assert jobs[1]["recorded_mode"] is None and jobs[1]["requested_page_mm"] is None
+    # the document's name kept at submission; none for a job freeglaz did not submit
+    assert jobs[0]["display_name"] == "Portrait été.tif" and jobs[1]["display_name"] is None

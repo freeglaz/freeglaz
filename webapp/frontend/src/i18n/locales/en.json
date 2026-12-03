@@ -210,15 +210,18 @@
     "clear_toast_error_count": "Clear failed: {{count}} job(s) not deleted",
     "reprint_toast_default_error": "Reprint failed",
     "item_unnamed_dash": "— unnamed —",
-    "recorded_mode": "Recorded mode: {{mode}}, {{passes}} passes",
-    "recorded_mode_hint": "Mode the printer recorded for this job (job statistics)",
-    "reported_paper": "Paper reported: {{length}} × {{width}} mm",
-    "requested_page": "page asked: {{length}} × {{width}} mm",
+    "recorded_mode_hint": "Quality and passes the printer recorded for this job (job statistics)",
+    "reported_paper": "Paper used according to the printer: {{length}} × {{width}} mm",
+    "requested_page": "page asked {{length}} × {{width}} mm",
     "reported_paper_hint": "Paper the printer reports for this job (job statistics), length × width: the whole sheet for a sheet, the length of roll used for a roll. The page asked is the PJL page freeglaz sent. Neither is a physical measurement.",
     "copies_requested": "Copies asked for: {{n}}",
     "copies_reported": "printed according to the printer: {{n}}",
     "sheets_reported": "sheets reported: {{n}}",
-    "copies_hint": "Copies asked for, then the copies and sheets the printer reports in its job statistics. Reported, not measured."
+    "copies_hint": "Copies asked for, then the copies and sheets the printer reports in its job statistics. Reported, not measured.",
+    "pages_one": "{{count}} page",
+    "pages_other": "{{count}} pages",
+    "recorded": "Printed in {{quality}} quality, {{passes}} passes",
+    "technical_mode": "mode {{mode}}, {{passes}} passes"
   },
   "print": {
     "action_print": "Print",

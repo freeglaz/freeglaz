@@ -14,12 +14,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-"""The mode the Z9 really recorded for each PCL3GUI print of freeglaz (lot 187, C8).
+"""The mode the Z9 really recorded for each print of freeglaz (lot 187, C8; note 198, P9).
 
-Every ordinary print then documents what the printer did with its raster resolution and
+Every ordinary print then documents what the printer did with its resolution and
 selectors, without any dedicated print (freeglaz note 195). Rules:
-- only jobs freeglaz submitted itself (known in ``job_mapping``) on the PCL3GUI path, once
-  the queue shows them Completed;
+- only jobs freeglaz submitted itself (known in ``job_mapping``), on either print path
+  (the queue shows the same facts for a PDF and a PCL3GUI job), once the queue shows them
+  Completed;
 - the statistics are matched by the job's queue identifier, never by name or time;
 - read once per job: a few attempts spaced out (ATTEMPT_DELAYS_S), because the printer
   fills the mode after the engine pass, then nothing more; no polling of its own (the
@@ -51,6 +52,8 @@ _recorded: "OrderedDict[str, dict]" = OrderedDict()
 _seen: set[str] = set()
 # queue uuid (upper case) -> page freeglaz asked for ({"length", "width"} in mm, PJL)
 _requested: "OrderedDict[str, dict]" = OrderedDict()
+# queue uuid (upper case) -> the document's name as uploaded (the PJL carries a safe form)
+_names: "OrderedDict[str, dict]" = OrderedDict()
 
 
 def recorded_for(queue_uuid: str) -> Optional[dict]:
@@ -59,6 +62,17 @@ def recorded_for(queue_uuid: str) -> Optional[dict]:
 
 def requested_page_for(queue_uuid: str) -> Optional[dict]:
     return _requested.get((queue_uuid or "").upper())
+
+
+def display_name_for(queue_uuid: str) -> Optional[str]:
+    entry = _names.get((queue_uuid or "").upper())
+    return entry["name"] if entry else None
+
+
+def expect_name(queue_uuid: str, name: Optional[str]) -> None:
+    """Remember the document's name of a job freeglaz submitted, by its queue id."""
+    if queue_uuid and name:
+        _bounded_put(_names, queue_uuid.upper(), {"name": name})
 
 
 def _bounded_put(store: "OrderedDict[str, dict]", key: str, value: dict) -> None:
@@ -83,6 +97,7 @@ def reset() -> None:
     _recorded.clear()
     _seen.clear()
     _requested.clear()
+    _names.clear()
 
 
 class Watcher:
@@ -102,11 +117,11 @@ class Watcher:
         self.tasks: set = set()
 
     def on_snapshot(self, snapshot: dict) -> None:
-        """Start one bounded read for each newly completed PCL3GUI job of freeglaz."""
+        """Start one bounded read for each newly completed job of freeglaz, whatever its
+        print path: the queue shows the same facts for a PDF and a PCL3GUI job."""
         for job in snapshot.get("jobs") or []:
             uuid = (job.get("uuid") or "").upper()
-            if (not uuid or uuid in _seen or job.get("pdl_name") != "PCL3GUI"
-                    or job.get("status") != "Completed"):
+            if (not uuid or uuid in _seen or job.get("status") != "Completed"):
                 continue
             try:
                 if not self._is_freeglaz_job(job.get("uuid")):

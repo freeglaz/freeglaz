@@ -40,11 +40,13 @@ export default function ParamsSection({
       </Field>
       <Field label={t('print.quality_label')} dim={disabled}>
         {/* qualityOptions: the PCL3GUI path offers the qualities the paper declares
-            (lib/pcl3guiParams.js); the PDF path keeps its three values. */}
+            (lib/pcl3guiParams.js); the PDF path keeps its three values. One vocabulary
+            for both paths (Best / Normal / Fast); the values sent stay HIGH / NORMAL / FAST. */}
         <Segmented
-          options={(qualityOptions || ['HIGH', 'NORMAL', 'FAST']).map((o) => (typeof o === 'string' ? o : {
-            ...o, title: o.reason ? t(`print.quality_${o.reason}`) : undefined,
-          }))}
+          options={(qualityOptions || ['HIGH', 'NORMAL', 'FAST']).map((o) => (typeof o === 'string'
+            ? { value: o, label: t(`print.quality_${o}`) }
+            : { ...o, label: t(`print.quality_${o.value}`),
+              title: o.reason ? t(`print.quality_${o.reason}`) : undefined }))}
           value={value.quality} onChange={(v) => upd({ quality: v })} disabled={disabled}/>
       </Field>
       <Field label={t('print.copies_label')} dim={disabled}>

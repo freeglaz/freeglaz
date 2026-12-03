@@ -13,8 +13,11 @@ export const fmtDims = (w, h) => `${Math.round(w)} × ${Math.round(h)} mm`;
 // the Z9 (firmware returns sub-millimeter floats: 210.1003418 mm).
 // Math.round to the integer in this case would be imprecise ("210" for 210.1 mm
 // vs "209" for 209.4 mm → not great on the fine-art print UI).
-export const fmtMm1   = (n) => `${(n).toFixed(1)} mm`;
-export const fmtDims1 = (w, h) => `${(w).toFixed(1)} × ${(h).toFixed(1)} mm`;
+// Decimal separator of the interface language (609,6 mm in French).
+const dec1 = (n) => new Intl.NumberFormat(i18n.language || 'en',
+  { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false }).format(n);
+export const fmtMm1   = (n) => `${dec1(n)} mm`;
+export const fmtDims1 = (w, h) => `${dec1(w)} × ${dec1(h)} mm`;
 
 export function fmtMargins({ paperW, paperH, imgW, imgH }) {
   const mx = Math.round((paperW - imgW) / 2);

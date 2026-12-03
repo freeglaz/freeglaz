@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import JobItem from './JobItem.jsx';
 import JobPreviewPopover from './JobPreviewPopover.jsx';
 import ConfirmModal from '../ui/ConfirmModal.jsx';
+import { queueShortcut } from '../../lib/platform.js';
 
 // P3.H: UX pivot hover → click. The preview opens on an explicit click
 // on a job, no longer on hover. Avoids the flickering observed in live
@@ -629,7 +630,7 @@ function Footer() {
   const { t } = useTranslation();
   return (
     <div className="px-4 py-2 border-t border-border-soft flex items-center gap-3 text-tiny text-text-faint">
-      <span><kbd className="font-mono text-text-muted">⌘J</kbd> {t('queue.footer_kbd_toggle')}</span>
+      <span><kbd className="font-mono text-text-muted">{queueShortcut()}</kbd> {t('queue.footer_kbd_toggle')}</span>
       <span><kbd className="font-mono text-text-muted">Esc</kbd> {t('queue.footer_kbd_close')}</span>
       <div className="flex-1"/>
       <span className="text-text-faint">{t('queue.footer_autorefresh')}</span>

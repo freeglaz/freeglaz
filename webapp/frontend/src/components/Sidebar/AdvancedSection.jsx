@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronRight, Crosshair, RotateCcw } from 'lucide-react';
+import { ChevronRight, Crosshair, RotateCcw, HelpCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
@@ -7,10 +7,18 @@ import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION, quantizationState } from '.
 import { comboDeclared, extraPassesShown } from '../../lib/pcl3guiParams.js';
 import { transmissionNote } from '../../lib/technicalDetails.js';
 
-function Row({ label, children }) {
+function Row({ label, help, children }) {
   return (
     <div className="flex items-center justify-between gap-3 py-1.5">
-      <div className="text-sm2 text-text-strong font-normal whitespace-nowrap">{label}</div>
+      <div className="text-sm2 text-text-strong font-normal whitespace-nowrap flex items-center gap-1">
+        <span>{label}</span>
+        {help && (
+          // Same help as the settings' fields (ui/Field): a native tooltip on a span.
+          <span title={help} aria-label={help} className="inline-flex cursor-help">
+            <HelpCircle size={11} strokeWidth={2} className="text-text-muted/70" aria-hidden="true"/>
+          </span>
+        )}
+      </div>
       <div>{children}</div>
     </div>
   );
@@ -146,7 +154,7 @@ export default function AdvancedSection({
               </button>
             </div>
           </Row>
-          <Row label={t('print.advanced_max_detail')}>
+          <Row label={t('print.advanced_max_detail')} help={t('print.max_detail_help')}>
             {/* One switch for both print paths, independent of the file's resolution
                 (lot 187): sent as it is (lib/pcl3guiParams.js). */}
             <Toggle on={!!value.maxDetail}

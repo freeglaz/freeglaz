@@ -317,6 +317,67 @@ jobs:
           cp "$R/home/Library/Application Support/freeglaz/freeglaz.log" "$W/logs/" 2>/dev/null || true
           exit $rc
 
+      # Note 198 §14.8: Convert jobs of the same app (fresh HOME, same sandbox), with the
+      # ArgyllCMS tools of the package, toward the resident of a stand-in printer on 127.0.0.1
+      # (fake_z9.py: no real printer, no port 9100, nothing printed): steps and measured
+      # progress, cancellation while collink and while cctiff run (processes, files, source),
+      # a new conversion after them. The backend only: the native window is not driven.
+      - name: Conversion tracking and cancellation in the packaged app (stand-in printer)
+        run: |
+          R="$W/run"; C="$W/conv"; mkdir -p "$C/home/tmp" "$C/home/Documents" "$C/home/Library/Application Support" "$C/res"
+          PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))'
+          B="$R/freeglaz.app/Contents/Frameworks/argyll/bin"; PAPER=157F2E9355D517302ABB75C16029A140
+          # The stand-in paper's resident: an RGB printer profile built by the package's ArgyllCMS
+          # from simulated measurements of a public RGB space (no HP data).
+          ( cd "$C/res" && "$B/targen" -v -d2 -G -f 400 resident \
+            && "$B/fakeread" -v "$GITHUB_WORKSPACE/lib/z9_client/assets/sRGB-elle-V2-srgbtrc.icc" resident \
+            && "$B/colprof" -v -qm -D "freeglaz CI stand-in resident (simulated, not a paper)" resident ) \
+            > "$W/logs/convert_resident.txt" 2>&1 \
+            || { tail -20 "$W/logs/convert_resident.txt"; echo "::error::the stand-in resident was not built"; exit 1; }
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
+            -keyout "$C/res/key.pem" -out "$C/res/cert.pem" > "$W/logs/convert_openssl.txt" 2>&1
+          PY=$(command -v python3); SUDO=""
+          start_printer() {
+            $SUDO "$PY" packaging/ci/fake_z9.py --medium-list webapp/backend/tests/fixtures/medium_list_sample.xml \
+              --paper-id "$PAPER" --resident "$C/res/resident.icc" --tls-cert "$C/res/cert.pem" \
+              --tls-key "$C/res/key.pem" --log "$W/logs/convert_printer.log" --ready "$C/printer.ready" \
+              >> "$W/logs/convert_fake_z9.txt" 2>&1 &
+            FZ=$!
+            for i in $(seq 50); do
+              [ -f "$C/printer.ready" ] && return 0
+              ps -p $FZ >/dev/null || { wait $FZ; return $?; }
+              sleep 0.2
+            done
+            $SUDO kill -TERM $FZ 2>/dev/null; return 1
+          }
+          frc=0; start_printer || frc=$?
+          if [ $frc = 77 ]; then echo "port 443 needs privileges on this runner: the stand-in runs with sudo"
+            SUDO="sudo -n"; frc=0; start_printer || frc=$?; fi
+          [ $frc = 0 ] || { cat "$W/logs/convert_fake_z9.txt"; echo "::error::the stand-in printer did not start"; exit 1; }
+          env -i HOME="$C/home" TMPDIR="$C/home/tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 Z9_HOST=127.0.0.1 \
+            sandbox-exec -p "$PROFILE" "$R/freeglaz.app/Contents/MacOS/freeglaz" > "$W/logs/convert_app_stdout.txt" 2>&1 &
+          PID=$!; PORT=""
+          for i in $(seq 180); do
+            PORT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$C/home/tmp/freeglaz-instance.json" 2>/dev/null || true)
+            [ -n "$PORT" ] && curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break
+            kill -0 $PID 2>/dev/null || { tail -40 "$W/logs/convert_app_stdout.txt"; echo "::error::the app exited during start-up"; exit 1; }
+            sleep 1
+          done
+          [ -n "$PORT" ] || { kill $PID; tail -40 "$W/logs/convert_app_stdout.txt"; echo "::error::no instance advert"; exit 1; }
+          rc=0
+          python3 packaging/ci/check_app_convert.py --base "http://127.0.0.1:$PORT" --app-pid $PID \
+            --work-dir "$C/home/Library/Caches/freeglaz/work" --extra-tmp "$C/home/tmp" \
+            --source-icc lib/z9_client/assets/eciRGB_v2.icc --resident "$C/res/resident.icc" --paper-id "$PAPER" \
+            --printer-log "$W/logs/convert_printer.log" --scratch "$C/scratch" --out "$W/out/convert_check.json" || rc=1
+          kill -TERM $PID 2>/dev/null || true
+          for i in $(seq 20); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+          kill -0 $PID 2>/dev/null && kill -KILL $PID
+          $SUDO kill -TERM $FZ 2>/dev/null || true
+          cp "$C/home/Library/Application Support/freeglaz/freeglaz.log" "$W/logs/convert_freeglaz.log" 2>/dev/null || true
+          cp "$C/res/resident.icc" "$W/logs/convert_resident.icc"
+          rm -rf "$C/scratch"
+          exit $rc
+
       - name: Report
         run: |
           NAME="freeglaz-${VERSION}-macos-arm64.dmg"
@@ -336,8 +397,8 @@ jobs:
             --set toolchain.sdk="$TC_SDK" --set toolchain.deployment_target=14.0 \
             --set toolchain.uv="$(uv --version)" --set toolchain.python="$TC_PYTHON" \
             --set toolchain.pyinstaller="$FREEGLAZ_PYINSTALLER" \
-            --json app_check="$W/out/app_check.json"
-          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); r["app_check"]={k:r["app_check"][k] for k in ("ok","trusted_reported","engine_sha256_reported")}; json.dump(r,open(sys.argv[1],"w"),indent=1)' "$W/out/report.json"
+            --json app_check="$W/out/app_check.json" --json convert_check="$W/out/convert_check.json"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); r["app_check"]={k:r["app_check"][k] for k in ("ok","trusted_reported","engine_sha256_reported")}; c=r["convert_check"]; r["convert_check"]={"ok":c["ok"],"checks":len(c["checks"]),"failed":[x["check"] for x in c["checks"] if x["required"] and not x["ok"]]}; json.dump(r,open(sys.argv[1],"w"),indent=1)' "$W/out/report.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-${{ matrix.build }}
@@ -350,6 +411,7 @@ jobs:
           path: |
             ${{ runner.temp }}/w/out/report.json
             ${{ runner.temp }}/w/out/app_check.json
+            ${{ runner.temp }}/w/out/convert_check.json
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

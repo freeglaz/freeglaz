@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { UIState } from '../../lib/state-machine.js';
+import { previewTexts } from '../../lib/previewMessages.js';
 import { ROLL_ECON_MARGIN_MM, z9proRollImageX } from '../../lib/placement.js';
 import EmptyDropzone from './EmptyDropzone.jsx';
 import PaperPreview from './PaperPreview.jsx';
@@ -26,10 +28,15 @@ import PaperPreview from './PaperPreview.jsx';
  */
 export default function Viewer({
   state, file, paper, advanced, loading = false,
-  autoX = 0, autoY = 0, centered = false, xLocked = false,
+  autoX = 0, autoY = 0, centered = false, xLocked = false, convertTab = false,
   onFileDrop, onPositionCommit, onPositionReset,
 }) {
+  const { t, i18n } = useTranslation();
   const [dragging, setDragging] = useState(false);
+  // The preview's messages, translated by code (note 198): errors, the real warnings, and
+  // the discreet infos; the technical ones stay in the technical details.
+  const texts = previewTexts(t, (k) => i18n.exists(k), file?.preview, i18n.language,
+    { convertTab });
   // We completely disable accepting a new file
   // while a print is in progress on the Z9. No queue (cf. user
   // decision) — the user must wait for the print to finish before
@@ -145,8 +152,9 @@ export default function Viewer({
           printable_w_mm={g?.printable_w_mm}
           printable_h_mm={g?.printable_h_mm}
           overflow_mm={file.preview.overflow_mm}
-          blocking_issues={file.preview.blocking_issues}
-          warnings={file.preview.warnings}
+          errors={texts.errors}
+          warnings={texts.warnings}
+          infos={texts.infos}
           blocked={state === UIState.C_OVERSIZED || state === UIState.C_BLOCKED}
           centered={centered}
           oversize={state === UIState.C_OVERSIZED}

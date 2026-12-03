@@ -4,19 +4,33 @@ import Badge from '../ui/Badge.jsx';
 import IccBadge from './IccBadge.jsx';
 import { fmtMm1, fmtDims1 } from '../../lib/format.js';
 
+/** The reason of the ICC comparison, translated by its code (the backend's English
+ * sentence only when the code is unknown). */
+function iccReasonText(t, code, reason) {
+  return code ? t(`print.icc_reason_${code}`, { defaultValue: reason || '' }) : (reason || null);
+}
+
 /**
  * @param {{
  *   paper: import('../../api/types').Paper | null,
  *   iccStatus?: 'none'|'match'|'mismatch'|'unknown',
  *   fileProfile?: string|null,
  *   iccReason?: string|null,
+ *   iccReasonCode?: string|null,
+ *   hasFile?: boolean,
  * }} props
+ *
+ * The card states the comparison of the file's profile with the paper's; it does not
+ * repeat the warning, which the preview gives once (note 198). With no file loaded there
+ * is nothing to compare: no ICC line.
  */
 export default function PaperCard({
   paper,
   iccStatus = 'none',
   fileProfile,
   iccReason,
+  iccReasonCode = null,
+  hasFile = false,
 }) {
   const { t } = useTranslation();
   // State D: no paper loaded in the Z9.
@@ -56,11 +70,13 @@ export default function PaperCard({
       <div className="flex gap-1.5 flex-wrap items-center">
         {paper.capabilities.includes('gloss_enhancer') && <Badge>{t('print.paper_card_gloss_enhancer')}</Badge>}
         {paper.capabilities.includes('max_detail') && <Badge>{t('print.paper_card_max_detail')}</Badge>}
-        <IccBadge
-          status={iccStatus}
-          fileProfile={fileProfile}
-          paperProfile={paper.icc_profile}
-          reason={iccReason}/>
+        {hasFile && (
+          <IccBadge
+            status={iccStatus}
+            fileProfile={fileProfile}
+            paperProfile={paper.icc_profile}
+            reason={iccReasonText(t, iccReasonCode, iccReason)}/>
+        )}
       </div>
 
       {iccStatus === 'match' && (
@@ -76,10 +92,10 @@ export default function PaperCard({
       )}
       {iccStatus === 'unknown' && (
         <div className="text-micro text-warn mt-2 leading-snug">
-          {iccReason || t('print.paper_card_icc_unknown_default')}
+          {iccReasonText(t, iccReasonCode, iccReason) || t('print.paper_card_icc_unknown_default')}
         </div>
       )}
-      {iccStatus === 'none' && (
+      {hasFile && iccStatus === 'none' && (
         <div className="text-micro text-text-faint mt-2 leading-snug">
           {t('print.paper_card_icc_none_hint')}
         </div>

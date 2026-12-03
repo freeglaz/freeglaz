@@ -51,7 +51,7 @@ const pp = read(join(src, 'components/Viewer/PaperPreview.jsx'));
 assert(/data-preview-blocking/.test(pp) && /data-preview-warnings/.test(pp), 'preview renders blocking reasons and warnings separately');
 assert(/oversize && overflowParts/.test(pp), 'overflow detail only for an oversize image');
 const viewer = read(join(src, 'components/Viewer/Viewer.jsx'));
-assert(/warnings=\{file\.preview\.warnings\}/.test(viewer), 'viewer passes the backend warnings');
+assert(/warnings=\{texts\.warnings\}/.test(viewer) && /errors=\{texts\.errors\}/.test(viewer), 'viewer passes the translated errors and warnings');
 const client = read(join(src, 'api/client.js'));
 assert(/oversize: !fits && hasOverflow\(g\)/.test(client), 'client: oversize from the geometry overflows');
 

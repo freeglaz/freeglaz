@@ -659,6 +659,7 @@ export default function App() {
               autoX={autoX}
               autoY={autoY}
               centered={centeredIndicator}
+              convertTab={showConvertTab}
               onFileDrop={load}
               onPositionCommit={handlePositionCommit}
               onPositionReset={handlePositionReset}/>

@@ -47,7 +47,9 @@ import { previewRotation } from '../../lib/orientation.js';
  *   printable_x_mm?: number, printable_y_mm?: number,
  *   printable_w_mm?: number, printable_h_mm?: number,
  *   overflow_mm?: { left: number, top: number, right: number, bottom: number },
- *   blocking_issues?: string[],
+ *   errors?: {code: string, text: string}[],
+ *   warnings?: {code: string, text: string}[],
+ *   infos?: {code: string, text: string}[],
  *   centered?: boolean,
  *   oversize?: boolean,
  *   position_x_mm?: number, position_y_mm?: number,
@@ -76,8 +78,9 @@ export default function PaperPreview({
   image_x_mm, image_y_mm,
   printable_x_mm, printable_y_mm, printable_w_mm, printable_h_mm,
   overflow_mm,
-  blocking_issues = [],
+  errors = [],
   warnings = [],
+  infos = [],
   centered = false,
   oversize = false,
   blocked = oversize,
@@ -281,13 +284,13 @@ export default function PaperPreview({
              className="bg-danger text-white px-3 py-2 rounded flex items-start gap-2 text-xs font-medium shadow-lg">
           <AlertCircle size={13} strokeWidth={2} className="flex-shrink-0 mt-0.5"/>
           <div className="flex-1 min-w-0">
-            {blocking_issues.length > 0 ? (
-              // Precise backend messages (B13.1: 3 distinct cases per axis).
-              // We show ALL the messages — typically 1-2, sometimes 4
-              // (image too wide + too tall for example).
-              blocking_issues.map((msg, i) => (
-                <div key={i} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>
-                  {msg}
+            {errors.length > 0 ? (
+              // Precise backend messages, translated by code (B13.1: 3 distinct cases per
+              // axis). We show ALL of them — typically 1-2, sometimes 4 (image too wide +
+              // too tall for example).
+              errors.map((m, i) => (
+                <div key={i} data-code={m.code} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>
+                  {m.text}
                 </div>
               ))
             ) : (
@@ -305,14 +308,14 @@ export default function PaperPreview({
         </div>
       )}
       {warnings.length > 0 && (
-        // Non-blocking notices of the backend preview, kept apart from the blocking reasons.
+        // Real risks for the print only (note 198), kept apart from the blocking reasons.
         <div data-preview-warnings={warnings.length}
              className="bg-surface text-text-strong border border-warn px-3 py-2 rounded flex items-start gap-2 text-xs shadow-lg">
           <AlertTriangle size={13} strokeWidth={2} className="flex-shrink-0 mt-0.5 text-warn"/>
           <div className="flex-1 min-w-0">
             <div className="font-medium mb-0.5">{t('print.preview_warnings_title', { count: warnings.length })}</div>
-            {warnings.map((msg, i) => (
-              <div key={i} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>{msg}</div>
+            {warnings.map((m, i) => (
+              <div key={i} data-code={m.code} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>{m.text}</div>
             ))}
           </div>
         </div>
@@ -447,6 +450,14 @@ export default function PaperPreview({
               : t('print.preview_info_margins', { x: Math.round(display_x_mm), y: Math.round(display_y_mm) })}
         </span>
       </div>
+      {/* Facts useful to the photographer (info messages): said discreetly, never as a
+          warning (note 198). */}
+      {infos.length > 0 && (
+        <div data-preview-infos={infos.length}
+             className="-mt-2 mb-3 z-[2] max-w-[80%] text-center text-[12px] leading-snug text-white/60">
+          {infos.map((m, i) => <div key={i} data-code={m.code}>{m.text}</div>)}
+        </div>
+      )}
     </div>
   );
 }

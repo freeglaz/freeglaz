@@ -69,7 +69,9 @@ export default function Sidebar({
           paper={paperWithIcc}
           iccStatus={iccStatus}
           fileProfile={fileProfile}
-          iccReason={iccReason}/>
+          iccReason={iccReason}
+          iccReasonCode={file?.preview?.icc_match_reason_code ?? null}
+          hasFile={Boolean(file)}/>
         {xLocked && (
           <p className="mt-2 text-xs2 text-text-muted" data-testid="z9pro-roll-centred">
             {t('print.z9pro_roll_centred')}

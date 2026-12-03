@@ -1,11 +1,11 @@
-import { AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { UIState, isPrintable } from '../../lib/state-machine.js';
 import { fmtPct } from '../../lib/format.js';
 
 /**
  * Primary button + variants:
- *   - F_mismatch → orange banner above
+ *   - F_mismatch → printable; the profile difference is said once, by the preview's
+ *     warning (note 198), and its state is on the paper card
  *   - E_printing → label + progress + Cancel button
  *   - C_oversized → disabled, label "Print · image too large"
  *   - C_blocked → disabled, label "Cannot print" (the reasons are on the preview)
@@ -23,19 +23,6 @@ export default function PrintButton({ state, progress = 0, geomStale = false, on
 
   return (
     <div className="px-5 pt-3.5 pb-4 border-t border-border-soft">
-      {state === UIState.F_MISMATCH && (
-        // The detail (file vs paper profile name) is in the ICC badge's
-        // tooltip + in mono under the badge in PaperCard. No separate
-        // "Details" button, to avoid an inert handler.
-        <div className="flex items-start gap-2 mb-2.5 p-2.5 bg-warn/10 border border-warn/30 rounded-md">
-          <AlertTriangle size={13} className="text-warn mt-0.5 flex-shrink-0"/>
-          <div className="flex-1 text-xs2 leading-snug">
-            <span className="font-semibold text-text-strong">{t('print.mismatch_banner_title')}</span>{' '}
-            <span className="text-text-muted">{t('print.mismatch_banner_body')}</span>
-          </div>
-        </div>
-      )}
-
       {printing ? (
         <>
           <div className="flex justify-between mb-2 text-xs">

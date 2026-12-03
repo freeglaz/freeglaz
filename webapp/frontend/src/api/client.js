@@ -141,12 +141,15 @@ function mapPreview(raw) {
     file_icc_md5:      raw.file_icc_md5,
     paper_icc_name:    raw.paper_icc_name,
     paper_icc_md5:     raw.paper_icc_md5,
-    // Precise backend messages (cf. B13.1: 3 distinct cases per axis —
-    // image too large / position < margin / position > max). The
-    // frontend must display these messages as-is, not a generic
-    // hardcoded text (bug B13.2 fixed here).
+    // Every message of the preview with its code, level and parameters (note 198): the
+    // interface translates them (lib/previewMessages.js). blocking_issues / warnings are
+    // their English texts, kept for the logs.
+    messages:          raw.messages || [],
     blocking_issues:   raw.blocking_issues || [],
     warnings:          raw.warnings || [],
+    icc_match_reason_code: raw.icc_match_reason_code || null,
+    // The source file as read (bits, resolution of each axis, TIFF unit): both paths.
+    source:            raw.source || null,
     // PCL3GUI path only: the raster as it will be sent and the status of the combination.
     pcl3gui:           raw.pcl3gui || null,
     // Copies asked for and the paper they would take: an estimate (both paths).

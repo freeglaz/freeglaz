@@ -107,7 +107,8 @@
     "error_abstract_failed": "La construction du profil abstrait a échoué. Le détail est dans le journal.",
     "error_disk_insufficient": "Espace disque insuffisant pour écrire le fichier converti.",
     "error_internal": "Échec de la conversion. Le détail est dans le journal.",
-    "error_gloss_not_supported": "Ce papier ne supporte pas le Gloss Enhancer : la conversion ne peut viser que son profil sans Gloss Enhancer (« Désactivé »)."
+    "error_gloss_not_supported": "Ce papier ne supporte pas le Gloss Enhancer : la conversion ne peut viser que son profil sans Gloss Enhancer (« Désactivé »).",
+    "error_gloss_unverified": "Impossible de vérifier la disponibilité du Gloss Enhancer pour ce papier : l'imprimante n'a pas répondu. La conversion n'a pas été faite. Relancez-la quand l'imprimante répond de nouveau, ou convertissez sans Gloss Enhancer (« Désactivé »)."
   },
   "status_bar": {
     "ready": "Prêt",
@@ -251,6 +252,7 @@
     "gloss_enhancer_option_off": "Désactivé",
     "gloss_enhancer_help_default": "Vernis brillant uniforme appliqué sur la surface de l'image. Élimine les différentiels de brillance entre encres claires et foncées (bronzing). Disponible uniquement sur papiers brillants et satinés.",
     "gloss_enhancer_help_unsupported": "Ce papier ne supporte pas le Gloss Enhancer.",
+    "gloss_enhancer_help_unknown": "Disponibilité du Gloss Enhancer inconnue pour ce papier : l'imprimante n'a pas répondu. Il reste désactivé tant qu'elle ne l'a pas confirmée.",
     "quality_label": "Qualité",
     "copies_label": "Copies",
     "advanced_label": "Avancé",

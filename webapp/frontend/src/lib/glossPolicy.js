@@ -26,6 +26,23 @@ export function glossCapable(paper) {
   return paper?.gloss_enhancer_supported === true;
 }
 
+/** What the printer said about the Gloss Enhancer on this paper: 'supported', 'unsupported',
+ * or 'unknown' when the capability could not be read (no answer is no proof that the paper
+ * cannot take it). Without the backend's field: from the boolean, as before. */
+export function glossCapability(paper) {
+  const c = paper?.gloss_enhancer_capability;
+  if (c === 'supported' || c === 'unsupported' || c === 'unknown') return c;
+  if (paper?.gloss_enhancer_supported === true) return 'supported';
+  return paper?.gloss_enhancer_supported === false ? 'unsupported' : 'unknown';
+}
+
+/** The help line by a Gloss Enhancer control the loaded paper does not allow, by its cause:
+ * an unread capability is said as such, never as an incompatibility. */
+export function glossUnavailableKey(paper) {
+  return paper && glossCapability(paper) === 'unknown'
+    ? 'print.gloss_enhancer_help_unknown' : 'print.gloss_enhancer_help_unsupported';
+}
+
 /** The Gloss Enhancer a converted file was converted for ('image' | 'off'), when it was
  * converted by freeglaz for this very paper; null otherwise. */
 export function conversionGloss(provenance, paper) {

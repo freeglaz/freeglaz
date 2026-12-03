@@ -14,7 +14,7 @@ import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
 import Slider from '../ui/Slider.jsx';
 import Badge from '../ui/Badge.jsx';
-import { glossCapable, convertGlossDefault } from '../../lib/glossPolicy.js';
+import { glossCapable, convertGlossDefault, glossUnavailableKey } from '../../lib/glossPolicy.js';
 
 /**
  * "Convert" tab — SOCLE (JALON 1).
@@ -339,7 +339,7 @@ export default function ConvertPage({ paper, printGlossChoice = null, offline, o
               </Field>
               {/* The same labels as the Print setting: the user picks the one they print with. */}
               <Field label={t('convert.ge_label')}
-                     help={geSupported ? t('convert.ge_help') : t('print.gloss_enhancer_help_unsupported')}>
+                     help={geSupported ? t('convert.ge_help') : t(glossUnavailableKey(paper))}>
                 <Segmented
                   options={[
                     { value: 'FULLPAGE', label: t('print.gloss_enhancer_option_image') },

@@ -145,5 +145,46 @@ assert(mergeParams({ gloss: 'off' }, { gloss: 'off', copies: 2 }, 'off').gloss =
     'chart, unsupported: said; the chart\'s Gloss Enhancer is not switched at print time');
 }
 
+// 9. A capability the printer could not be asked (note 198 §14.7): said as unknown in Convert
+//    and Print, never as "does not support"; still not offered (OFF); the conversion's refusal
+//    says it in French and English.
+{
+  const { glossCapability, glossUnavailableKey } = await import('./glossPolicy.js');
+  const { convertErrorText } = await import('./convertJob.js');
+  const fr = JSON.parse(read('i18n/locales/fr.json'));
+  const en = JSON.parse(read('i18n/locales/en.json'));
+  const unread = { mediaid: 'D4', gloss_enhancer_supported: false, gloss_enhancer_capability: 'unknown' };
+  assert(glossCapability(glossy) === 'supported' && glossCapability(matte) === 'unsupported'
+    && glossCapability(unread) === 'unknown' && glossCapability(unknown) === 'unknown'
+    && glossCapability({ ...glossy, gloss_enhancer_capability: 'supported' }) === 'supported',
+    'three states, from the backend field or, without it, the boolean');
+  assert(!glossCapable(unread) && convertGlossDefault(unread) === 'OFF'
+    && glossState({ paper: unread }).value === 'off', 'unknown: still not offered, OFF (protections kept)');
+  assert(glossUnavailableKey(unread) === 'print.gloss_enhancer_help_unknown'
+    && glossUnavailableKey(matte) === 'print.gloss_enhancer_help_unsupported'
+    && glossUnavailableKey(null) === 'print.gloss_enhancer_help_unsupported',
+    'the help line by its cause (no paper read yet: as before)');
+  assert(/help=\{geSupported \? t\('convert\.ge_help'\) : t\(glossUnavailableKey\(paper\)\)\}/
+    .test(read('components/Convert/ConvertPage.jsx')), 'Convert says the cause');
+  assert(/glossUnavailableKey=\{glossUnavailableKey\(paper\)\}/.test(read('components/Sidebar/Sidebar.jsx'))
+    && /t\(glossUnavailableKey \|\| 'print\.gloss_enhancer_help_unsupported'\)/
+      .test(read('components/Sidebar/ParamsSection.jsx')), 'Print says the cause');
+  assert(/gloss_enhancer_capability: lp\.gloss_enhancer_capability/.test(read('api/client.js')),
+    'the status mapping carries the capability');
+  const hu = [fr.print.gloss_enhancer_help_unknown, en.print.gloss_enhancer_help_unknown];
+  assert(/n'a pas répondu/.test(hu[0]) && /did not answer/.test(hu[1])
+    && !/ne supporte pas/.test(hu[0]) && !/does not support/.test(hu[1]), 'unknown help, FR and EN');
+  const tOf = (c) => (k, o = {}) => k.split('.').reduce((x, y) => (x == null ? x : x[y]), c) ?? o.defaultValue ?? k;
+  const has = (c) => (k) => k.split('.').reduce((x, y) => (x == null ? x : x[y]), c) != null;
+  const shown = (c, code) => convertErrorText(tOf(c), has(c), { code });
+  assert(shown(fr, 'gloss_unverified') === fr.convert.error_gloss_unverified
+    && shown(en, 'gloss_unverified') === en.convert.error_gloss_unverified
+    && /n'a pas répondu/.test(shown(fr, 'gloss_unverified')) && !/ne supporte pas/.test(shown(fr, 'gloss_unverified'))
+    && !/does not support/.test(shown(en, 'gloss_unverified')), 'conversion refused as unverified, FR and EN');
+  assert(shown(fr, 'gloss_not_supported') === fr.convert.error_gloss_not_supported
+    && shown(en, 'gloss_not_supported') === en.convert.error_gloss_not_supported,
+    'a confirmed incompatibility is said as before');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

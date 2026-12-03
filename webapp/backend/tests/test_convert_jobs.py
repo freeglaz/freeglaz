@@ -610,6 +610,44 @@ def test_conversion_gloss_enhancer_follows_the_paper(fake_argyll, monkeypatch):
     assert _srgb_icc()                         # the other resident of the next test exists
 
 
+def test_conversion_gloss_capability_unread_is_not_an_incompatibility(fake_argyll, monkeypatch):
+    """The paper's capability cannot be read (getMediumList fails): GE ON is refused as
+    unverified, never as "does not support"; nothing read, nothing left. GE OFF converts.
+    Once the printer answers again (after the retry delay), GE ON converts: the failure was
+    not remembered as the paper's capability (note 198 §14.7)."""
+    import json
+    from lib.z9_client.exceptions import Z9Error
+    from webapp.backend.routes import status as status_routes
+    residents = {"FULLPAGE": ECI, "OFF": ECI}
+    c, fid, app, reads = _ge_client(monkeypatch, fake_argyll / "unread", True, residents)
+    z9 = app.dependency_overrides[status_routes.get_z9]()
+    answers = {"fail": True}
+
+    def capabilities(_ref):
+        if answers["fail"]:
+            raise Z9Error("getMediumList failed (test)")
+        return {"supports_gloss_enhancer": True}
+    z9.paper.capabilities = capabilities
+    try:
+        dirs = _storage_dirs(fake_argyll / "unread")
+        s = _poll(c, c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "FULLPAGE"})
+                  .json()["job_id"])
+        assert s["status"] == "error" and s["error"]["code"] == "gloss_unverified", s
+        assert "does not support" not in json.dumps(s["error"])
+        assert reads == [] and _storage_dirs(fake_argyll / "unread") == dirs
+        s = _poll(c, c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "OFF"})
+                  .json()["job_id"])
+        assert s["status"] == "done" and s["result"]["provenance"]["gloss_enhancer"] == "OFF"
+        answers["fail"] = False
+        monkeypatch.setattr(status_routes, "CAPS_RETRY_AFTER_S", 0.0)
+        s = _poll(c, c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "FULLPAGE"})
+                  .json()["job_id"])
+        assert s["status"] == "done" and s["result"]["provenance"]["gloss_enhancer"] == "FULLPAGE", s
+        assert reads == [("OFF", "PRINTER_RGB"), ("FULLPAGE", "PRINTER_RGB")]
+    finally:
+        app.dependency_overrides.clear()
+
+
 @pytest.mark.parametrize("pdl", ["PDF", "PCL3GUI"])
 def test_print_compares_with_the_resident_of_its_gloss_enhancer(monkeypatch, tmp_path, pdl):
     """Distinct GE ON and GE OFF residents: a file converted for one matches when printed

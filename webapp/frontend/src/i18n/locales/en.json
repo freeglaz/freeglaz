@@ -107,7 +107,8 @@
     "error_abstract_failed": "Building the abstract profile failed. The details are in the log.",
     "error_disk_insufficient": "Not enough disk space to write the converted file.",
     "error_internal": "The conversion failed. The details are in the log.",
-    "error_gloss_not_supported": "This paper does not support the Gloss Enhancer: the conversion can only target its profile without it (“Off”)."
+    "error_gloss_not_supported": "This paper does not support the Gloss Enhancer: the conversion can only target its profile without it (“Off”).",
+    "error_gloss_unverified": "The Gloss Enhancer could not be verified for this paper: the printer did not answer. The conversion was not made. Run it again once the printer answers, or convert without it (“Off”)."
   },
   "status_bar": {
     "ready": "Ready",
@@ -251,6 +252,7 @@
     "gloss_enhancer_option_off": "Off",
     "gloss_enhancer_help_default": "Uniform gloss coating applied to the image surface. Removes brightness differentials between light and dark inks (bronzing). Available only on glossy and satin papers.",
     "gloss_enhancer_help_unsupported": "This paper does not support the Gloss Enhancer.",
+    "gloss_enhancer_help_unknown": "Gloss Enhancer availability unknown for this paper: the printer did not answer. It stays off until the printer confirms it.",
     "quality_label": "Quality",
     "copies_label": "Copies",
     "advanced_label": "Advanced",

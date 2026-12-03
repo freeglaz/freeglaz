@@ -19,7 +19,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Alert(BaseModel):
@@ -57,8 +57,19 @@ class LoadedPaper(BaseModel):
     other_loaded_sources: list[str] = []
 
     gloss_enhancer_supported: bool = False  # default-False: unknown ⇒ GE not offered
+    # What the printer said: "supported" / "unsupported", or "unknown" when the capability
+    # could not be read (a failed SOAP read is no proof that the paper cannot take it).
+    # Not given: derived from gloss_enhancer_supported (constructions predating it).
+    gloss_enhancer_capability: Optional[Literal["supported", "unsupported", "unknown"]] = None
     max_detail_supported: bool = True
     profilable: bool = True
+
+    @model_validator(mode="after")
+    def _gloss_capability_given(self):
+        if self.gloss_enhancer_capability is None:
+            self.gloss_enhancer_capability = (
+                "supported" if self.gloss_enhancer_supported else "unsupported")
+        return self
 
 
 class Z9Activity(BaseModel):

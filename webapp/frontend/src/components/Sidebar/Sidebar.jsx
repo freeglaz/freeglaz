@@ -7,6 +7,7 @@ import AdvancedSection from './AdvancedSection.jsx';
 import TechnicalDetails from './TechnicalDetails.jsx';
 import { qualityOptions, backendMaxDetail, backendExtraPasses, pjlQuality } from '../../lib/pcl3guiParams.js';
 import { DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
+import { glossUnavailableKey } from '../../lib/glossPolicy.js';
 import PrintButton from './PrintButton.jsx';
 
 /**
@@ -85,6 +86,7 @@ export default function Sidebar({
           onChange={onParamsChange}
           disabled={dimAll}
           glossSupported={paper?.gloss_enhancer_supported === true}
+          glossUnavailableKey={glossUnavailableKey(paper)}
           gloss={gloss}
           onTakeConversionGloss={onTakeConversionGloss}
           qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}

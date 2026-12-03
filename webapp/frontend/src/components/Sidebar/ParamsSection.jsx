@@ -19,8 +19,8 @@ import { copiesEstimate } from '../../lib/copies.js';
  * conversion's setting (`onTakeConversionGloss`). Nothing is changed for the user.
  */
 export default function ParamsSection({
-  value, onChange, disabled = false, glossSupported = true, qualityOptions = null,
-  copiesInfo = null, gloss = null, onTakeConversionGloss = null,
+  value, onChange, disabled = false, glossSupported = true, glossUnavailableKey = null,
+  qualityOptions = null, copiesInfo = null, gloss = null, onTakeConversionGloss = null,
 }) {
   const { t, i18n } = useTranslation();
   const estimate = copiesEstimate(copiesInfo, value?.copies, i18n.language);
@@ -31,9 +31,11 @@ export default function ParamsSection({
     { value: 'image', label: t('print.gloss_enhancer_option_image') },
     { value: 'off',   label: t('print.gloss_enhancer_option_off') },
   ];
+  // Not allowed: said by its cause (lib/glossPolicy.js glossUnavailableKey), an unread
+  // capability never as an incompatibility.
   const glossHelp = glossSupported
     ? t('print.gloss_enhancer_help_default')
-    : t('print.gloss_enhancer_help_unsupported');
+    : t(glossUnavailableKey || 'print.gloss_enhancer_help_unsupported');
   return (
     <>
       <Label>{t('print.section_params')}</Label>

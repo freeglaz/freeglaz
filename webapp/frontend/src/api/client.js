@@ -87,6 +87,8 @@ function mapPaper(lp) {
     // the print-screen GE control reads it to disable itself on a paper the
     // firmware reports as not gloss-enhancer-capable (O1).
     gloss_enhancer_supported: lp.gloss_enhancer_supported,
+    // supported | unsupported | unknown (capability not read: no proof of an incompatibility)
+    gloss_enhancer_capability: lp.gloss_enhancer_capability,
     icc_profile: null,  // filled from preview.paper_icc_name later
   };
 }

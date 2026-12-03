@@ -12,24 +12,7 @@ export function backendMaxDetail(advanced) {
   return advanced?.maxDetail ? 'ON' : 'OFF';
 }
 
-// ─── PCL3GUI panel: facts of the preview (PrintPreview.pcl3gui) ─────────────
-
-const STATUSES = ['qualified', 'not_qualified', 'incompatible'];
-
-/** Status of the combination, as given by the backend ('pending' before any preview). */
-export function pcl3guiStatus(info) {
-  return STATUSES.includes(info?.status) ? info.status : 'pending';
-}
-
-/** The file's resolution as written in the TIFF: one value when both axes agree (to the
- * hundredth), both otherwise. Informative only: nothing is ever resampled. */
-export function sourcePpiText(info, lang) {
-  const [x, y] = info?.source_ppi || [];
-  if (!(x > 0) || !(y > 0)) return null;
-  // No thousands separator: a resolution reads 1200, as everywhere else in freeglaz.
-  const nf = new Intl.NumberFormat(lang, { maximumFractionDigits: 2, useGrouping: false });
-  return Math.abs(x - y) < 0.005 ? nf.format(x) : `${nf.format(x)} × ${nf.format(y)}`;
-}
+// ─── Facts of the preview, formatted (technical details, note 198) ──────────
 
 /** Bytes in decimal units (MB = 10^6 bytes, as the backend counts), localised. */
 export function formatBytes(n, lang) {

@@ -50,6 +50,7 @@ import { previewRotation } from '../../lib/orientation.js';
  *   errors?: {code: string, text: string}[],
  *   warnings?: {code: string, text: string}[],
  *   infos?: {code: string, text: string}[],
+ *   sourceBits?: number|null,
  *   centered?: boolean,
  *   oversize?: boolean,
  *   position_x_mm?: number, position_y_mm?: number,
@@ -81,6 +82,7 @@ export default function PaperPreview({
   errors = [],
   warnings = [],
   infos = [],
+  sourceBits = null,
   centered = false,
   oversize = false,
   blocked = oversize,
@@ -441,6 +443,14 @@ export default function PaperPreview({
         <span className="text-white/95 text-[13px] tracking-wide">{Math.round(imgW_mm)} × {Math.round(imgH_mm)} mm</span>
         <span className="text-white/30">·</span>
         <span className="text-white/60 text-[13px]" data-testid="preview-dpi">{dpiLabel(dpi, xdpi, ydpi)} {t('print.preview_dpi_unit')}</span>
+        {/* The source depth, both paths (note 198): with the size and the resolution, what
+            the photographer knows of the file at a glance. */}
+        {sourceBits ? (
+          <>
+            <span className="text-white/30">·</span>
+            <span className="text-white/60 text-[13px]" data-testid="preview-bits">{t('print.preview_bits', { bits: sourceBits })}</span>
+          </>
+        ) : null}
         <span className="text-white/30">·</span>
         <span className={`text-[13px] ${oversize ? 'text-[#ff8a82]' : 'text-white/60'}`}>
           {oversize

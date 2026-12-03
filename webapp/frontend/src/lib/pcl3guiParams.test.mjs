@@ -7,10 +7,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
-  backendMaxDetail, pcl3guiStatus, sourcePpiText, formatBytes, formatDuration, formatMegapixels,
+  backendMaxDetail, formatBytes, formatDuration, formatMegapixels,
   qualityOptions, comboDeclared, extraPassesShown, backendExtraPasses, PCL3GUI_QUALITIES,
   reserveItems,
 } from './pcl3guiParams.js';
+import { ppiText, detailsModel, transmissionNote } from './technicalDetails.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..');
@@ -33,14 +34,24 @@ assert(app.includes('max_detail:     backendMaxDetail(advanced)'), 'App sends ba
 const adv = read(join(src, 'components/Sidebar/AdvancedSection.jsx'));
 assert(!/disabled=\{value\.pdl === 'PCL3GUI'\}/.test(adv), 'switch not disabled on PCL3GUI');
 
-// 3. Panel facts (C5).
-assert(pcl3guiStatus(null) === 'pending' && pcl3guiStatus({ status: 'bogus' }) === 'pending', 'no preview: pending');
-for (const st of ['qualified', 'not_qualified', 'incompatible']) assert(pcl3guiStatus({ status: st }) === st, `status ${st}`);
-assert(sourcePpiText({ source_ppi: [300, 300] }, 'en') === '300', 'one value when the axes agree');
-assert(sourcePpiText({ source_ppi: [299.9994, 299.9994] }, 'fr') === '300', '118.11 px/cm shown as 300');
-assert(sourcePpiText({ source_ppi: [300, 600] }, 'en') === '300 × 600', 'both values otherwise');
-assert(sourcePpiText({ source_ppi: [1200, 1200] }, 'fr') === '1200', 'no thousands separator');
-assert(sourcePpiText({ source_ppi: [0, 0] }, 'en') === null, 'invalid: nothing');
+// 3. Facts of the technical details (both paths, note 198).
+assert(detailsModel(null, 'PCL3GUI', 'en').status === 'pending', 'no preview: pending');
+for (const st of ['qualified', 'not_qualified', 'incompatible']) {
+  assert(detailsModel({ pcl3gui: { status: st } }, 'PCL3GUI', 'en').status === st, `status ${st}`);
+}
+assert(detailsModel({ pcl3gui: { status: 'not_qualified', qualified_on_sheet: { media: 'x' } } }, 'PCL3GUI', 'en').status === 'on_sheet',
+  'roll: printed on the manual feed only');
+assert(detailsModel({ source: { bits: 16 } }, 'PDF', 'en').pcl3gui === false && detailsModel({ source: { bits: 16 } }, 'PDF', 'en').bits === 16,
+  'PDF path: the same file facts');
+assert(ppiText(300, 300, 'en') === '300', 'one value when the axes agree');
+assert(ppiText(299.9994, 299.9994, 'fr') === '300', '118.11 px/cm shown as 300');
+assert(ppiText(300, 600, 'en') === '300 × 600', 'both values otherwise');
+assert(ppiText(1200, 1200, 'fr') === '1200', 'no thousands separator');
+assert(ppiText(0, 0, 'en') === null, 'invalid: nothing');
+assert(transmissionNote('PDF', { source: { bits: 16 } }).key === 'print.transmission_pdf', 'PDF: the file values, unconverted');
+assert(transmissionNote('PCL3GUI', { source: { bits: 8 }, pcl3gui: { raster_ppi: 600 } }).key === 'print.transmission_pcl3gui', 'PCL3GUI 8-bit');
+assert(transmissionNote('PCL3GUI', { source: { bits: 16 }, pcl3gui: { raster_ppi: 600 } }).key === 'print.transmission_pcl3gui_16', 'PCL3GUI 16-bit: reduced');
+assert(transmissionNote('PCL3GUI', null).key === 'print.transmission_pcl3gui_noppi', 'PCL3GUI before the preview: no number made up');
 assert(formatBytes(102_000_000, 'en') === '102 MB', `MB in English (${formatBytes(102_000_000, 'en')})`);
 assert(/^102\s?Mo$/.test(formatBytes(102_000_000, 'fr')), `Mo in French (${formatBytes(102_000_000, 'fr')})`);
 assert(/^2[.,]6\s?G/.test(formatBytes(2_590_000_000, 'en')), `GB (${formatBytes(2_590_000_000, 'en')})`);
@@ -50,25 +61,34 @@ assert(formatDuration(0.2, 'en') === '1 sec', 'never 0 s');
 assert(formatDuration(204, 'en') === '3 min', `minutes above 2 min (${formatDuration(204, 'en')})`);
 assert(formatMegapixels(33_930_000, 'en') === '33.9' && formatMegapixels(837_000_000, 'fr') === '837', 'megapixels');
 
-// 4. Every key the panel uses exists in both languages, and the PCL3GUI panel is mounted
-//    only for the PCL3GUI path.
+// 4. Every key the technical details use exists in both languages; one organisation for
+//    both paths, no PCL3GUI-only panel, no laboratory reference, no qualification badge.
 const fr = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).print;
 const en = JSON.parse(read(join(src, 'i18n/locales/en.json'))).print;
-const panel = read(join(src, 'components/Sidebar/Pcl3guiPanel.jsx'));
-const keys = new Set([...panel.matchAll(/t\('print\.(pcl3gui_[a-z_]+)'/g)].map((m) => m[1]));
-for (const st of ['qualified', 'not_qualified', 'incompatible', 'pending']) keys.add(`pcl3gui_status_${st}`);
-for (const u of ['inch', 'cm', 'none']) keys.add(`pcl3gui_d_file_value_${u}`);
+const panel = read(join(src, 'components/Sidebar/TechnicalDetails.jsx'));
+const keys = new Set([...panel.matchAll(/t\('print\.((?:pcl3gui|details)_[a-z_]+)'/g)].map((m) => m[1]));
+for (const st of ['qualified', 'on_sheet', 'not_qualified', 'incompatible', 'pending']) keys.add(`details_qualification_${st}`);
+for (const u of ['inch', 'cm', 'none']) keys.add(`details_file_resolution_${u}`);
 for (const d of ['unidir', 'bidir']) keys.add(`pcl3gui_direction_${d}`);
-assert(keys.size > 30, `panel keys found (${keys.size})`);
+for (const k of ['transmission_pdf', 'transmission_pcl3gui', 'transmission_pcl3gui_16', 'transmission_pcl3gui_noppi',
+  'transmission_pcl3gui_noppi_16', 'preview_bits']) keys.add(k);
+assert(keys.size > 40, `details keys found (${keys.size})`);
 const missing = [...keys].filter((k) => !(k in fr) || !(k in en));
-assert(missing.length === 0, `all panel keys in fr and en${missing.length ? ': missing ' + missing.join(', ') : ''}`);
-const extra = Object.keys(fr).filter((k) => k.startsWith('pcl3gui_') && !(k in en));
-assert(extra.length === 0, 'same pcl3gui keys in fr and en');
+assert(missing.length === 0, `all details keys in fr and en${missing.length ? ': missing ' + missing.join(', ') : ''}`);
+const extra = Object.keys(fr).filter((k) => (k.startsWith('pcl3gui_') || k.startsWith('details_')) && !(k in en));
+assert(extra.length === 0, 'same keys in fr and en');
+for (const k of keys) assert(!/note \d|§|\{\{ref\}\}/.test(`${fr[k]} ${en[k]}`), `${k}: no laboratory reference`);
 const sidebar = read(join(src, 'components/Sidebar/Sidebar.jsx'));
-assert(/advanced\?\.pdl === 'PCL3GUI' && \(\s*<Pcl3guiPanel/.test(sidebar), 'panel only on the PCL3GUI path');
-assert(sidebar.indexOf('<Pcl3guiPanel') < sidebar.indexOf('<AdvancedSection'), 'panel right after the print settings');
+assert(!/Pcl3guiPanel/.test(sidebar), 'no PCL3GUI-only panel');
+assert(/\{file && \(\s*<TechnicalDetails/.test(sidebar) && !/pdl === 'PCL3GUI' && \(\s*<TechnicalDetails/.test(sidebar),
+  'technical details for both paths');
+assert(sidebar.indexOf('<AdvancedSection') < sidebar.indexOf('<TechnicalDetails'), 'details after the advanced settings');
+assert(!/pcl3gui_status|bg-ok|bg-warn/.test(panel), 'no qualification badge');
 assert(read(join(src, 'api/client.js')).includes('pcl3gui:           raw.pcl3gui || null'), 'preview carries pcl3gui');
 assert(!/<Select[^>]*ppi/i.test(panel) && !/resolution_select/.test(panel), 'no resolution selector');
+const advSrc = read(join(src, 'components/Sidebar/AdvancedSection.jsx'));
+assert(/transmissionNote\(/.test(advSrc) && /data-testid="transmission-note"/.test(advSrc), 'how the values travel, by the path choice');
+assert(/data-testid="preview-bits"/.test(read(join(src, 'components/Viewer/PaperPreview.jsx'))), 'source depth under the preview');
 assert(fr.pcl3gui_d_prn_value.includes('borne supérieure') && en.pcl3gui_d_prn_value.includes('upper bound'),
   'the PRN size is labelled as an upper bound');
 
@@ -141,20 +161,20 @@ assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_h
   const enp = JSON.parse(read(join(src, 'i18n/locales/en.json'))).print;
   assert(!('pcl3gui_reserve_roll' in frp) && !('pcl3gui_reserve_roll' in enp), 'roll reserve text gone (fr, en)');
   assert(frp.pcl3gui_reserve_size.includes('{{printed}}') && enp.pcl3gui_reserve_size.includes('{{printed}}'), 'size: the printed rasters listed');
-  for (const k of ['pcl3gui_not_qualified_roll_hint', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider', 'pcl3gui_reserve_page_length',
+  for (const k of ['details_qualification_on_sheet', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider', 'pcl3gui_reserve_page_length',
     'pcl3gui_d_size', 'pcl3gui_d_size_value', 'pcl3gui_source_MANUALFEED', 'pcl3gui_source_ROLL']) {
     assert(k in frp && k in enp, `print.${k} in fr and en`);
   }
-  assert(!frp.pcl3gui_d_observed_value.includes('feuille manuelle')
-    && frp.pcl3gui_d_observed_value.includes('{{source}}'), 'observed run: source from the run, not hard-coded');
+  assert(!frp.details_qualification_print_value.includes('feuille manuelle')
+    && frp.details_qualification_print_value.includes('{{source}}'), 'reference print: source from the run, not hard-coded');
   for (const k of ['pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider']) {
     assert(/avant l'encodage/.test(frp[k]) && /mesurée à la construction du PRN/.test(frp[k]), `${k}: estimate, then measured (fr)`);
     assert(/before encoding/.test(enp[k]) && /measured when the PRN is built/.test(enp[k]), `${k}: estimate, then measured (en)`);
   }
   assert(!/plus larges/.test(frp.pcl3gui_reserve_rows) && !/wider/.test(enp.pcl3gui_reserve_rows), 'not wider: width not claimed');
-  const panel = read(join(src, 'components/Sidebar/Pcl3guiPanel.jsx'));
-  assert(panel.includes('reserveItems(info, lang)') && panel.includes('pcl3gui-reserves'), 'panel shows the reserves');
-  assert(panel.includes('info?.qualified_on_sheet'), 'roll: the panel names the sheet print, not "never printed"');
+  const panel = read(join(src, 'components/Sidebar/TechnicalDetails.jsx'));
+  assert(panel.includes('reserveItems(p, lang)') && panel.includes('details-reserve-'), 'details show the reserves');
+  assert(read(join(src, 'lib/technicalDetails.js')).includes('qualified_on_sheet'), 'roll: the details name the sheet print, not "never printed"');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

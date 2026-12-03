@@ -4,8 +4,9 @@ import Label from '../ui/Label.jsx';
 import PaperCard from '../PaperCard/PaperCard.jsx';
 import ParamsSection from './ParamsSection.jsx';
 import AdvancedSection from './AdvancedSection.jsx';
-import Pcl3guiPanel from './Pcl3guiPanel.jsx';
-import { qualityOptions } from '../../lib/pcl3guiParams.js';
+import TechnicalDetails from './TechnicalDetails.jsx';
+import { qualityOptions, backendMaxDetail, backendExtraPasses } from '../../lib/pcl3guiParams.js';
+import { DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
 import PrintButton from './PrintButton.jsx';
 
 /**
@@ -87,12 +88,6 @@ export default function Sidebar({
           qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}
           copiesInfo={file?.preview?.copies ?? null}/>
 
-        {/* Right after the print settings, so the photographer sees it at once, even with
-            the advanced settings open below. */}
-        {advanced?.pdl === 'PCL3GUI' && (
-          <Pcl3guiPanel info={file?.preview?.pcl3gui ?? null} advanced={advanced}/>
-        )}
-
         <div className="h-2"/>
         <AdvancedSection
           value={advanced}
@@ -104,8 +99,25 @@ export default function Sidebar({
           onRotate90={onRotate90}
           xLocked={xLocked}
           quality={params?.quality}
+          preview={file?.preview ?? null}
           pcl3gui={file?.preview?.pcl3gui ?? null}
           disabled={dimAll}/>
+
+        {/* One organisation for both print paths, its content following the path
+            (note 198); collapsed, like the advanced settings. */}
+        {file && (
+          <TechnicalDetails
+            preview={file.preview ?? null}
+            pdl={advanced?.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF'}
+            quantization={advanced?.quantization || DEFAULT_QUANTIZATION}
+            requested={{
+              quality: params?.quality,
+              max_detail: backendMaxDetail(advanced),
+              extra_passes: backendExtraPasses(advanced),
+              rendermode: advanced?.renderMode === 'Niveaux de gris' ? 'GRAYSCALE' : 'COLOR',
+            }}
+            disabled={dimAll}/>
+        )}
 
         <div className="h-6"/>
       </div>

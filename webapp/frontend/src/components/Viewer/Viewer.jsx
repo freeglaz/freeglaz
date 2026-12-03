@@ -155,6 +155,7 @@ export default function Viewer({
           errors={texts.errors}
           warnings={texts.warnings}
           infos={texts.infos}
+          sourceBits={file.preview?.source?.bits ?? null}
           blocked={state === UIState.C_OVERSIZED || state === UIState.C_BLOCKED}
           centered={centered}
           oversize={state === UIState.C_OVERSIZED}

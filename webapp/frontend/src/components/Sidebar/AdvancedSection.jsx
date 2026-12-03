@@ -5,6 +5,7 @@ import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
 import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
 import { comboDeclared, extraPassesShown } from '../../lib/pcl3guiParams.js';
+import { transmissionNote } from '../../lib/technicalDetails.js';
 
 function Row({ label, children }) {
   return (
@@ -59,10 +60,12 @@ export default function AdvancedSection({
   autoX = 0, autoY = 0,
   onPositionReset, centerDisabled = false, onRotate90,
   xLocked = false,
-  quality = 'HIGH', pcl3gui = null,
+  quality = 'HIGH', pcl3gui = null, preview = null,
   disabled = false,
 }) {
   const { t } = useTranslation();
+  // How the values travel on the chosen path: the one difference the photographer needs.
+  const transmission = transmissionNote(value.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF', preview);
   const [open, setOpen] = useState(false);
   const upd = (patch) => onChange?.({ ...value, ...patch });
 
@@ -177,6 +180,9 @@ export default function AdvancedSection({
                       { value: 'PCL3GUI', label: t('print.advanced_pdl_pcl3gui') },
                     ]}/>
           </Row>
+          <p className="text-xs text-text-faint pb-1" data-testid="transmission-note">
+            {t(transmission.key, transmission.params)}
+          </p>
           {value.pdl === 'PCL3GUI' && (
             // Label above the choice: the method names are too long to share one line with it.
             <div className="py-1.5">

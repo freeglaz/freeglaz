@@ -18,9 +18,10 @@ with the ArgyllCMS tools of the package, on a 16-bit RGB TIFF tagged with SOURCE
    intact;
 3. a conversion cancelled while cctiff writes the TIFF: the test holds cctiff (SIGSTOP) as soon
    as its partial TIFF exists, so the cancel lands during its run whatever the machine's speed;
-   the app stops the tool (SIGTERM, then SIGKILL since a held process cannot act on
-   SIGTERM) and the job ends ``cancelled``, nothing published, no partial file, no temporary
-   file, the source intact;
+   the app stops the tool and the job ends ``cancelled``, nothing published, no partial file,
+   no temporary file, the source intact. Which signal ends the held tool is recorded: macOS ends
+   a suspended process on SIGTERM; Linux leaves it suspended, so the app's SIGKILL after its
+   3 s grace does it there;
 4. a new conversion after the cancellations runs to its end, with the same bytes as the first.
 
 DIR is the app's working directory (uploads, tmp); --extra-tmp names another temporary folder
@@ -497,9 +498,11 @@ def cancel_during_cctiff():
           % label, (state["held_stat"] or "").startswith("T") and state["partial_while_held"]
           and state["cancel_http"] == 202 and state["cancel_snapshot"].get("status") == "cancelling",
           {k: state.get(k) for k in ("held_stat", "partial_while_held", "cancel_http", "cancel_snapshot")})
-    check("%s: stopped by the SIGKILL after the 3 s grace (between 3 and 9 s)" % label,
-          state["cancel_to_cancelled_s"] is not None and 2.9 <= state["cancel_to_cancelled_s"] < 9.0,
-          state["cancel_to_cancelled_s"])
+    d = state["cancel_to_cancelled_s"]
+    state["stopped_by"] = None if d is None else (
+        "SIGTERM: this system ends a suspended process on SIGTERM" if d < 2.9 else "SIGKILL after the 3 s grace")
+    check("%s: the held cctiff stopped by the app (SIGTERM, or SIGKILL after the 3 s grace), within 9 s" % label,
+          d is not None and d < 9.0, {"seconds": d, "stopped_by": state["stopped_by"]})
     cancelled_checks(label, run, before, state["tool"])
 
 

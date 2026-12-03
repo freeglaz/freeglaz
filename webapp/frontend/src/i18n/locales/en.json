@@ -391,7 +391,7 @@
     "details_output_pdf_promoted": "{{bits}}-bit file: values carried in 16 bits, without loss.",
     "details_mode": "Print mode",
     "details_mode_requested": "Requested (PJL)",
-    "details_mode_declared": "Declared for the loaded paper",
+    "details_mode_declared": "Declared by the printer",
     "details_mode_recorded": "Recorded by the printer",
     "details_mode_recorded_value": "read from the printer once the print is done, and shown in the job queue",
     "details_qualification": "Qualification",

@@ -50,10 +50,10 @@ export default function PrintButton({ state, printJob = null, geomStale = false,
           </div>
           <div className="h-1.5 bg-sunken rounded-full overflow-hidden">
             {fraction != null ? (
-              <div className="h-full bg-accent rounded-full transition-[width] duration-300" style={{ width: `${fraction * 100}%` }}/>
+              <div key="measured" className="h-full bg-accent rounded-full transition-[width] duration-300" style={{ width: `${fraction * 100}%` }}/>
             ) : (
               // Nothing measured in this step: an activity bar, never a made-up amount.
-              <div className="h-full w-full bg-accent opacity-60 rounded-full animate-pulse"/>
+              <div key="activity" className="h-full w-full bg-accent opacity-60 rounded-full animate-pulse"/>
             )}
           </div>
           <button

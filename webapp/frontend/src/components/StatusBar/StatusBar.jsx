@@ -109,8 +109,8 @@ export default function StatusBar({
           </span>
           <div className="w-[120px] h-1 bg-sunken rounded-full overflow-hidden">
             {printJob?.fraction != null
-              ? <div className="h-full bg-accent" style={{ width: `${printJob.fraction * 100}%` }}/>
-              : <div className="h-full w-full bg-accent opacity-60 animate-pulse"/>}
+              ? <div key="measured" className="h-full bg-accent" style={{ width: `${printJob.fraction * 100}%` }}/>
+              : <div key="activity" className="h-full w-full bg-accent opacity-60 animate-pulse"/>}
           </div>
         </div>
       ) : (

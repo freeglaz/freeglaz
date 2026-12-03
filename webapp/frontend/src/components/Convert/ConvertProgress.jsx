@@ -33,9 +33,9 @@ export default function ConvertProgress({ job, onCancel }) {
       </ol>
       <div className="h-1.5 bg-sunken rounded-full overflow-hidden">
         {fraction != null ? (
-          <div className="h-full bg-accent rounded-full transition-[width] duration-300" style={{ width: `${fraction * 100}%` }}/>
+          <div key="measured" className="h-full bg-accent rounded-full transition-[width] duration-300" style={{ width: `${fraction * 100}%` }}/>
         ) : (
-          <div className="h-full w-full bg-accent opacity-60 rounded-full animate-pulse"/>
+          <div key="activity" className="h-full w-full bg-accent opacity-60 rounded-full animate-pulse"/>
         )}
       </div>
       <div className="flex items-center justify-between mt-2.5">

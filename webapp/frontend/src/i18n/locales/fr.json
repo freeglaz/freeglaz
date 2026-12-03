@@ -391,7 +391,7 @@
     "details_output_pdf_promoted": "Fichier {{bits}} bits : valeurs portées en 16 bits, sans perte.",
     "details_mode": "Mode d'impression",
     "details_mode_requested": "Demandé (PJL)",
-    "details_mode_declared": "Déclaré pour le papier chargé",
+    "details_mode_declared": "Déclaré par l'imprimante",
     "details_mode_recorded": "Enregistré par l'imprimante",
     "details_mode_recorded_value": "relevé auprès de l'imprimante une fois le tirage terminé, et affiché dans la file des travaux",
     "details_qualification": "Qualification",

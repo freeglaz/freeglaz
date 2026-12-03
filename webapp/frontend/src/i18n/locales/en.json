@@ -250,6 +250,8 @@
     "advanced_pdl_pdf": "PDF (default)",
     "advanced_pdl_pcl3gui": "PCL3GUI (experimental)",
     "advanced_quantization": "16 → 8-bit reduction",
+    "advanced_quantization_not_needed_value": "Not needed (8-bit file)",
+    "advanced_quantization_not_needed": "8-bit file: no reduction is needed, the values are sent as they are.",
     "advanced_quantization_round": "Conventional rounding (default)",
     "advanced_quantization_bluenoise": "Blue noise",
     "advanced_quantization_ostromoukhov": "Error diffusion — Ostromoukhov",

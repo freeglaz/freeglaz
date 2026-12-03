@@ -3,7 +3,7 @@ import { ChevronRight, Crosshair, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
-import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
+import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION, quantizationState } from '../../lib/quantization.js';
 import { comboDeclared, extraPassesShown } from '../../lib/pcl3guiParams.js';
 import { transmissionNote } from '../../lib/technicalDetails.js';
 
@@ -66,6 +66,10 @@ export default function AdvancedSection({
   const { t } = useTranslation();
   // How the values travel on the chosen path: the one difference the photographer needs.
   const transmission = transmissionNote(value.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF', preview);
+  // The 16 -> 8-bit reduction only matters for a 16-bit source on PCL3GUI; the choice is
+  // kept across files and paths, never applied where nothing is reduced.
+  const quant = quantizationState(value.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF', preview?.source?.bits ?? null);
+  const method = value.quantization || DEFAULT_QUANTIZATION;
   const [open, setOpen] = useState(false);
   const upd = (patch) => onChange?.({ ...value, ...patch });
 
@@ -183,21 +187,29 @@ export default function AdvancedSection({
           <p className="text-xs text-text-faint pb-1" data-testid="transmission-note">
             {t(transmission.key, transmission.params)}
           </p>
-          {value.pdl === 'PCL3GUI' && (
+          {quant !== 'hidden' && (
             // Label above the choice: the method names are too long to share one line with it.
-            <div className="py-1.5">
-              <div className="text-sm2 text-text-strong font-normal pb-1">
+            <div className="py-1.5" data-testid="quantization" data-state={quant}>
+              <div className={`text-sm2 font-normal pb-1 ${quant === 'active' ? 'text-text-strong' : 'text-text-faint'}`}>
                 {t('print.advanced_quantization')}
               </div>
               <div className="flex justify-end">
-                <Select value={value.quantization || DEFAULT_QUANTIZATION} placement="top"
-                        onChange={(v) => upd({ quantization: v })}
-                        options={QUANTIZATION_METHODS.map((m) => ({
-                          value: m, label: t(`print.advanced_quantization_${m}`),
-                        }))}/>
+                {quant === 'active' ? (
+                  <Select value={method} placement="top"
+                          onChange={(v) => upd({ quantization: v })}
+                          options={QUANTIZATION_METHODS.map((m) => ({
+                            value: m, label: t(`print.advanced_quantization_${m}`),
+                          }))}/>
+                ) : (
+                  // 8-bit source: nothing to reduce. Shown, disabled; the method stays chosen.
+                  <Select value={method} disabled
+                          options={[{ value: method, label: t('print.advanced_quantization_not_needed_value') }]}/>
+                )}
               </div>
               <p className="text-xs text-text-faint pt-1">
-                {t(`print.advanced_quantization_${value.quantization || DEFAULT_QUANTIZATION}_hint`)}
+                {quant === 'active'
+                  ? t(`print.advanced_quantization_${method}_hint`)
+                  : t('print.advanced_quantization_not_needed')}
               </p>
             </div>
           )}

@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION, backendQuantization } from './quantization.js';
+import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION, backendQuantization, quantizationState } from './quantization.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..');
@@ -55,6 +55,26 @@ for (const [name, cat, native] of [['fr', fr, /8 bits natif/], ['en', en, /nativ
   for (const m of QUANTIZATION_METHODS) {
     assert(native.test(cat.print[`advanced_quantization_${m}_hint`]), `${name}: ${m} says native 8-bit files are sent as they are`);
   }
+}
+
+// 4. The control only where something is reduced (note 198): a 16-bit source on PCL3GUI.
+assert(quantizationState('PDF', 16) === 'hidden' && quantizationState('PDF', 8) === 'hidden', 'PDF: no control');
+assert(quantizationState('PCL3GUI', 16) === 'active', 'PCL3GUI 16-bit: the four methods');
+assert(quantizationState('PCL3GUI', 8) === 'not_needed', 'PCL3GUI 8-bit: nothing to reduce');
+assert(quantizationState('PCL3GUI', null) === 'active', 'before the first preview: not disabled on a guess');
+// the choice is kept and sent as before: what the backend receives does not depend on the depth
+assert(backendQuantization({ pdl: 'PCL3GUI', quantization: 'bluenoise_tri' }) === 'bluenoise_tri', 'choice kept for an 8-bit file too');
+{
+  const adv = read(join(src, 'components/Sidebar/AdvancedSection.jsx'));
+  assert(/quantizationState\(/.test(adv) && /data-state=\{quant\}/.test(adv), 'control state from the source depth');
+  assert(/<Select value=\{method\} disabled/.test(adv), '8-bit: shown disabled');
+  assert(!/upd\(\{ quantization: DEFAULT_QUANTIZATION/.test(adv) && !/quantization: 'round'/.test(adv), 'the method is never reset');
+  for (const [name, cat] of [['fr', fr], ['en', en]]) {
+    for (const k of ['advanced_quantization_not_needed', 'advanced_quantization_not_needed_value']) {
+      assert(typeof cat.print[k] === 'string' && cat.print[k], `${name}: ${k}`);
+    }
+  }
+  assert(/aucune réduction/.test(fr.print.advanced_quantization_not_needed) && /no reduction/.test(en.print.advanced_quantization_not_needed), 'says no reduction is needed');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

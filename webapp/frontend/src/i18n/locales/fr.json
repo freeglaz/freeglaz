@@ -1295,7 +1295,9 @@
     "unsupported_high_density": "La haute densité n'est proposée que pour le ColorMunki.",
     "unsupported_option_combination": "La haute densité ne se combine pas avec une taille de patch réduite.",
     "unsupported_patch_count": "Nombre de patches hors limites pour l'estimation (1 à 10 000).",
-    "estimate_needs_count": "Indiquez le nombre de patches (-f N) ou un .ti1 pour estimer le papier."
+    "estimate_needs_count": "Indiquez le nombre de patches (-f N) ou un .ti1 pour estimer le papier.",
+    "gloss_unverified": "Impossible de vérifier la disponibilité du Gloss Enhancer pour ce papier : l'imprimante n'a pas répondu. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Relancez l'impression quand l'imprimante répond de nouveau.",
+    "gloss_unsupported": "L'imprimante indique que ce papier ne supporte pas le Gloss Enhancer prévu pour cette charte. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Pour ce papier, créez une charte sans Gloss Enhancer."
   },
   "modify_mechanical": {
     "title": "Propriétés mécaniques",

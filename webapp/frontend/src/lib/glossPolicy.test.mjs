@@ -113,5 +113,37 @@ assert(mergeParams({ gloss: 'off' }, { gloss: 'off', copies: 2 }, 'off').gloss =
   assert(!/ne supporte pas/.test(fr.gloss_unverified), 'a failed read is not called an incompatibility');
 }
 
+// 8. The same refusal of a chart print (409 {code, message}, routes/charts.py): the wizard shows
+//    it through errorText, translated in French and English, never the backend's English text.
+{
+  const { errorText } = await import('./errorText.js');
+  const { printCheck } = await import('./profilingStrategy.js');
+  const cat = (lang) => JSON.parse(read(`i18n/locales/${lang}.json`));
+  // i18next semantics: the catalog's string when the key exists, otherwise the defaultValue.
+  const tOf = (c) => (key, opts = {}) => key.split('.').reduce((o, k) => (o == null ? o : o[k]), c)
+    ?? opts.defaultValue ?? key;
+  const backend = {
+    gloss_unverified: 'The Gloss Enhancer could not be verified for this paper (the printer did not answer).',
+    gloss_unsupported: 'The printer reports that this paper does not support the Gloss Enhancer.',
+  };
+  const wizard = read('components/Charts/ArgyllProfileWizard.jsx');
+  assert(/const pc = printCheck\(e\);[\s\S]{0,400}else setError\(errorText\(e, t\)\);/.test(wizard),
+    'the chart wizard shows a print refusal with errorText');
+  for (const code of ['gloss_unverified', 'gloss_unsupported']) {
+    const e = Object.assign(new Error(backend[code]), { status: 409, detail: { code, message: backend[code] } });
+    assert(printCheck(e) === null, `${code}: not taken for a profiling-condition check`);
+    const shown = { fr: errorText(e, tOf(cat('fr'))), en: errorText(e, tOf(cat('en'))) };
+    assert(shown.fr === cat('fr').errors[code] && shown.en === cat('en').errors[code]
+      && shown.fr !== backend[code] && shown.fr !== shown.en, `${code}: translated for the chart, FR and EN`);
+    assert(/charte n'a pas été imprimée/.test(shown.fr) && /chart was not printed/.test(shown.en),
+      `${code}: says the chart was not printed`);
+  }
+  const fr = cat('fr').errors;
+  assert(/n'a pas répondu/.test(fr.gloss_unverified) && !/ne supporte pas/.test(fr.gloss_unverified),
+    'chart, unverified: the printer did not answer, not called an incompatibility');
+  assert(/ne supporte pas/.test(fr.gloss_unsupported) && !/Désactivé/.test(fr.gloss_unsupported),
+    'chart, unsupported: said; the chart\'s Gloss Enhancer is not switched at print time');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

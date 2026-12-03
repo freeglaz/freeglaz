@@ -1295,7 +1295,9 @@
     "unsupported_high_density": "High density is offered for the ColorMunki only.",
     "unsupported_option_combination": "High density is not combined with a reduced patch size.",
     "unsupported_patch_count": "Patch count out of range for the estimate (1 to 10,000).",
-    "estimate_needs_count": "Give the number of patches (-f N) or a .ti1 to estimate the paper."
+    "estimate_needs_count": "Give the number of patches (-f N) or a .ti1 to estimate the paper.",
+    "gloss_unverified": "The Gloss Enhancer could not be verified for this paper: the printer did not answer. The chart was not printed, to keep the characterisation conditions recorded with it. Print it again once the printer answers.",
+    "gloss_unsupported": "The printer reports that this paper does not support the Gloss Enhancer this chart was made for. The chart was not printed, to keep the characterisation conditions recorded with it. For this paper, create a chart without the Gloss Enhancer."
   },
   "modify_mechanical": {
     "title": "Mechanical Properties",

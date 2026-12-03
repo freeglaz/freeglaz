@@ -2860,7 +2860,7 @@
     "pdf_promoted_16bit": "{{bits}}-bit file: values carried in 16 bits in the PDF, without loss.",
     "icc_mismatch": "The file's ICC profile differs from the loaded paper's. freeglaz does not convert colours: the RGB values are sent as they are and read with the paper's profile. If the file was not prepared for this paper, the colours may be wrong. Re-export it with the paper's profile.",
     "icc_mismatch_convert": "The file's ICC profile differs from the loaded paper's. freeglaz does not convert colours: the RGB values are sent as they are and read with the paper's profile. If the file was not prepared for this paper, the colours may be wrong. Convert it in the Convert tab, or re-export it with the paper's profile.",
-    "icc_none": "File without an ICC profile: its RGB values are sent as they are and read with the paper's profile. That is intended for a file already prepared for this paper, such as a chart; otherwise the colours may be wrong.",
+    "icc_none": "File without an ICC profile: its RGB values are sent as they are and read with the paper's profile. This may be intended, for example for a chart or a file already prepared for this paper; otherwise the colours may be wrong.",
     "image_too_wide": "Image too wide for the printable area: {{image_mm}} mm for {{printable_mm}} mm usable. Rotate the image, make it smaller or load a wider paper.",
     "image_too_tall": "Image too tall for the printable area: {{image_mm}} mm for {{printable_mm}} mm usable. Rotate the image, make it smaller or load a larger paper.",
     "position_x_below_margin": "Position X ({{position_mm}} mm) in the left margin ({{margin_mm}} mm). Increase Position X or centre the image.",

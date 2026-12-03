@@ -233,4 +233,5 @@ def icc_mismatch(file_name: Optional[str], paper_name: Optional[str]) -> Preview
 def icc_none() -> PreviewMessage:
     return msg("icc_none",
                "No embedded ICC profile: the RGB values are sent as they are and read with the "
-               "paper's profile (intended for a file already prepared for this paper)")
+               "paper's profile (this may be intended, for a chart or a file already prepared "
+               "for this paper)")

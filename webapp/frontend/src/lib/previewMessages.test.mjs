@@ -50,6 +50,11 @@ const mm = get(locales.fr, 'preview_msg.icc_mismatch');
 assert(/ne convertit pas/.test(mm) && /risquent/.test(mm) && /Réexportez/.test(mm), 'fr icc_mismatch: no conversion, a risk, the action');
 assert(!/Convertir/.test(mm) && /onglet Convertir/.test(get(locales.fr, 'preview_msg.icc_mismatch_convert')), 'Convert tab named only in its variant');
 assert(/charte/.test(get(locales.fr, 'preview_msg.icc_none')), 'fr icc_none: raw values may be intended (charts)');
+// It may be intended, for a chart for example; it does not assume every such file is one.
+for (const [lang, may, not] of [['fr', /peut être voulue/, /C'est voulu/], ['en', /may be intended/, /That is intended/]]) {
+  const txt = get(locales[lang], 'preview_msg.icc_none');
+  assert(may.test(txt) && !not.test(txt) && /(charte|chart)/.test(txt), `${lang} icc_none: may be intended, not assumed`);
+}
 
 // 2. Levels.
 const preview = { messages: [

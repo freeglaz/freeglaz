@@ -7,6 +7,14 @@
  * or not; the preview says which.
  */
 
+/** PRINTQUALITY as each print path writes it in the PJL: the PDF path sends the value as
+ * it is; the PCL3GUI path writes FAST as DRAFT and NORMAL as NORMAL, whether the printer
+ * declares it or not (lib/z9_client/pcl3gui.PJL_QUALITY). Shown in the technical details:
+ * the value kept, the value that applies and the value sent are not confused. */
+export function pjlQuality(pdl, quality) {
+  return pdl === 'PCL3GUI' && quality === 'FAST' ? 'DRAFT' : quality;
+}
+
 /** Max Detail sent to the backend: the user's switch, whatever the print path. */
 export function backendMaxDetail(advanced) {
   return advanced?.maxDetail ? 'ON' : 'OFF';

@@ -109,8 +109,10 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
                 {[
                   `PRINTQUALITY = ${requested?.quality || '—'}`,
                   `MAXDETAIL = ${requested?.max_detail || '—'}`,
-                  m.pcl3gui && `EXTRAPASSES = ${requested?.extra_passes || 'OFF'}`,
+                  // written only when ON (the PCL3GUI path leaves the variable out otherwise)
+                  m.pcl3gui && requested?.extra_passes === 'ON' && 'EXTRAPASSES = ON',
                   `RENDERMODE = ${requested?.rendermode || 'COLOR'}`,
+                  `GLOSSENHANCER = ${requested?.gloss_enhancer || '—'}`,
                 ].filter(Boolean).join(' · ')}
               </span>
             </Detail>

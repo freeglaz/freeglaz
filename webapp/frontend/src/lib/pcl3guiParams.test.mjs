@@ -9,12 +9,13 @@ import { dirname, join } from 'node:path';
 import {
   backendMaxDetail, formatBytes, formatDuration, formatMegapixels,
   qualityOptions, comboDeclared, extraPassesShown, backendExtraPasses, PCL3GUI_QUALITIES,
-  reserveItems,
+  reserveItems, pjlQuality
 } from './pcl3guiParams.js';
 import { ppiText, detailsModel, transmissionNote } from './technicalDetails.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..');
+const repo = join(src, '..', '..', '..');
 const read = (p) => readFileSync(p, 'utf-8');
 
 let pass = 0, fail = 0;
@@ -183,6 +184,25 @@ assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_h
   const panel = read(join(src, 'components/Sidebar/TechnicalDetails.jsx'));
   assert(panel.includes('reserveItems(p, lang)') && panel.includes('details-reserve-'), 'details show the reserves');
   assert(read(join(src, 'lib/technicalDetails.js')).includes('qualified_on_sheet'), 'roll: the details name the sheet print, not "never printed"');
+}
+
+
+// Kept, applicable and sent values are not confused (note 198, §14).
+{
+  const lib = read(join(repo, 'lib/z9_client/pcl3gui.py'));
+  const pdfLib = read(join(repo, 'lib/z9_client/printing.py'));
+  assert(lib.includes('PJL_QUALITY = {"HIGH": "HIGH", "FAST": "DRAFT", "NORMAL": "NORMAL"}'), 'the PCL3GUI quality table pjlQuality mirrors');
+  assert(pdfLib.includes('f"@PJL SET PRINTQUALITY = {job.quality}"') && !pdfLib.includes('EXTRAPASSES = ON'), 'the PDF path writes the quality as it is, never EXTRAPASSES');
+  assert(pjlQuality('PCL3GUI', 'FAST') === 'DRAFT' && pjlQuality('PCL3GUI', 'NORMAL') === 'NORMAL'
+    && pjlQuality('PCL3GUI', 'HIGH') === 'HIGH', 'PCL3GUI: FAST written DRAFT, NORMAL kept and sent as it is');
+  assert(['HIGH', 'NORMAL', 'FAST'].every((q) => pjlQuality('PDF', q) === q), 'PDF: the value as it is');
+  const sb = read(join(src, 'components/Sidebar/Sidebar.jsx'));
+  const td = read(join(src, 'components/Sidebar/TechnicalDetails.jsx'));
+  assert(/quality: pjlQuality\(advanced\?\.pdl, params\?\.quality\)/.test(sb) && /gloss_enhancer: params\?\.gloss === 'image' \? 'FULLPAGE' : 'OFF'/.test(sb),
+    'the details show the PJL quality and Gloss Enhancer sent');
+  assert(/requested\?\.extra_passes === 'ON' && 'EXTRAPASSES = ON'/.test(td) && /GLOSSENHANCER = /.test(td), 'EXTRAPASSES shown only when written');
+  assert(/transmis tel quel/.test(fr.quality_kept_not_declared) && /sent as it is/.test(en.quality_kept_not_declared), 'kept quality: said sent as it is');
+  assert(/non transmis en PDF/.test(fr.extra_passes_not_sent_pdf) && /not sent on the PDF path/.test(en.extra_passes_not_sent_pdf), 'extra passes on PDF: kept, not sent');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

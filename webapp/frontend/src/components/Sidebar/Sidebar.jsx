@@ -5,7 +5,7 @@ import PaperCard from '../PaperCard/PaperCard.jsx';
 import ParamsSection from './ParamsSection.jsx';
 import AdvancedSection from './AdvancedSection.jsx';
 import TechnicalDetails from './TechnicalDetails.jsx';
-import { qualityOptions, backendMaxDetail, backendExtraPasses } from '../../lib/pcl3guiParams.js';
+import { qualityOptions, backendMaxDetail, backendExtraPasses, pjlQuality } from '../../lib/pcl3guiParams.js';
 import { DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
 import PrintButton from './PrintButton.jsx';
 
@@ -113,8 +113,10 @@ export default function Sidebar({
             pdl={advanced?.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF'}
             quantization={advanced?.quantization || DEFAULT_QUANTIZATION}
             provenance={file.info?.provenance ?? null}
+            // The values written in the PJL, as each path writes them (not the values kept).
             requested={{
-              quality: params?.quality,
+              quality: pjlQuality(advanced?.pdl, params?.quality),
+              gloss_enhancer: params?.gloss === 'image' ? 'FULLPAGE' : 'OFF',
               max_detail: backendMaxDetail(advanced),
               extra_passes: backendExtraPasses(advanced),
               rendermode: advanced?.renderMode === 'Niveaux de gris' ? 'GRAYSCALE' : 'COLOR',

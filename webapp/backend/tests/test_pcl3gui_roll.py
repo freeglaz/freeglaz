@@ -285,9 +285,11 @@ def test_preview_roll_is_printable_and_not_qualified(monkeypatch, tmp_path):
     # 600 ppi, HIGH, Max Detail OFF (the API's default): printed on the manual feed, not on the roll
     assert p["qualified_on_sheet"]["reference"] == "notes 181-183, 193"
     assert p["page_length_mm"] == pytest.approx(5 + 250 / 600 * 25.4 + 5, abs=0.05)
-    notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    from webapp.backend.tests.test_pcl3gui_webapp import _notices, _warning_codes
+    notices = _notices(data)
     assert len(notices) == 1
     assert "never on the roll" in notices[0] and "freeglaz has never printed" not in notices[0]
+    assert _warning_codes(data) == ["icc_none"], data["warnings"]   # the test file has no profile
     assert not any("sheets only" in w for w in data["warnings"] + data["blocking_issues"])
     g = data["geometry"]
     assert g["media_source"] == "ROLL" and g["image_x_mm"] == pytest.approx(5.0)

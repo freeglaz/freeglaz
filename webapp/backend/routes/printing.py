@@ -33,6 +33,7 @@ from webapp.backend.models import (
 )
 from webapp.backend.routes.status import build_loaded_paper, get_z9
 from webapp.backend.services import file_storage, print_geometry
+from webapp.backend.services import preview_messages as pm
 from webapp.backend.services.file_inspector import to_file_info
 from webapp.backend.services.print_jobs import JobStore
 from webapp.backend.services.print_worker import run_mock_job, run_real_job
@@ -85,26 +86,28 @@ def print_preview(
         raise HTTPException(404, detail="unknown file_id")
     file_info = to_file_info(body.file_id, src.name, src)
 
-    blocking: list[str] = []
-    warnings: list[str] = list(file_info.warnings)
+    # Every message of the preview, both print paths (services/preview_messages): the
+    # file's blockers come last, as before (they hold even when the Z9 is down).
+    messages: list = []
+    file_messages = list(file_info.messages)
 
     # Z9 + loaded paper
     loaded = None
     if z9 is None:
-        blocking.append("Z9 not configured")
+        messages.append(pm.msg("z9_not_configured", "Z9 not configured"))
     else:
         dashboard = None
         try:
             dashboard = z9.device.status()
         except (Z9ConnectionError, Z9Error) as e:
             logger.warning("Z9 unreachable during preview: %s", e)
-            blocking.append(f"Z9 unreachable ({e})")
+            messages.append(pm.msg("z9_unreachable", f"Z9 unreachable ({e})"))
         if dashboard is not None:
             loaded = build_loaded_paper(
                 z9, dashboard, request.app.state.capabilities_cache,
             )
             if loaded is None:
-                blocking.append("No paper loaded in the Z9")
+                messages.append(pm.msg("no_paper", "No paper loaded in the Z9"))
 
     # Geometry — dims transposed upstream if the image is oriented 90/270
     # (compute_geometry stays orientation-agnostic).
@@ -116,7 +119,11 @@ def print_preview(
     if loaded is not None:
         other = print_geometry.other_sources_warning(loaded)
         if other:
-            warnings.append(other)
+            messages.append(pm.msg(
+                "other_sources_loaded", other, source=loaded.media_source,
+                sources=", ".join(s for s in loaded.other_loaded_sources
+                                  if (s or "").upper() not in
+                                  print_geometry.PRINTABLE_MEDIA_SOURCES)))
         # Same identification the status bar classifies (device.status()).
         family = printer_model.classify((dashboard or {}).get("identification"))
         try:
@@ -124,13 +131,9 @@ def print_preview(
                 loaded, params, eff_w_mm, eff_h_mm, family=family,
             )
         except print_geometry.GeometryRefusal as e:
-            blocking.append(str(e))
+            messages.append(pm.msg(e.code, str(e), **e.params))
         else:
-            g_blocking, g_warnings = print_geometry.detect_geometry_issues(
-                geometry, geometry.media_source,
-            )
-            blocking.extend(g_blocking)
-            warnings.extend(g_warnings)
+            messages += print_geometry.geometry_messages(geometry)
     copies_info = print_geometry.copies_paper_estimate(geometry, params.copies)
     pcl3gui_info = None
     if params.pdl == "PCL3GUI":
@@ -142,12 +145,12 @@ def print_preview(
             if cache is None:
                 cache = request.app.state.printmodes_cache = {}
             modes = printer_modes.get_modes(z9, loaded.id, cache)
-        p_blocking, p_warnings, pcl3gui_info = pcl3gui_preview_issues(
+        p_messages, pcl3gui_info = pcl3gui_preview_issues(
             src, params, geometry, family, paper_name=loaded.name if loaded is not None else None,
             modes=modes)
-        blocking.extend(p_blocking)
-        # The 8 -> 16-bit promotion notice is about the PDF path: PCL3GUI sends 8 bits.
-        warnings = [w for w in warnings if "promoted to 16-bit" not in w] + p_warnings
+        messages += p_messages
+        # The 8 -> 16-bit promotion is a fact of the PDF path: PCL3GUI sends 8 bits.
+        file_messages = [m for m in file_messages if m.code != "pdf_promoted_16bit"]
     if geometry is None:
         geometry = _empty_geometry(eff_w_mm, eff_h_mm)
 
@@ -169,29 +172,30 @@ def print_preview(
         paper_icc_color_hash=paper_icc.color_hash,
     )
     if icc_match == "mismatch":
-        # Defensive display: a None name becomes "—" for the textual warning,
-        # but the user also sees the exact names in the sidebar.
-        warnings.append(
-            f"File ICC profile ({file_info.icc_name or '—'}) differs from the "
-            f"paper ({paper_icc.name or '—'}). The rendering may differ. For a "
-            "faithful result, re-export the file with the paper profile beforehand."
-        )
+        # The same message whatever the print path: both embed the paper's profile and
+        # send the file's values unconverted. The exact names are also on the paper card.
+        messages.append(pm.icc_mismatch(file_info.icc_name, paper_icc.name))
 
     # Inherit file blockers last (they can be independent
     # of the paper — e.g. missing DPI — and stay true even if the Z9 is down)
-    blocking.extend(file_info.blocking_issues)
+    messages += file_messages
 
     return PrintPreview(
         geometry=geometry,
-        can_print=(not blocking),
-        blocking_issues=blocking,
-        warnings=warnings,
+        can_print=not pm.has_errors(messages),
+        blocking_issues=pm.texts(messages, "error"),
+        warnings=pm.texts(messages, "warning"),
+        messages=messages,
+        source={"bits": file_info.bits_per_sample, "xppi": file_info.xdpi,
+                "yppi": file_info.ydpi, "unit": file_info.resolution_unit,
+                "kind": file_info.kind},
         file_icc_name=file_info.icc_name,
         file_icc_md5=file_info.icc_md5,
         paper_icc_name=paper_icc.name,
         paper_icc_md5=paper_icc.md5,
         icc_match=icc_match,
         icc_match_reason=icc_reason,
+        icc_match_reason_code=pm.icc_reason_code(icc_reason),
         pcl3gui=pcl3gui_info,
         copies=copies_info,
     )

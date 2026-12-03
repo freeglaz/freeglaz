@@ -93,11 +93,28 @@ def _preview(monkeypatch, tmp_path, params, model="HP DesignJet Z9+ 44in", ppi=6
     return r.json()
 
 
+def _warning_codes(data):
+    return [m["code"] for m in data["messages"] if m["level"] == "warning"]
+
+
+def _notices(data):
+    """The PCL3GUI notice (qualified or not, reserves, declared mode): a technical message
+    for the technical details and the logs, never a warning of the preview (note 198)."""
+    assert not any(w.startswith("PCL3GUI") for w in data["warnings"]), data["warnings"]
+    found = [m for m in data["messages"] if m["code"] in ("pcl3gui_qualified",
+                                                          "pcl3gui_not_qualified")]
+    assert all(m["level"] == "technical" for m in found), found
+    return [m["text"] for m in found]
+
+
 def test_preview_pcl3gui_ok_on_z9_sheet(monkeypatch, tmp_path):
+    """An ordinary PCL3GUI print: printable, and no warning of its own (note 198); the test
+    file carries no profile, which is the one warning."""
     data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"})
     assert data["can_print"] is True, data["blocking_issues"]
-    assert any("experimental" in w for w in data["warnings"])
-    assert not any("promoted to 16-bit" in w for w in data["warnings"])
+    assert _warning_codes(data) == ["icc_none"], data["warnings"]   # the test file has no profile
+    assert len(_notices(data)) == 1 and "experimental" in _notices(data)[0]
+    assert not any(m["code"] == "pdf_promoted_16bit" for m in data["messages"])
 
 
 def test_preview_pdf_default_unchanged(monkeypatch, tmp_path):
@@ -125,8 +142,8 @@ def test_preview_pcl3gui_blocks(monkeypatch, tmp_path, params, model, ppi, needl
 def test_preview_pcl3gui_resolutions(monkeypatch, tmp_path, ppi, status, needle):
     data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI"}, ppi=ppi)
     assert data["can_print"] is True, data["blocking_issues"]
-    notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
-    assert len(notices) == 1 and needle in notices[0], data["warnings"]
+    notices = _notices(data)
+    assert len(notices) == 1 and needle in notices[0], data["messages"]
     p = data["pcl3gui"]
     assert p["status"] == status and p["raster_ppi"] == ppi
     assert p["source_ppi"] == [pytest.approx(ppi), pytest.approx(ppi)]
@@ -150,8 +167,8 @@ def test_preview_pcl3gui_max_detail_on(monkeypatch, tmp_path, ppi, status, needl
     choice goes as it is, with the status of the combination."""
     data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "max_detail": "ON"}, ppi=ppi)
     assert data["can_print"] is True, data["blocking_issues"]
-    notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
-    assert len(notices) == 1 and needle in notices[0], data["warnings"]
+    notices = _notices(data)
+    assert len(notices) == 1 and needle in notices[0], data["messages"]
     assert data["pcl3gui"]["status"] == status
     assert data["pcl3gui"]["requested"]["max_detail"] == "ON"
     assert data["pcl3gui"]["declared_rendering_ppi"] == 1200
@@ -316,12 +333,14 @@ def test_params_quantization_default_and_values():
         PrintParams(pdl="PCL3GUI", quantization="floyd")
 
 
-@pytest.mark.parametrize("method,label", [("round", "conventional rounding"), ("bluenoise", "blue noise"),
-                                          ("bluenoise_tri", "triangular blue noise")])
-def test_preview_16bit_names_the_method(monkeypatch, tmp_path, method, label):
+@pytest.mark.parametrize("method", ["round", "bluenoise", "bluenoise_tri"])
+def test_preview_16bit_reduction_is_no_warning(monkeypatch, tmp_path, method):
+    """The 16 -> 8-bit reduction is how the path sends a 16-bit file, not a risk: the
+    preview gives the source depth, the interface shows the chosen method by its control."""
     data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "quantization": method}, arr=golden_image16())
     assert data["can_print"] is True, data["blocking_issues"]
-    assert any(w.endswith("reduced by " + label) for w in data["warnings"]), data["warnings"]
+    assert _warning_codes(data) == ["icc_none"], data["warnings"]   # the test file has no profile
+    assert data["pcl3gui"]["source_bits"] == 16 and data["source"]["bits"] == 16
 
 
 def test_preview_blocks_ostromoukhov_without_kernel_16bit_only(monkeypatch, tmp_path):
@@ -366,8 +385,10 @@ def test_preview_pcl3gui_larger_than_printed_keeps_one_notice(monkeypatch, tmp_p
     assert [r["code"] for r in p["reserves"]] == ["size", "rows"]
     assert p["row_bytes_estimate"] == pcl3gui.row_bytes_estimate(9000)
     assert p["page_length_mm"] > 0
-    notices = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    notices = _notices(data)
     assert len(notices) == 1 and "8976 x 3780 px" in notices[0] and "20192 bytes" in notices[0]
+    codes = [m["code"] for m in data["messages"] if m["level"] == "technical"]
+    assert "pcl3gui_reserve_size" in codes and "pcl3gui_reserve_rows" in codes
 
 
 def test_preview_pcl3gui_within_printed_size_has_no_reserve(monkeypatch, tmp_path):

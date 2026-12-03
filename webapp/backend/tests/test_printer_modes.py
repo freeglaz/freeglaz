@@ -20,6 +20,20 @@ from webapp.backend.tests.test_pcl3gui_webapp import _preview
 FIX = Path(__file__).parent / "fixtures"
 
 
+
+
+def _notices(data):
+    from webapp.backend.tests.test_pcl3gui_webapp import _notices as notices
+    return notices(data)
+
+
+def _warning_codes(data):
+    return _codes(data, "warning")
+
+
+def _codes(data, level):
+    return [m["code"] for m in data["messages"] if m["level"] == level]
+
 def modes(name="printmodes_photolustre_rc.xml") -> dict:
     return parsers.parse_supported_printmodes((FIX / name).read_text(encoding="utf-8"))
 
@@ -178,9 +192,10 @@ def test_preview_says_when_the_printer_lists_no_such_mode(monkeypatch, tmp_path)
                                     if m["selectors"]["MaximumDetail"] != "ON"]}
     data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "max_detail": "ON"}, ppi=300,
                     modes=no_md)
-    notice = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    notice = _notices(data)
     assert len(notice) == 1 and "declares no such mode for this paper" in notice[0]
-    assert data["can_print"] is True
+    assert "pcl3gui_mode_not_declared" in _codes(data, "technical")
+    assert data["can_print"] is True and _warning_codes(data) == ["icc_none"]
 
 
 @pytest.mark.parametrize("params,declared,no_such", [
@@ -196,9 +211,10 @@ def test_preview_qualities_and_extra_passes(monkeypatch, tmp_path, params, decla
     assert p["status"] == "not_qualified"
     d = p["declared_mode"]
     assert (None if d is None else (d["horiz_ppi"], d["passes"], d["direction"])) == declared
-    notice = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    notice = _notices(data)
     assert len(notice) == 1
     assert ("declares no such mode" in notice[0]) is no_such
+    assert ("pcl3gui_mode_not_declared" in _codes(data, "technical")) is no_such
 
 
 def test_worker_passes_quality_and_extra_passes(monkeypatch, tmp_path):
@@ -221,6 +237,7 @@ def test_undeclared_mode_notice_has_no_rendering_sentence(monkeypatch, tmp_path)
     declared rendering to compare the raster with; one short notice."""
     data = _preview(monkeypatch, tmp_path, {"pdl": "PCL3GUI", "quality": "FAST", "max_detail": "ON"},
                     ppi=1200, modes=modes())
-    notice = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    notice = _notices(data)
     assert len(notice) == 1 and notice[0].endswith("The printer declares no such mode for this paper")
     assert "finer than the rendering" not in notice[0]
+    assert "pcl3gui_finer_than_rendering" not in _codes(data, "technical")

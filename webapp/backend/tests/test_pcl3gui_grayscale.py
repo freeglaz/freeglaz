@@ -100,8 +100,13 @@ def test_preview_greyscale_pcl3gui_is_printable_not_qualified(monkeypatch, tmp_p
     p = data["pcl3gui"]
     assert p["status"] == "not_qualified" and p["qualification"] is None
     assert p["qualified_on_sheet"] is None
-    notice = [w for w in data["warnings"] if w.startswith("PCL3GUI")]
+    from webapp.backend.tests.test_pcl3gui_webapp import _notices, _warning_codes
+    notice = _notices(data)
     assert len(notice) == 1 and "greyscale" in notice[0]
+    # the greyscale rendering is a fact of the option, not a warning (note 198)
+    assert _warning_codes(data) == ["icc_none"], data["warnings"]   # the test file has no profile
+    assert any(m["code"] == "pcl3gui_grayscale_rendering" and m["level"] == "technical"
+               for m in data["messages"])
 
 
 def test_colour_stays_the_default():

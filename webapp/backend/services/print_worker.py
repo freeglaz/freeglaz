@@ -144,24 +144,25 @@ _LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
 
 def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                            family: Optional[str], *, paper_name: Optional[str] = None,
-                           modes: Optional[dict] = None
-                           ) -> tuple[list[str], list[str], dict]:
-    """Blocking issues, warnings and facts of the PCL3GUI path, for the print preview.
+                           modes: Optional[dict] = None) -> tuple[list, dict]:
+    """Messages and facts of the PCL3GUI path, for the print preview.
 
-    Same checks as at print time (``pcl3gui.static_issues`` / ``raster_issues``), so
-    the Print button is disabled with the reason instead of failing at launch. One notice
-    only says how the raster goes and whether the combination was printed on a Z9
-    (qualified) or not (generable, not qualified: lot 187, note 195). The third value
-    describes the raster for the interface (``PrintPreview.pcl3gui``). ``modes`` are the
-    modes the printer declares for the loaded paper (``printer_modes.get_modes``), None
-    when they could not be read.
+    Same checks as at print time (``pcl3gui.static_issues`` / ``raster_issues``), so the
+    Print button is disabled with the reason instead of failing at launch; each becomes an
+    error message with its code (``preview_messages``). Whether the combination was
+    printed on a Z9 (qualified) or not, the reserves and the declared mode are technical
+    messages: the technical details show them, the preview does not warn about them. The
+    second value describes the raster for the interface (``PrintPreview.pcl3gui``).
+    ``modes`` are the modes the printer declares for the loaded paper
+    (``printer_modes.get_modes``), None when they could not be read.
     """
     from types import SimpleNamespace
     from lib.z9_client import pcl3gui, printer_model
+    from webapp.backend.services import preview_messages as pm
 
-    blocking: list[str] = []
-    warnings: list[str] = []
+    messages: list = []
     info: dict = {"status": None, "raster_ppi": None, "source_ppi": None, "source_unit": None,
+                  "source_bits": None,
                   "requested": {"quality": params.quality, "max_detail": params.max_detail,
                                 "extra_passes": getattr(params, "extra_passes", "OFF")},
                   "qualification": None, "same_media": None,
@@ -172,10 +173,10 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                   "raster_px": None, "row_bytes_estimate": None, "page_length_mm": None,
                   "reserves": [], "qualified_on_sheet": None}
     if family != printer_model.FAMILY_Z9:
-        blocking.append("PCL3GUI is validated on the Z9 (base model) only")
+        messages.append(pm.msg("pcl3gui_model_unsupported",
+                               "PCL3GUI is validated on the Z9 (base model) only"))
     if geometry is None:
-        warnings.append("PCL3GUI (experimental): 8-bit raster, Z9 base model")
-        return blocking, warnings, info
+        return messages, info
     is_tiff = source.suffix.lower() in (".tif", ".tiff")
     job = SimpleNamespace(
         tiff_path=source if is_tiff else None,
@@ -188,22 +189,23 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
         image_w_mm=geometry.image_width_mm, image_h_mm=geometry.image_height_mm,
         offset_x_mm=geometry.pjl_left_margin_mm, offset_y_mm=geometry.pjl_top_margin_mm,
     )
-    blocking += pcl3gui.static_issues(job)
+    messages += [pm.pcl3gui_issue(t) for t in pcl3gui.static_issues(job)]
     try:
         from lib.z9_client.printing import pjl_geometry
         page_length = pjl_geometry(job)["paperlength"]
         info["page_length_mm"] = round(page_length / 720 * 25.4, 1)
     except KeyError:                  # a source without PJL margins: refused above
         page_length = None
-    notice = "PCL3GUI (experimental): 8-bit raster, Z9 base model"
     if is_tiff:
         try:
             with pcl3gui.TiffRaster(source) as raster:
                 ri = raster.info
-                info.update(source_ppi=[ri.xppi, ri.yppi], source_unit=ri.unit)
+                info.update(source_ppi=[ri.xppi, ri.yppi], source_unit=ri.unit,
+                            source_bits=ri.bits)
                 r_issues = pcl3gui.raster_issues(job, ri)
-                blocking += r_issues
-                blocking += pcl3gui.quantization_issues(job, ri)
+                messages += [pm.pcl3gui_issue(t) for t in r_issues]
+                messages += [pm.quantizer_issue(t, pcl3gui.job_quantization(job))
+                             for t in pcl3gui.quantization_issues(job, ri)]
                 ppi, _ = pcl3gui.raster_resolution(ri)
                 if ppi is not None and not r_issues:
                     declared = pcl3gui.declared_mode(modes, params.quality, params.max_detail,
@@ -211,11 +213,20 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                                                      params.gloss_enhancer)
                     info["declared_mode"] = declared
                     cost = pcl3gui.job_cost(ri, params.orientation, params.quantization)
-                    blocking_disk, warning_disk, free = _disk_check(cost["temp_disk_bytes"])
-                    blocking += blocking_disk
-                    warnings += warning_disk
-                    info["cost"] = {**cost, "disk_free_bytes": free,
-                                    "notes": pcl3gui.cost_notes(cost)}
+                    disk_messages, free = _disk_check(cost["temp_disk_bytes"])
+                    messages += disk_messages
+                    notes = pcl3gui.cost_notes(cost)
+                    info["cost"] = {**cost, "disk_free_bytes": free, "notes": notes}
+                    if "long_preparation" in notes:
+                        messages.append(pm.msg(
+                            "long_preparation",
+                            f"Long preparation: about {cost['prepare_s']:.0f} s before sending",
+                            seconds=cost["prepare_s"]))
+                    if "long_transmission" in notes:
+                        messages.append(pm.msg(
+                            "long_transmission",
+                            f"Long transmission: up to about {cost['send_max_s']:.0f} s",
+                            seconds=cost["send_max_s"]))
                     W, H = pcl3gui.oriented_size(ri.width, ri.height, params.orientation)
                     runs = pcl3gui.qualifications(family, ppi, params.quality,
                                                   params.max_detail, job.extra_passes,
@@ -234,28 +245,64 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                                                       media_source="MANUALFEED",
                                                       rendermode=params.rendermode)
                         info["qualified_on_sheet"] = sheet.as_dict() if sheet else None
+                    rendering = (declared["horiz_ppi"] if declared else
+                                 pcl3gui.declared_rendering_ppi(params.quality,
+                                                                params.max_detail))
                     info.update(
                         status="qualified" if run is not None else "not_qualified",
                         raster_ppi=ppi,
                         qualification=run.as_dict() if run is not None else None,
                         same_media=(pcl3gui.same_paper(run, paper_name) if run is not None
                                     else None),
-                        declared_rendering_ppi=(declared["horiz_ppi"] if declared else
-                                                pcl3gui.declared_rendering_ppi(
-                                                    params.quality, params.max_detail)),
+                        declared_rendering_ppi=rendering,
                     )
+                    messages += _qualification_messages(
+                        notice, run, info, ppi, rendering,
+                        undeclared=bool(modes) and declared is None,
+                        grayscale=params.rendermode == "GRAYSCALE", reserves=reserves)
                 else:
                     info["status"] = "incompatible"
-                if ri.bits == 16:
-                    from lib.z9_client import quantize
-                    label = quantize.LABELS.get(params.quantization, params.quantization)
-                    warnings.append(f"16-bit file: PCL3GUI sends 8 bits per channel, reduced by "
-                                    f"{label}")
         except Z9PrintError as e:
-            blocking.append(str(e))
+            messages.append(pm.msg("pcl3gui_raster_unreadable", str(e), detail=str(e)))
             info["status"] = "incompatible"
-    warnings.insert(0, notice)
-    return blocking, warnings, info
+    return messages, info
+
+
+def _qualification_messages(notice: str, run, info: dict, ppi: int, rendering: int, *,
+                            undeclared: bool, grayscale: bool, reserves) -> list:
+    """The qualification of a PCL3GUI job as technical messages: printed on a Z9 or not,
+    the requested mode against what the paper declares, the greyscale rendering, and how
+    far the prints so far reach (reserves). The notice keeps its laboratory references for
+    the logs; the parameters carry none."""
+    from webapp.backend.services import preview_messages as pm
+    out = []
+    if run is not None:
+        r = run.as_dict()
+        out.append(pm.msg("pcl3gui_qualified", notice, printer=r.get("printer"),
+                          media=r.get("media"), date=r.get("date"),
+                          firmware=r.get("firmware"), recorded_mode=r.get("recorded_mode"),
+                          passes=r.get("passes"), media_source=r.get("media_source"),
+                          same_media=info.get("same_media")))
+    else:
+        out.append(pm.msg("pcl3gui_not_qualified", notice,
+                          on_sheet=info.get("qualified_on_sheet") is not None))
+    if undeclared:
+        out.append(pm.msg("pcl3gui_mode_not_declared",
+                          "The printer declares no such mode for this paper"))
+    elif ppi > rendering:
+        out.append(pm.msg("pcl3gui_finer_than_rendering",
+                          "The raster is finer than the rendering the printer declares for "
+                          "this mode: the result is unknown", ppi=ppi, rendering_ppi=rendering))
+    if grayscale:
+        out.append(pm.msg("pcl3gui_grayscale_rendering",
+                          "Greyscale is the printer's rendering (RENDERMODE GRAYSCALE): the RGB "
+                          "values are sent unchanged"))
+    for r in reserves:
+        code = f"pcl3gui_reserve_{r['code']}"
+        if code in pm.CODES:
+            out.append(pm.msg(code, r["text"],
+                              **{k: v for k, v in r.items() if k not in ("code", "text")}))
+    return out
 
 
 def _free_bytes(path: Path) -> Optional[int]:
@@ -269,22 +316,27 @@ def _free_bytes(path: Path) -> Optional[int]:
         return None
 
 
-def _disk_check(need: int) -> tuple[list[str], list[str], Optional[int]]:
+def _disk_check(need: int) -> tuple[list, Optional[int]]:
     """A job needing more than the free space of the working storage is refused (it could
     not be written); more than half of it gets a warning; a large job alone gets neither."""
     from lib.z9_client import pcl3gui
+    from webapp.backend.services import preview_messages as pm
     from webapp.backend.services import work_storage
     root = work_storage.root()
     free = _free_bytes(root)
     if free is None:
-        return [], [], None
+        return [], None
     if need > free:
-        return [f"Not enough free space in {root}: {free / 1e9:.2f} GB free, about "
-                f"{need / 1e9:.2f} GB needed for this PCL3GUI job"], [], free
+        return [pm.msg("disk_insufficient",
+                       f"Not enough free space in {root}: {free / 1e9:.2f} GB free, about "
+                       f"{need / 1e9:.2f} GB needed for this PCL3GUI job",
+                       need_bytes=need, free_bytes=free, folder=str(root))], free
     if need > pcl3gui.WARN_DISK_FRACTION * free:
-        return [], [f"This PCL3GUI job needs about {need / 1e9:.2f} GB of temporary disk "
-                    f"space, more than half of the {free / 1e9:.2f} GB free in {root}"], free
-    return [], [], free
+        return [pm.msg("disk_over_half",
+                       f"This PCL3GUI job needs about {need / 1e9:.2f} GB of temporary disk "
+                       f"space, more than half of the {free / 1e9:.2f} GB free in {root}",
+                       need_bytes=need, free_bytes=free)], free
+    return [], free
 
 
 def _stage_progress(stage: str, data: dict, default: int) -> int:

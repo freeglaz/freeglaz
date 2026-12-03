@@ -251,6 +251,21 @@ class GeometryResult(BaseModel):
     overflow_bottom_mm: float = 0.0
 
 
+class PreviewMessage(BaseModel):
+    """One message of the print preview (services/preview_messages): ``code`` and
+    ``params`` for the interface, which translates them; ``category`` says what it is
+    (incompatible, risk, info, not_qualified, experience_limit, developer) and ``level``,
+    derived from it, where it goes (error, warning, info, technical). ``text`` is the
+    English sentence, for the logs."""
+
+    code: str
+    category: Literal["incompatible", "risk", "info", "not_qualified", "experience_limit",
+                      "developer"]
+    level: Literal["error", "warning", "info", "technical"]
+    params: dict = Field(default_factory=dict)
+    text: str
+
+
 class PreviewRequest(BaseModel):
     """Body of POST /api/print/preview: file reference + parameters."""
 
@@ -265,8 +280,16 @@ class PrintPreview(BaseModel):
 
     geometry: GeometryResult
     can_print: bool
+    # English texts of the errors and of the warnings of ``messages`` (logs, API clients).
     blocking_issues: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    # Every message, both print paths, with its code, level and parameters: what the
+    # interface shows (errors and warnings in the preview, infos discreetly, technical
+    # ones in the technical details only).
+    messages: list[PreviewMessage] = Field(default_factory=list)
+    # The source file as read, both print paths: bits per channel, resolution of each axis
+    # and its TIFF unit (1 none, 2 inch, 3 centimetre).
+    source: Optional[dict] = None
 
     file_icc_name: Optional[str] = None
     file_icc_md5: Optional[str] = None
@@ -283,9 +306,11 @@ class PrintPreview(BaseModel):
     # Human-readable reason for the icc_match decision. Serves the UI tooltip and debug.
     # E.g. "Byte-identical profiles (MD5)", "File without embedded ICC profile".
     icc_match_reason: Optional[str] = None
+    # The same reason as a code the interface translates (preview_messages.ICC_REASON_CODES).
+    icc_match_reason_code: Optional[str] = None
     # PCL3GUI path only (None otherwise): the raster as it will be sent and the status of
     # the combination (print_worker.pcl3gui_preview_issues). Facts for the interface;
-    # what blocks and what warns stays in blocking_issues / warnings.
+    # what blocks and what warns is in ``messages``.
     pcl3gui: Optional[dict] = None
     # Copies asked for and the paper they would take, estimated from the page of one copy
     # (print_geometry.copies_paper_estimate). Both print paths. An estimate, never a measure.
@@ -373,6 +398,8 @@ class FileInfo(BaseModel):
     xdpi: Optional[float] = None
     ydpi: Optional[float] = None
     bits_per_sample: Optional[int] = None
+    # TIFF ResolutionUnit (1 none, 2 inch, 3 centimetre); None for a PDF.
+    resolution_unit: Optional[int] = None
 
     has_icc: bool
     icc_name: Optional[str] = None
@@ -388,6 +415,8 @@ class FileInfo(BaseModel):
     is_printable: bool
     blocking_issues: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    # The same, with codes and parameters, plus the technical facts (preview_messages).
+    messages: list[PreviewMessage] = Field(default_factory=list)
 
 
 # ─── ICC profiling ────────────────────────────────────────

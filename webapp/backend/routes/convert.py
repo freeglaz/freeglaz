@@ -15,6 +15,8 @@ DeviceLink (``collink -G`` + ``cctiff``), and writes a device TIFF to disk.
 - The PRINT module is untouched: this only produces a device file on disk.
 """
 import logging
+import re
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -204,25 +206,74 @@ def start_convert_job(body: ConvertBody, request: Request, z9=Depends(get_z9)) -
         raise _http_error(e) from e
     stored, download = convert_jobs.output_name(body.gamut_intent, body.tau, body.quality,
                                                 body.image_aware, body.dest_viewcond)
-    dev_tiff = file_storage.get_storage(body.file_id) / stored
+    # The converted TIFF becomes a stored file of its own (note 198, P8), next to nothing
+    # else: its folder is created now and removed if the conversion does not complete.
+    original = file_storage.get_original_name(body.file_id) or src_tiff.name
+    new_id, new_dir = file_storage.new_storage()
+    dev_tiff = new_dir / "source.tif"
 
     def work(control: convert_jobs.Control) -> dict:
-        control.step_to("profiles")
-        loaded, dest_icc = _resolve_destination(body, request, z9)
-        facts = convert_jobs.convert(
-            gamut_intent=body.gamut_intent, tau=body.tau, quality=body.quality,
-            image_aware=body.image_aware, dest_viewcond=body.dest_viewcond,
-            src_tiff=src_tiff, src_icc=src_icc, dest_icc=dest_icc, out_tiff=dev_tiff,
-            control=control)
-        logger.info("Convert job: %s → device | gamut_intent=%s | %s | cctiff -e paper.icc "
-                    "(GE=%s, paper=%s, out=%s)", body.file_id, body.gamut_intent,
-                    facts["command"], body.gloss_enhancer, loaded.id, dev_tiff.name)
-        return {"download_name": download}
+        try:
+            control.step_to("profiles")
+            loaded, dest_icc = _resolve_destination(body, request, z9)
+            facts = convert_jobs.convert(
+                gamut_intent=body.gamut_intent, tau=body.tau, quality=body.quality,
+                image_aware=body.image_aware, dest_viewcond=body.dest_viewcond,
+                src_tiff=src_tiff, src_icc=src_icc, dest_icc=dest_icc, out_tiff=dev_tiff,
+                control=control)
+            control.step_to("register")
+            provenance = _provenance(body, original, loaded, dest_icc, stored)
+            file_storage.save_original_name(new_dir, original)
+            file_storage.save_provenance(new_dir, provenance)
+        except BaseException:
+            file_storage.discard(new_id)     # nothing half-made stays behind
+            raise
+        logger.info("Convert job: %s → %s | gamut_intent=%s | %s | cctiff -e paper.icc "
+                    "(GE=%s, paper=%s, technical name %s)", body.file_id, new_id,
+                    body.gamut_intent, facts["command"], body.gloss_enhancer, loaded.id, stored)
+        # The original document's name goes on: Print shows it and the PJL JOB NAME is
+        # built from it, in its usual format. No server path is returned.
+        return {"file_id": new_id, "name": original,
+                "download_name": _download_name(original, download),
+                "provenance": provenance}
 
     job = convert_jobs.store().start(
-        convert_jobs.steps_for(body.gamut_intent, body.image_aware), work)
+        convert_jobs.steps_for(body.gamut_intent, body.image_aware, register=True), work)
     _JOB_FILES[job.id] = dev_tiff
     return job.snapshot()
+
+
+def _download_name(original: str, technical: str) -> str:
+    """Name offered to save a converted file: the document's name with the conversion's
+    tags (``Portrait_relative_ia.tif``) instead of the technical ``converted_…``."""
+    stem = re.sub(r"[\\/\x00-\x1f]", "_", Path(original).stem).strip() or "image"
+    return stem + technical[len("converted"):]
+
+
+def _provenance(body: "ConvertBody", original: str, loaded, dest_icc: bytes,
+                technical_name: str) -> dict:
+    """Where a converted file comes from: the source document, the intent and its
+    parameters, the paper and the profile it was converted to."""
+    from datetime import datetime, timezone
+    from webapp.backend.services.file_inspector import _extract_icc_description
+    abstract = body.gamut_intent in _ABSTRACT_INTENTS
+    out = {
+        "kind": "icc_conversion",
+        "source": {"file_id": body.file_id, "name": original},
+        "gamut_intent": body.gamut_intent,
+        "quality": body.quality,
+        "gloss_enhancer": body.gloss_enhancer,
+        "paper": {"id": loaded.id, "name": loaded.name},
+        "destination_profile": _extract_icc_description(dest_icc) or None,
+        "technical_name": technical_name,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    if body.gamut_intent == _CUSTOM_INTENT:
+        out["tau"] = body.tau
+    if not abstract:
+        out["image_aware"] = body.image_aware
+        out["dest_viewcond"] = body.dest_viewcond
+    return out
 
 
 # job id -> its device TIFF (never sent to the interface: no server path leaves here)

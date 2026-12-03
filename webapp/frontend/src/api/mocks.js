@@ -431,7 +431,7 @@ if (typeof window !== 'undefined') {
 const _convertJobs = new Map();
 export async function startConvertJob(body) {
   const id = `mock-${Date.now()}`;
-  const steps = ['profiles', ...(body.image_aware ? ['image_gamut'] : []), 'link_prepare', 'link_table', 'apply'];
+  const steps = ['profiles', ...(body.image_aware ? ['image_gamut'] : []), 'link_prepare', 'link_table', 'apply', 'register'];
   _convertJobs.set(id, { id, body, steps, t0: Date.now(), cancelled: false });
   return getConvertJob(id);
 }
@@ -441,9 +441,15 @@ export async function getConvertJob(id) {
   const elapsed = (Date.now() - j.t0) / 1000;
   const i = Math.floor(elapsed / 0.6);
   const status = j.cancelled ? 'cancelled' : (i >= j.steps.length ? 'done' : 'running');
+  if (status === 'done' && !j.result) {
+    // stored as a file of its own, as the server does (no blob back to Print)
+    const { blob } = await postConvert(j.body);
+    const up = await postFile(new File([blob], 'converted.tif', { type: 'image/tiff' }));
+    j.result = { file_id: up.file_id, name: 'converted.tif', download_name: 'converted_relative.tif',
+      provenance: { kind: 'icc_conversion', gamut_intent: j.body.gamut_intent || 'relative' } };
+  }
   return { job_id: id, status, steps: j.steps, step: j.steps[Math.min(i, j.steps.length - 1)],
-    fraction: null, elapsed_s: elapsed, error: null,
-    result: status === 'done' ? { download_name: 'converted_relative.tif' } : null };
+    fraction: null, elapsed_s: elapsed, error: null, result: status === 'done' ? j.result : null };
 }
 export async function cancelConvertJob(id) {
   const j = _convertJobs.get(id);

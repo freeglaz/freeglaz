@@ -117,15 +117,15 @@ export default function App() {
   const loadRef = useRef(load);   // stable handle for the Dock-drop listener (registered once, below)
   loadRef.current = load;
 
-  // Convert → Print hand-off: the Convert tab produced a device TIFF (already in
-  // the resident's device space). Upload it as a normal printable file and switch
-  // to the Print tab, where the user sets geometry and confirms. Device passthrough
-  // (source == resident) is handled by the unchanged Print path; NO auto-print.
-  const sendConvertedToPrint = useCallback(async (blob, filename) => {
-    const f = new File([blob], filename, { type: 'image/tiff' });
-    await load(f);
+  // Convert → Print hand-off: the server already stored the converted TIFF as a file of
+  // its own, under the original document's name, with its provenance (note 198, P8).
+  // Load it by its id — nothing goes through the browser's memory — and switch to the
+  // Print tab, where the user sets geometry and confirms. Either print path takes it;
+  // NO auto-print.
+  const sendConvertedToPrint = useCallback(async (result) => {
+    await loadFromId(result.file_id, result.name);
     navigate('/print');
-  }, [load, navigate]);
+  }, [loadFromId, navigate]);
   const queue                  = useQueue();
   const [queueOpen, setQueueOpen] = useState(false);
   const queueTriggerRef           = useRef(null);

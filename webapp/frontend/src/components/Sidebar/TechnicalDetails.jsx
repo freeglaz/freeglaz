@@ -34,7 +34,8 @@ function Detail({ label, children, testid }) {
  *
  * `preview` is the mapped PrintPreview; `requested` the PJL values the job sends.
  */
-export default function TechnicalDetails({ preview, pdl, requested, quantization, disabled = false }) {
+export default function TechnicalDetails({ preview, pdl, requested, quantization, provenance = null,
+  disabled = false }) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const lang = i18n.language;
@@ -46,6 +47,7 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
   const technical = messagesOf(preview, 'technical').map((x) => x.code);
   const reserves = reserveItems(p, lang);
   const unitKey = m.unit === 3 ? 'cm' : m.unit === 1 ? 'none' : 'inch';
+  const conv = provenance?.kind === 'icc_conversion' ? provenance : null;
 
   return (
     <div className={disabled ? 'opacity-50 pointer-events-none' : ''} data-testid="technical-details" data-pdl={m.pcl3gui ? 'PCL3GUI' : 'PDF'}>
@@ -67,6 +69,18 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
             <Detail label={t('print.details_file_depth')}>
               {m.bits ? t('print.details_bits', { bits: m.bits }) : '—'}
             </Detail>
+            {conv && (
+              <Detail label={t('print.details_file_converted')} testid="details-file-converted">
+                {t('print.details_file_converted_value', {
+                  source: conv.source?.name || '—',
+                  intent: t(`convert.gamut_${conv.gamut_intent}`, { defaultValue: conv.gamut_intent }),
+                  paper: conv.paper?.name || '—',
+                  profile: conv.destination_profile || '—',
+                  ge: conv.gloss_enhancer === 'FULLPAGE' ? 'ON' : 'OFF',
+                })}
+                {conv.image_aware && ` · ${t('print.details_file_converted_ia')}`}
+              </Detail>
+            )}
           </Section>
 
           <Section title={t('print.details_output')} testid="details-output">

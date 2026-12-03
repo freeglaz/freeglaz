@@ -168,6 +168,8 @@ function mapFileInfo(raw) {
     ydpi:        raw.ydpi ?? null,
     icc_profile: raw.icc_name,
     icc_status:  'none',  // merged after preview in useFileLoader
+    // Where freeglaz made this file from, for a converted file (intent, paper, profile).
+    provenance:  raw.provenance || null,
   };
 }
 

@@ -417,6 +417,9 @@ class FileInfo(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     # The same, with codes and parameters, plus the technical facts (preview_messages).
     messages: list[PreviewMessage] = Field(default_factory=list)
+    # For a file freeglaz made (a conversion): its source document, intent, parameters,
+    # paper and destination profile (file_storage.get_provenance). None otherwise.
+    provenance: Optional[dict] = None
 
 
 # ─── ICC profiling ────────────────────────────────────────

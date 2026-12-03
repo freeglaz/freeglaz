@@ -144,6 +144,9 @@ export default function Viewer({
           xdpi={file.info.xdpi}
           ydpi={file.info.ydpi}
           filename={file.info.filename}
+          converted={file.info.provenance?.kind === 'icc_conversion'
+            ? t(`convert.gamut_${file.info.provenance.gamut_intent}`, { defaultValue: file.info.provenance.gamut_intent })
+            : null}
           file_id={file.info.id}
           image_x_mm={imageX}
           image_y_mm={imageY}

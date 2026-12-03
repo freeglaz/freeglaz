@@ -106,6 +106,38 @@ def get_original_name(file_id: str) -> Optional[str]:
         return None
 
 
+# Where a stored file comes from when freeglaz made it (a conversion): source file, intent
+# and parameters, paper and destination profile. Kept beside the file, never sent as a path.
+_PROVENANCE_FILE = ".provenance.json"
+
+
+def save_provenance(dir_path: Path, provenance: dict) -> None:
+    import json
+    (dir_path / _PROVENANCE_FILE).write_text(json.dumps(provenance, ensure_ascii=False),
+                                             encoding="utf-8")
+
+
+def get_provenance(file_id: str) -> Optional[dict]:
+    import json
+    dir_path = get_storage(file_id)
+    if dir_path is None:
+        return None
+    p = dir_path / _PROVENANCE_FILE
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def discard(file_id: str) -> None:
+    """Remove a stored file and its folder (a conversion that did not complete)."""
+    dir_path = get_storage(file_id)
+    if dir_path is not None:
+        shutil.rmtree(dir_path, ignore_errors=True)
+
+
 def cleanup_all() -> None:
     if ROOT.exists():
         shutil.rmtree(ROOT, ignore_errors=True)

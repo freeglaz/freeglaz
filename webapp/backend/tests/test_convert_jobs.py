@@ -23,6 +23,7 @@ import sys
 import textwrap
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -328,12 +329,13 @@ def test_job_route_with_fake_tools(fake_argyll, monkeypatch):
         r = c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "OFF"})
         assert r.status_code == 202, r.text
         s = r.json()
-        assert s["steps"] == ["profiles", "link_prepare", "link_table", "apply"]
+        assert s["steps"] == ["profiles", "link_prepare", "link_table", "apply", "register"]
         s = _poll(c, s["job_id"])
         assert s["status"] == "done", s
         assert not any("/" in str(v) for v in (s["result"] or {}).values())   # no server path
         f = c.get(f"/api/convert/jobs/{s['job_id']}/file")
-        assert f.status_code == 200 and "converted_relative.tif" in f.headers["content-disposition"]
+        assert f.status_code == 200
+        assert "Portrait%20%C3%A9t%C3%A9_relative.tif" in f.headers["content-disposition"]
         # checks that need no printer answer at once, with the same codes as before
         r = c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "OFF",
                                               "gamut_intent": "bogus"})
@@ -410,3 +412,139 @@ def test_link_table_identical_with_and_without_v(tmp_path):
         subprocess.run(argv, check=True, capture_output=True)
         out[v] = a2b0(link)
     assert out["-v"] and out["-v"] == out[None]
+
+
+# --------------------------------------------------------------------------- hand-off (P8)
+
+def _storage_dirs(tmp_path):
+    root = tmp_path / "storage"
+    return sorted(p.name for p in root.iterdir()) if root.exists() else []
+
+
+def test_converted_file_is_stored_with_its_name_and_provenance(fake_argyll, monkeypatch):
+    """The server stores the converted TIFF as a file of its own, under the original
+    document's name, with where it comes from; the source stays as it was."""
+    from webapp.backend.services import file_storage
+    c, fid, app = _client(monkeypatch, fake_argyll)
+    src = file_storage.get_source(fid)
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+    try:
+        s = c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "OFF",
+                                              "image_aware": True}).json()
+        assert s["steps"][-1] == "register"
+        s = _poll(c, s["job_id"])
+        assert s["status"] == "done", s
+        res = s["result"]
+        assert res["file_id"] != fid and res["name"] == "Portrait été.tif"
+        assert res["download_name"] == "Portrait été_relative_ia.tif"
+        prov = res["provenance"]
+        assert prov["source"] == {"file_id": fid, "name": "Portrait été.tif"}
+        assert (prov["gamut_intent"], prov["image_aware"], prov["gloss_enhancer"]) == ("relative", True, "OFF")
+        assert prov["paper"]["id"] and prov["technical_name"] == "converted_relative_h_ia.tif"
+        assert "/" not in repr({k: v for k, v in res.items() if k != "provenance"})
+        # the fake cctiff writes no image: a real device TIFF in its place for the inspection
+        write_tiff(file_storage.get_source(res["file_id"]), golden_image16(), ppi=300, iccprofile=ECI)
+        info = c.get(f"/api/files/{res['file_id']}/info").json()
+        assert info["provenance"] == prov and info["is_printable"] is True
+        assert file_storage.get_original_name(res["file_id"]) == "Portrait été.tif"
+        f = c.get(f"/api/convert/jobs/{s['job_id']}/file")
+        assert "Portrait" in f.headers["content-disposition"]
+    finally:
+        app.dependency_overrides.clear()
+    assert hashlib.sha256(src.read_bytes()).hexdigest() == before
+    assert sorted(p.name for p in src.parent.iterdir()) == [".original_name", "source.tif"]
+
+
+@pytest.mark.parametrize("mode", ["fail", "hang"])
+def test_a_conversion_that_does_not_complete_leaves_no_file(fake_argyll, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_CCTIFF", mode)
+    c, fid, app = _client(monkeypatch, fake_argyll)
+    dirs = _storage_dirs(fake_argyll)
+    try:
+        s = c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "OFF"}).json()
+        if mode == "hang":
+            t = time.monotonic() + 10
+            while c.get(f"/api/convert/jobs/{s['job_id']}").json()["step"] != "apply":
+                assert time.monotonic() < t
+                time.sleep(0.05)
+            time.sleep(0.2)
+            c.post(f"/api/convert/jobs/{s['job_id']}/cancel")
+        s = _poll(c, s["job_id"])
+        assert s["status"] == ("error" if mode == "fail" else "cancelled")
+        assert s["result"] is None
+    finally:
+        app.dependency_overrides.clear()
+    assert _storage_dirs(fake_argyll) == dirs          # the new file's folder is gone
+
+
+@pytest.mark.parametrize("pdl", ["PDF", "PCL3GUI"])
+def test_print_after_conversion_names_the_original_document(fake_argyll, monkeypatch, pdl):
+    """Both print paths take the converted file as it is (no new conversion) and name the
+    job after the original document, in the usual PJL format."""
+    import asyncio
+    from lib.z9_client.printing import pjl_job_identity
+    from webapp.backend.models import PrintParams
+    from webapp.backend.services.print_worker import run_real_job
+    from webapp.backend.tests.test_pcl3gui_webapp import _fake_z9
+    c, fid, app = _client(monkeypatch, fake_argyll)
+    try:
+        s = _poll(c, c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "OFF"})
+                  .json()["job_id"])
+    finally:
+        app.dependency_overrides.clear()
+    new_id = s["result"]["file_id"]
+    # the fake tools write no image: put a real device TIFF in its place for the print
+    from webapp.backend.services import file_storage
+    write_tiff(file_storage.get_source(new_id), golden_image16(), ppi=300, iccprofile=ECI)
+    monkeypatch.setenv("FREEGLAZ_WORK_DIR", str(fake_argyll / "work"))
+    seen = {}
+
+    def send(job, on_progress=None, **_):
+        seen.update(name=job.source_filename, pdl=job.pdl, path=job.tiff_path)
+        on_progress("done", {})
+
+    events = []
+    asyncio.run(run_real_job(new_id, PrintParams(pdl=pdl), sink=events.append,
+                             z9=_fake_z9(send=send), capabilities_cache={}))
+    assert events[-1].stage.value == "done", events[-1]
+    assert seen["name"] == "Portrait été.tif" and seen["pdl"] == pdl
+    assert seen["path"] == file_storage.get_source(new_id)
+    ident = pjl_job_identity(SimpleNamespace(source_filename=seen["name"], username="u",
+                                             tiff_path=None, pdf_path=None))
+    assert ident["job_filename"] == "Portrait t.tif"           # PJL-safe, as for any upload
+
+
+@pytest.mark.parametrize("name,pjl", [
+    ('Tirage "final"\r\n@PJL ENTER LANGUAGE=PCL.tif', "Tirage _final____PJL ENTER LANGUAGE_PCL.tif"),
+    ("Été à Ouessant — n°3.tif", "t Ouessant n3.tif"),
+    ("x" * 300 + ".tif", "x" * 60),
+    ("../../etc/passwd", ".._.._etc_passwd"),
+])
+def test_pjl_job_name_stays_protected(name, pjl):
+    """Unicode, quotes, line breaks, long names: the PJL field keeps its whitelist and
+    length; the interface keeps the full name."""
+    from lib.z9_client.printing import pjl_job_identity
+    ident = pjl_job_identity(SimpleNamespace(source_filename=name, username="u",
+                                             tiff_path=None, pdf_path=None))
+    assert ident["job_filename"] == pjl
+    assert '"' not in ident["job_filename"] and "\n" not in ident["job_filename"]
+
+
+@pytest.mark.parametrize("pdl", ["PDF", "PCL3GUI"])
+def test_paper_change_after_conversion_gets_the_icc_warning(monkeypatch, tmp_path, pdl):
+    """A converted file carries the profile of the paper it was converted for: the same
+    paper matches; another paper gets the one profile warning, on both print paths."""
+    from webapp.backend.services import file_storage
+    from webapp.backend.tests.test_pcl3gui_webapp import _srgb_icc
+    for resident, match, warnings in ((ECI, "match", []), (_srgb_icc(), "mismatch", ["icc_mismatch"])):
+        c, fid, app = _client(monkeypatch, tmp_path / match, resident=resident)
+        # what the conversion writes: device values tagged with the converted-for paper's profile
+        write_tiff(file_storage.get_source(fid), golden_image16(), ppi=300, iccprofile=ECI)
+        app.state.paper_icc_cache = {}
+        app.state.printmodes_cache = {}
+        try:
+            d = c.post("/api/print/preview", json={"file_id": fid, "params": {"pdl": pdl}}).json()
+        finally:
+            app.dependency_overrides.clear()
+        assert d["icc_match"] == match and d["can_print"] is True
+        assert [m["code"] for m in d["messages"] if m["level"] == "warning"] == warnings

@@ -92,7 +92,7 @@
     "step_link_prepare": "Correspondance des gamuts",
     "step_link_table": "Calcul de la table de transformation",
     "step_apply": "Application à l'image",
-    "step_register": "Remise à l'onglet Imprimer",
+    "step_register": "Enregistrement du fichier converti",
     "elapsed": "Écoulé : {{time}}",
     "cancelling": "Annulation en cours…",
     "error_unknown_gamut_intent": "Intention de conversion inconnue.",
@@ -415,7 +415,11 @@
     "step_raster": "Encodage du raster…",
     "step_raster_check": "Contrôle du raster…",
     "step_send": "Envoi à la Z9…",
-    "step_sending": "Envoi à la Z9…"
+    "step_sending": "Envoi à la Z9…",
+    "converted_badge": "converti · {{intent}}",
+    "details_file_converted": "Conversion",
+    "details_file_converted_value": "converti depuis « {{source}} » : {{intent}}, vers {{paper}} (profil {{profile}}, Gloss Enhancer {{ge}})",
+    "details_file_converted_ia": "d'après le gamut de l'image"
   },
   "papers": {
     "section_favorites": "Favoris",

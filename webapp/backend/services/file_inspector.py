@@ -298,7 +298,9 @@ def to_file_info(file_id: str, filename: str, path: Path) -> FileInfo:
         )
     data.update(_with_texts(data.pop("messages")))
     is_printable = not data["blocking_issues"]
-    return FileInfo(file_id=file_id, filename=filename, is_printable=is_printable, **data)
+    from webapp.backend.services import file_storage
+    return FileInfo(file_id=file_id, filename=filename, is_printable=is_printable,
+                    provenance=file_storage.get_provenance(file_id), **data)
 
 
 def _with_texts(messages: list) -> dict:

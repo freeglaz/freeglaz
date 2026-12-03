@@ -76,6 +76,7 @@ function dpiLabel(dpi, xdpi, ydpi) {
 
 export default function PaperPreview({
   paperW_mm, paperH_mm, imgW_mm, imgH_mm, orientation = 0, dpi, xdpi, ydpi, filename, file_id,
+  converted = null,
   image_x_mm, image_y_mm,
   printable_x_mm, printable_y_mm, printable_w_mm, printable_h_mm,
   overflow_mm,
@@ -265,8 +266,16 @@ export default function PaperPreview({
       <div className="absolute inset-0 viewer-dots pointer-events-none"/>
 
       {filename && (
-        <div className="absolute top-3.5 left-3.5 z-[3] bg-black/35 backdrop-blur px-2.5 py-1 rounded text-white/80 text-xs2 font-mono tracking-tight border border-white/10">
+        <div className="absolute top-3.5 left-3.5 z-[3] bg-black/35 backdrop-blur px-2.5 py-1 rounded text-white/80 text-xs2 font-mono tracking-tight border border-white/10"
+             data-testid="preview-filename">
           {filename}
+          {/* A file freeglaz converted keeps its document's name; the conversion is said
+              beside it (note 198, P8). */}
+          {converted && (
+            <span className="text-white/55" data-testid="preview-converted">
+              {' · '}{t('print.converted_badge', { intent: converted })}
+            </span>
+          )}
         </div>
       )}
 

@@ -134,10 +134,11 @@ export default function ConvertPage({ paper, offline, onSendToPrint }) {
       if (final.status === 'error') {
         setConvertError(convertErrorText(t, (k) => i18n.exists(k), final.error));
       } else if (final.status === 'done') {
-        const { blob, filename } = await fetchConvertJobFile(final.job_id);
         if (toPrint) {
-          await onSendToPrint?.(blob, filename);
+          // handed over by the server, by its id: no download, no upload again
+          await onSendToPrint?.(final.result);
         } else {
+          const { blob, filename } = await fetchConvertJobFile(final.job_id);
           // saveFile, never a blob link: in the desktop window a blob download
           // freezes the webview (#22) — there it opens the native SAVE dialog.
           const saved = await saveFile(filename, await blob.arrayBuffer(), 'image/tiff');

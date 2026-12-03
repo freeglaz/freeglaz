@@ -110,6 +110,7 @@ export default function Sidebar({
             preview={file.preview ?? null}
             pdl={advanced?.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF'}
             quantization={advanced?.quantization || DEFAULT_QUANTIZATION}
+            provenance={file.info?.provenance ?? null}
             requested={{
               quality: params?.quality,
               max_detail: backendMaxDetail(advanced),

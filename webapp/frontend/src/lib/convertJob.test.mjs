@@ -51,5 +51,19 @@ const prog = read(join(src, 'components/Convert/ConvertProgress.jsx'));
 assert(/fraction != null && \(/.test(prog) && /animate-pulse/.test(prog), 'a percentage only when measured, else activity');
 assert(/onCancel/.test(prog) && /convert\.cancelling/.test(prog), 'cancel, and "cancelling" until stopped');
 
+// 4. Hand-off to Print by the server (P8): by id, under the document's name, never a blob.
+const app = read(join(src, 'App.jsx'));
+assert(/loadFromId\(result\.file_id, result\.name\)/.test(app), 'Print loads the converted file by its id and name');
+assert(!/new File\(\[blob\]/.test(app.slice(app.indexOf('sendConvertedToPrint'), app.indexOf('sendConvertedToPrint') + 800)),
+  'no re-upload of a blob');
+const toPrint = page.slice(page.indexOf('if (toPrint)'), page.indexOf('} else {', page.indexOf('if (toPrint)')));
+assert(/onSendToPrint\?\.\(final\.result\)/.test(toPrint) && !/fetchConvertJobFile/.test(toPrint), 'to Print: no download');
+assert(!/postPrint|requestPrint/.test(page), 'converting never starts a print');
+assert(/data-testid="preview-converted"/.test(read(join(src, 'components/Viewer/PaperPreview.jsx'))), 'the conversion said beside the name');
+assert(/details-file-converted/.test(read(join(src, 'components/Sidebar/TechnicalDetails.jsx'))), 'its provenance in the technical details');
+for (const k of ['converted_badge', 'details_file_converted', 'details_file_converted_value']) {
+  assert(fr.print[k] && en.print[k], `print.${k}: fr and en`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

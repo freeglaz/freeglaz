@@ -22,7 +22,8 @@ const SAME = new Set(['print.advanced_max_detail', 'print.gloss_enhancer_label',
   'print.advanced_position_x', 'print.advanced_position_y', 'print.advanced_orientation',
   'print.advanced_orientation_auto', 'print.advanced_dry_time_normal', 'print.sidebar_app_title',
   'print.paper_card_gloss_enhancer', 'print.paper_card_max_detail', 'print.icc_tooltip_mismatch_reason',
-  'print.details_qualification', 'queue.modal_remove_unnamed', 'preview_msg.unknown_other']);
+  'print.details_qualification', 'print.details_file_converted', 'queue.modal_remove_unnamed',
+  'preview_msg.unknown_other']);
 for (const ns of ['print', 'queue', 'preview_msg']) {
   const a = Object.keys(fr[ns]).sort().join(), b = Object.keys(en[ns]).sort().join();
   assert(a === b, `${ns}: same keys in fr and en`);

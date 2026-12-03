@@ -270,6 +270,39 @@ export async function postConvert(body) {
   return { blob, filename: m ? m[1] : `converted_${body.gamut_intent || 'relative'}.tif` };
 }
 
+// The same conversion as a job (note 198, P7): start, follow, cancel, fetch the file.
+// GET /api/convert/jobs/{id} gives { status, steps, step, fraction, elapsed_s, error, result };
+// `fraction` is set only while collink fills the link table (the one measured step).
+function _convertBody(body) {
+  return {
+    file_id: body.file_id, gamut_intent: body.gamut_intent, tau: body.tau,
+    quality: body.quality, gloss_enhancer: body.gloss_enhancer,
+    image_aware: body.image_aware, dest_viewcond: body.dest_viewcond,
+  };
+}
+export const startConvertJob = (body) =>
+  USE_MOCKS ? mocks.startConvertJob(body)
+            : http('/api/convert/jobs', { method: 'POST', body: JSON.stringify(_convertBody(body)) });
+export const getConvertJob = (jobId) =>
+  USE_MOCKS ? mocks.getConvertJob(jobId)
+            : http(`/api/convert/jobs/${encodeURIComponent(jobId)}`);
+export const cancelConvertJob = (jobId) =>
+  USE_MOCKS ? mocks.cancelConvertJob(jobId)
+            : http(`/api/convert/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+/** The converted TIFF of a finished job, as { blob, filename } (to save it on disk). */
+export async function fetchConvertJobFile(jobId) {
+  if (USE_MOCKS) return mocks.fetchConvertJobFile(jobId);
+  const r = await fetch(BASE + `/api/convert/jobs/${encodeURIComponent(jobId)}/file`);
+  if (!r.ok) {
+    const err = new Error(`HTTP ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
+  const cd = r.headers.get('Content-Disposition') || '';
+  const m = /filename="?([^";]+)"?/.exec(cd);
+  return { blob: await r.blob(), filename: m ? m[1] : 'converted.tif' };
+}
+
 // ─── Known printers (IP configuration) ──────────────────────────────────────
 // Config (not a machine operation) → no Z9 auth. In mocks: inline stubs.
 

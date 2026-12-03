@@ -15,6 +15,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """FastAPI backend for the freeglaz Print webapp."""
+import asyncio
 import logging
 import logging.handlers
 import os
@@ -261,6 +262,10 @@ async def lifespan(app: FastAPI):
     # We cancel the running jobs BEFORE cleaning up files: the real worker
     # (5b) reads the sources at send time, so the order matters.
     await app.state.job_store.cancel_all()
+    # Conversions too: their tools are stopped (process groups) and their partial files
+    # removed before the uploads they read and write are cleaned up.
+    from webapp.backend.services import convert_jobs
+    await asyncio.to_thread(convert_jobs.store().cancel_all)
     file_storage.cleanup_all()
     work_storage.cleanup_jobs()
     work_storage.restore(getattr(app.state, "work_storage_previous", None))

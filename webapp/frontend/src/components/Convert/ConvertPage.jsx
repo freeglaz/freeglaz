@@ -2,8 +2,11 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UploadCloud, FileImage, ArrowRight, Loader2, AlertTriangle, Printer } from 'lucide-react';
 import { useFileLoader } from '../../hooks/useFileLoader.js';
-import { getConvertSourceInfo, postConvert, getFilePreviewUrl } from '../../api/client.js';
+import { getConvertSourceInfo, fetchConvertJobFile, getFilePreviewUrl } from '../../api/client.js';
 import { saveFile } from '../../lib/fileIO.js';
+import { useConvertJob } from '../../hooks/useConvertJob.js';
+import { isRunning, convertErrorText } from '../../lib/convertJob.js';
+import ConvertProgress from './ConvertProgress.jsx';
 import Field from '../ui/Field.jsx';
 import Label from '../ui/Label.jsx';
 import Segmented from '../ui/Segmented.jsx';
@@ -40,7 +43,9 @@ const GAMUT_COMMAND = {
 const FREEGLAZ_CUSTOM = new Set(['luminance_priority', 'relative_bpc']);
 
 export default function ConvertPage({ paper, offline, onSendToPrint }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  // The conversion runs as a job: its steps, progress where measured, cancellation.
+  const { job, start: startJob, cancel: cancelJob, reset: resetJob } = useConvertJob();
   const { file, error: loadError, loading, load, loadDropped } = useFileLoader();
 
   const [dragging, setDragging] = useState(false);
@@ -113,37 +118,42 @@ export default function ConvertPage({ paper, offline, onSendToPrint }) {
     e.target.value = '';
   };
 
-  // toPrint=false → download the device TIFF; toPrint=true → hand it off to the
-  // Print tab (App uploads it + navigates; device passthrough, no auto-print).
+  // toPrint=false → save the device TIFF; toPrint=true → hand it off to the Print tab
+  // (device passthrough, no auto-print). Either way the conversion is a job: its steps
+  // and progress are shown, and it can be cancelled.
   const runConvert = useCallback(async (toPrint = false) => {
     if (!fileId) return;
     setConverting(true);
     setConvertError(null);
     setDone(null);
     try {
-      const { blob, filename } = await postConvert({
+      const final = await startJob({
         file_id: fileId, gamut_intent: gamutIntent, tau, quality, gloss_enhancer: ge,
         image_aware: imageAware, dest_viewcond: destViewcond,
       });
-      if (toPrint) {
-        await onSendToPrint?.(blob, filename);
-      } else {
-        // saveFile, never a blob link: in the desktop window a blob download
-        // freezes the webview (#22) — there it opens the native SAVE dialog.
-        const saved = await saveFile(filename, await blob.arrayBuffer(), 'image/tiff');
-        if (saved) setDone(filename);
+      if (final.status === 'error') {
+        setConvertError(convertErrorText(t, (k) => i18n.exists(k), final.error));
+      } else if (final.status === 'done') {
+        const { blob, filename } = await fetchConvertJobFile(final.job_id);
+        if (toPrint) {
+          await onSendToPrint?.(blob, filename);
+        } else {
+          // saveFile, never a blob link: in the desktop window a blob download
+          // freezes the webview (#22) — there it opens the native SAVE dialog.
+          const saved = await saveFile(filename, await blob.arrayBuffer(), 'image/tiff');
+          if (saved) setDone(filename);
+        }
       }
+      // cancelled: nothing to say, the file and the settings stay
     } catch (e) {
-      const d = e.detail;
-      setConvertError(
-        d?.code === 'unsupported_lut' ? t('convert.error_unsupported_lut')
-          : (d && typeof d === 'object' && d.message) ? d.message
-            : (e.message || t('convert.error_generic')),
-      );
+      // refused before starting (intent, file, profile, tables): its code, translated
+      setConvertError(convertErrorText(t, (k) => i18n.exists(k), e.detail));
     } finally {
       setConverting(false);
+      resetJob();
     }
-  }, [fileId, gamutIntent, tau, quality, ge, imageAware, destViewcond, onSendToPrint, t]);
+  }, [fileId, gamutIntent, tau, quality, ge, imageAware, destViewcond, onSendToPrint, t, i18n,
+    startJob, resetJob]);
 
   const noPaper = !paper;
   const noSourceProfile = sourceInfo && sourceInfo.has_profile === false;
@@ -372,6 +382,9 @@ export default function ConvertPage({ paper, offline, onSendToPrint }) {
             (no primary/secondary hierarchy). Save to disk, or hand off to the
             Print tab (device passthrough). */}
         <div className="px-5 pt-3.5 pb-4 border-t border-border-soft">
+          {isRunning(job) ? (
+            <ConvertProgress job={job} onCancel={cancelJob}/>
+          ) : (
           <div className="flex gap-3">
             <button
               type="button"
@@ -381,7 +394,6 @@ export default function ConvertPage({ paper, offline, onSendToPrint }) {
                 ${canConvert
                   ? 'bg-accent hover:bg-accent-press text-on-accent shadow-sm cursor-pointer'
                   : 'bg-sunken-deep text-text-faint cursor-not-allowed'}`}>
-              {converting && <Loader2 size={15} className="animate-spin" aria-hidden="true"/>}
               {t('convert.run_button')}
             </button>
             <button
@@ -397,6 +409,7 @@ export default function ConvertPage({ paper, offline, onSendToPrint }) {
               {t('convert.run_and_print_button')}
             </button>
           </div>
+          )}
           {offline && !noPaper && (
             <p className="text-xs2 text-text-muted mt-2">{t('convert.offline_hint')}</p>
           )}

@@ -426,3 +426,31 @@ if (typeof window !== 'undefined') {
     cancelJob:   () => { _currentJob = null;   pushStatus(); },
   };
 }
+
+// Conversion job (demo): the steps one after the other, nothing measured.
+const _convertJobs = new Map();
+export async function startConvertJob(body) {
+  const id = `mock-${Date.now()}`;
+  const steps = ['profiles', ...(body.image_aware ? ['image_gamut'] : []), 'link_prepare', 'link_table', 'apply'];
+  _convertJobs.set(id, { id, body, steps, t0: Date.now(), cancelled: false });
+  return getConvertJob(id);
+}
+export async function getConvertJob(id) {
+  const j = _convertJobs.get(id);
+  if (!j) throw new Error('unknown job');
+  const elapsed = (Date.now() - j.t0) / 1000;
+  const i = Math.floor(elapsed / 0.6);
+  const status = j.cancelled ? 'cancelled' : (i >= j.steps.length ? 'done' : 'running');
+  return { job_id: id, status, steps: j.steps, step: j.steps[Math.min(i, j.steps.length - 1)],
+    fraction: null, elapsed_s: elapsed, error: null,
+    result: status === 'done' ? { download_name: 'converted_relative.tif' } : null };
+}
+export async function cancelConvertJob(id) {
+  const j = _convertJobs.get(id);
+  if (j) j.cancelled = true;
+  return getConvertJob(id);
+}
+export async function fetchConvertJobFile(id) {
+  const j = _convertJobs.get(id);
+  return postConvert(j.body);
+}

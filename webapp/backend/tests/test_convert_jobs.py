@@ -554,3 +554,81 @@ def test_paper_change_after_conversion_gets_the_icc_warning(monkeypatch, tmp_pat
             app.dependency_overrides.clear()
         assert d["icc_match"] == match and d["can_print"] is True
         assert [m["code"] for m in d["messages"] if m["level"] == "warning"] == warnings
+
+
+# --------------------------------------------------------------------------- Gloss Enhancer
+
+def _ge_client(monkeypatch, tmp_path, capable, residents):
+    """A client whose paper is Gloss Enhancer-capable or not, with one resident per GE
+    state; every profile read is recorded."""
+    from types import SimpleNamespace
+    c, fid, app = _client(monkeypatch, tmp_path)
+    z9 = app.dependency_overrides[__import__("webapp.backend.routes.status",
+                                             fromlist=["get_z9"]).get_z9]()
+    reads = []
+
+    def get_profile(medium_id=None, gloss_enhancer="FULLPAGE", color_space="PRINTER_RGB", **_):
+        reads.append((gloss_enhancer, color_space))
+        return {"outcome": "OK", "icc_bytes": residents[gloss_enhancer]}
+    z9.soap = SimpleNamespace(get_profile=get_profile)
+    z9.paper.capabilities = lambda _ref: {"supports_gloss_enhancer": capable}
+    app.state.capabilities_cache = {}
+    app.state.paper_icc_cache = {}
+    app.state.printmodes_cache = {}
+    return c, fid, app, reads
+
+
+def test_conversion_gloss_enhancer_follows_the_paper(fake_argyll, monkeypatch):
+    """The resident targeted is the one of the GE state asked for, on a capable paper; on a
+    paper without the Gloss Enhancer, GE ON is refused (print sends OFF there), never
+    converted toward another slot. The provenance records the state converted for."""
+    from webapp.backend.tests.test_pcl3gui_webapp import _srgb_icc
+    residents = {"FULLPAGE": ECI, "OFF": ECI}
+    c, fid, app, reads = _ge_client(monkeypatch, fake_argyll / "capable", True, residents)
+    try:
+        s = _poll(c, c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "FULLPAGE"})
+                  .json()["job_id"])
+        assert s["status"] == "done", s
+        assert s["result"]["provenance"]["gloss_enhancer"] == "FULLPAGE"
+        assert reads == [("FULLPAGE", "PRINTER_RGB")]
+    finally:
+        app.dependency_overrides.clear()
+    c, fid, app, reads = _ge_client(monkeypatch, fake_argyll / "matte", False, residents)
+    try:
+        dirs = _storage_dirs(fake_argyll / "matte")
+        s = _poll(c, c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "FULLPAGE"})
+                  .json()["job_id"])
+        assert s["status"] == "error" and s["error"]["code"] == "gloss_not_supported", s
+        assert reads == []                    # refused before any profile read or Argyll call
+        assert _storage_dirs(fake_argyll / "matte") == dirs        # and nothing left behind
+        s = _poll(c, c.post("/api/convert/jobs", json={"file_id": fid, "gloss_enhancer": "OFF"})
+                  .json()["job_id"])
+        assert s["status"] == "done" and s["result"]["provenance"]["gloss_enhancer"] == "OFF"
+        assert reads == [("OFF", "PRINTER_RGB")]
+    finally:
+        app.dependency_overrides.clear()
+    assert _srgb_icc()                         # the other resident of the next test exists
+
+
+@pytest.mark.parametrize("pdl", ["PDF", "PCL3GUI"])
+def test_print_compares_with_the_resident_of_its_gloss_enhancer(monkeypatch, tmp_path, pdl):
+    """Distinct GE ON and GE OFF residents: a file converted for one matches when printed
+    with the same Gloss Enhancer and gets the one profile warning with the other, on both
+    print paths. The comparison is the colour tables', never the names alone."""
+    from webapp.backend.services import file_storage
+    from webapp.backend.tests.test_pcl3gui_webapp import _srgb_icc
+    residents = {"FULLPAGE": ECI, "OFF": _srgb_icc()}
+    c, fid, app, reads = _ge_client(monkeypatch, tmp_path, True, residents)
+    write_tiff(file_storage.get_source(fid), golden_image16(), ppi=300, iccprofile=ECI)
+    try:
+        out = {}
+        for ge in ("FULLPAGE", "OFF"):
+            app.state.paper_icc_cache = {}
+            out[ge] = c.post("/api/print/preview", json={
+                "file_id": fid, "params": {"pdl": pdl, "gloss_enhancer": ge}}).json()
+    finally:
+        app.dependency_overrides.clear()
+    assert out["FULLPAGE"]["icc_match"] == "match" and out["OFF"]["icc_match"] == "mismatch"
+    assert [m["code"] for m in out["FULLPAGE"]["messages"] if m["level"] == "warning"] == []
+    assert [m["code"] for m in out["OFF"]["messages"] if m["level"] == "warning"] == ["icc_mismatch"]
+    assert ("FULLPAGE", "PRINTER_RGB") in reads and ("OFF", "PRINTER_RGB") in reads

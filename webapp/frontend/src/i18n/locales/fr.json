@@ -63,9 +63,7 @@
     "quality_h": "Haute",
     "quality_u": "Ultra",
     "ge_label": "Gloss Enhancer",
-    "ge_help": "Quelle caractérisation résidente du papier chargé sert de destination : GE ON (Gloss Enhancer appliqué) ou GE OFF. Les deux n'ont pas la même colorimétrie — choisissez celle correspondant à la façon dont vous imprimerez réellement.",
-    "ge_off": "GE OFF",
-    "ge_on": "GE ON",
+    "ge_help": "Le Gloss Enhancer choisit aussi le profil du papier : la conversion vise celui du réglage avec lequel vous imprimerez (« Sur l'image » ou « Désactivé »). Convertir et envoyer à l'impression reprend ce réglage dans Imprimer.",
     "image_aware_label": "Gamut image-aware",
     "image_aware_help": "Indépendant de l'intention. Off : mapping sur le gamut complet du profil source (défaut). On : mapping sur le seul gamut réellement occupé par l'image (extrait via tiffgamut) — ne comprime que ce qui déborde vraiment du gamut du papier et laisse tranquilles les couleurs déjà imprimables. Utile quand le perceptuel décale sinon toute l'image.",
     "viewcond_label": "Conditions de visualisation (destination)",
@@ -108,7 +106,8 @@
     "error_cctiff_failed": "L'application à l'image a échoué. Le détail est dans le journal.",
     "error_abstract_failed": "La construction du profil abstrait a échoué. Le détail est dans le journal.",
     "error_disk_insufficient": "Espace disque insuffisant pour écrire le fichier converti.",
-    "error_internal": "Échec de la conversion. Le détail est dans le journal."
+    "error_internal": "Échec de la conversion. Le détail est dans le journal.",
+    "error_gloss_not_supported": "Ce papier ne supporte pas le Gloss Enhancer : la conversion ne peut viser que son profil sans Gloss Enhancer (« Désactivé »)."
   },
   "status_bar": {
     "ready": "Prêt",
@@ -425,7 +424,10 @@
     "details_file_converted_ia": "d'après le gamut de l'image",
     "extra_passes_not_sent_pdf": "Passes supplémentaires : propres à la voie PCL3GUI, non transmises en PDF (réglage conservé).",
     "quality_kept_not_declared": "Qualité non déclarée par l'imprimante pour ce papier sur cette voie : réglage conservé, l'imprimante peut appliquer un autre mode.",
-    "quality_kept_modes_not_read": "Modes de l'imprimante non lus : qualité conservée, résultat non vérifié."
+    "quality_kept_modes_not_read": "Modes de l'imprimante non lus : qualité conservée, résultat non vérifié.",
+    "gloss_as_conversion": "Comme pour la conversion de ce fichier.",
+    "gloss_conversion_differs": "Ce fichier a été converti pour le Gloss Enhancer « {{conversion}} », pas pour ce réglage.",
+    "gloss_take_conversion": "Reprendre le réglage de la conversion"
   },
   "papers": {
     "section_favorites": "Favoris",

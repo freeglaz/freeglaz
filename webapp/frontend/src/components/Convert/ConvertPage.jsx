@@ -14,6 +14,7 @@ import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
 import Slider from '../ui/Slider.jsx';
 import Badge from '../ui/Badge.jsx';
+import { glossCapable, convertGlossDefault } from '../../lib/glossPolicy.js';
 
 /**
  * "Convert" tab — SOCLE (JALON 1).
@@ -42,7 +43,7 @@ const GAMUT_COMMAND = {
 // τ-controlled luminance-priority one, and the parameter-less Relative + BPC one.
 const FREEGLAZ_CUSTOM = new Set(['luminance_priority', 'relative_bpc']);
 
-export default function ConvertPage({ paper, offline, onSendToPrint }) {
+export default function ConvertPage({ paper, printGlossChoice = null, offline, onSendToPrint }) {
   const { t, i18n } = useTranslation();
   // The conversion runs as a job: its steps, progress where measured, cancellation.
   const { job, start: startJob, cancel: cancelJob, reset: resetJob } = useConvertJob();
@@ -58,7 +59,14 @@ export default function ConvertPage({ paper, offline, onSendToPrint }) {
   const [gamutIntent, setGamutIntent] = useState('relative');
   const [tau, setTau] = useState(1.0);                   // luminance_priority only: 0.5 → 2.0
   const [quality, setQuality] = useState('h');          // l | m | h | u
-  const [ge, setGe] = useState('OFF');                   // FULLPAGE | OFF (resident selection)
+  // Gloss Enhancer = which resident of the paper the conversion targets (FULLPAGE | OFF).
+  // It starts from the setting the user would print with (the Print tab's explicit choice,
+  // or the paper's default), by the rules Print follows (lib/glossPolicy.js); a choice made
+  // here is this conversion's own, recorded in the file's provenance and taken up by Print
+  // on "Convert and send to print". A paper without the Gloss Enhancer: OFF, disabled.
+  const [geChoice, setGeChoice] = useState(null);
+  const geSupported = glossCapable(paper);
+  const ge = geSupported ? (geChoice ?? convertGlossDefault(paper, printGlossChoice)) : 'OFF';
   const [imageAware, setImageAware] = useState(false);   // image-aware axis (native -G intents only)
   const [destViewcond, setDestViewcond] = useState('default');  // collink -d preset (native -G only)
 
@@ -329,14 +337,17 @@ export default function ConvertPage({ paper, offline, onSendToPrint }) {
                   value={quality}
                   onChange={setQuality}/>
               </Field>
-              <Field label={t('convert.ge_label')} help={t('convert.ge_help')}>
+              {/* The same labels as the Print setting: the user picks the one they print with. */}
+              <Field label={t('convert.ge_label')}
+                     help={geSupported ? t('convert.ge_help') : t('print.gloss_enhancer_help_unsupported')}>
                 <Segmented
                   options={[
-                    { value: 'OFF', label: t('convert.ge_off') },
-                    { value: 'FULLPAGE', label: t('convert.ge_on') },
+                    { value: 'FULLPAGE', label: t('print.gloss_enhancer_option_image') },
+                    { value: 'OFF', label: t('print.gloss_enhancer_option_off') },
                   ]}
                   value={ge}
-                  onChange={setGe}/>
+                  onChange={setGeChoice}
+                  disabled={!geSupported}/>
               </Field>
 
               {/* 4. Image-aware + dest viewing conditions — native -G strategies

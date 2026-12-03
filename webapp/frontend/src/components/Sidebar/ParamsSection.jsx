@@ -11,12 +11,16 @@ import { copiesEstimate } from '../../lib/copies.js';
  *
  * `glossSupported`: if false (paper that does not support GE — typically
  * matte paper), the Gloss toggle is grayed out independently of the global
- * `disabled` state. The state value is not forced to 'off' — the backend
- * ignores the GE param for these papers anyway.
+ * `disabled` state; the value shown and sent is then 'off' (lib/glossPolicy.js).
+ *
+ * `gloss`: the Gloss Enhancer state of lib/glossPolicy.js. For a file freeglaz converted
+ * for this paper, one discreet sentence by the control says that the setting is the
+ * conversion's, or that an explicit choice differs from it, with a button to take the
+ * conversion's setting (`onTakeConversionGloss`). Nothing is changed for the user.
  */
 export default function ParamsSection({
   value, onChange, disabled = false, glossSupported = true, qualityOptions = null,
-  copiesInfo = null,
+  copiesInfo = null, gloss = null, onTakeConversionGloss = null,
 }) {
   const { t, i18n } = useTranslation();
   const estimate = copiesEstimate(copiesInfo, value?.copies, i18n.language);
@@ -39,6 +43,22 @@ export default function ParamsSection({
           value={value.gloss}
           onChange={(v) => upd({ gloss: v })}
           disabled={disabled || !glossSupported}/>
+        {glossSupported && gloss?.conversion && (
+          <div className="text-xs text-text-faint pt-1" data-testid="gloss-note"
+               data-kind={gloss.conflict ? 'conflict' : 'conversion'}>
+            {gloss.conflict
+              ? t('print.gloss_conversion_differs', {
+                conversion: t(`print.gloss_enhancer_option_${gloss.conversion}`) })
+              : t('print.gloss_as_conversion')}
+            {gloss.conflict && onTakeConversionGloss && (
+              <button type="button" onClick={onTakeConversionGloss} disabled={disabled}
+                      data-testid="gloss-take-conversion"
+                      className="block mt-1 underline underline-offset-2 text-text-muted hover:text-text-strong">
+                {t('print.gloss_take_conversion')}
+              </button>
+            )}
+          </div>
+        )}
       </Field>
       <Field label={t('print.quality_label')} dim={disabled}>
         {/* qualityOptions: the PCL3GUI path offers the qualities the paper declares

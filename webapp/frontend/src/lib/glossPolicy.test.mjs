@@ -1,0 +1,97 @@
+/**
+ * One Gloss Enhancer policy for Convert and Print (note 198, §14).
+ *
+ * Run: node webapp/frontend/src/lib/glossPolicy.test.mjs
+ */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import {
+  GLOSS_DEFAULT, glossCapable, conversionGloss, glossState, convertGlossDefault, mergeParams,
+} from './glossPolicy.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const src = join(here, '..');
+const read = (p) => readFileSync(join(src, p), 'utf-8');
+let pass = 0, fail = 0;
+function assert(cond, msg) { if (cond) { pass++; console.log(`  ✓ ${msg}`); } else { fail++; console.error(`  ✗ ${msg}`); } }
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const glossy = { mediaid: 'A1', gloss_enhancer_supported: true };
+const matte = { mediaid: 'B2', gloss_enhancer_supported: false };
+const unknown = { mediaid: 'C3' };
+const conv = (ge, paper = 'A1') => ({ kind: 'icc_conversion', gloss_enhancer: ge, paper: { id: paper, name: 'x' } });
+
+// 1. Capability and the default, as before the fix on Print.
+assert(GLOSS_DEFAULT === 'image', 'default on a capable paper: On the image (unchanged)');
+assert(glossCapable(glossy) && !glossCapable(matte) && !glossCapable(unknown) && !glossCapable(null),
+  'capable only when the printer says so (unknown = not offered)');
+assert(eq(glossState({ paper: glossy }), { value: 'image', source: 'default', conversion: null, conflict: false }),
+  'capable paper, no choice, no conversion: on');
+assert(glossState({ paper: null }).value === 'image', 'status not read yet: as before');
+assert(glossState({ paper: matte }).value === 'off' && glossState({ paper: matte }).source === 'unsupported',
+  'paper without the Gloss Enhancer: off');
+assert(glossState({ paper: unknown, choice: 'image' }).value === 'off', 'unknown capability: off whatever the choice');
+
+// 2. The file's conversion, read from its provenance (never from a profile name).
+assert(conversionGloss(conv('OFF'), glossy) === 'off' && conversionGloss(conv('FULLPAGE'), glossy) === 'image',
+  'the conversion setting, from the provenance');
+assert(conversionGloss(conv('OFF', 'ZZ'), glossy) === null, 'converted for another paper: not applied');
+assert(conversionGloss({ kind: 'other', gloss_enhancer: 'OFF', paper: { id: 'A1' } }, glossy) === null
+  && conversionGloss(null, glossy) === null && conversionGloss(conv('OFF'), null) === null,
+  'no conversion, or no paper: nothing');
+assert(eq(glossState({ paper: glossy, provenance: conv('OFF') }),
+  { value: 'off', source: 'conversion', conversion: 'off', conflict: false }),
+  'converted GE OFF, no explicit choice: Print takes OFF');
+assert(glossState({ paper: glossy, provenance: conv('OFF', 'ZZ') }).value === 'image',
+  'converted for another paper: the paper default (the ICC comparison says the rest)');
+assert(eq(glossState({ paper: matte, provenance: conv('OFF', 'B2') }),
+  { value: 'off', source: 'unsupported', conversion: 'off', conflict: false }), 'matte paper: off, no conflict');
+
+// 3. An explicit choice is kept; a difference with the conversion is a conflict, said.
+assert(eq(glossState({ paper: glossy, choice: 'off', provenance: conv('FULLPAGE') }),
+  { value: 'off', source: 'choice', conversion: 'image', conflict: true }), 'explicit OFF, converted ON: kept, conflict');
+assert(glossState({ paper: glossy, choice: 'image', provenance: conv('FULLPAGE') }).conflict === false,
+  'explicit choice equal to the conversion: no conflict');
+assert(glossState({ paper: glossy, choice: 'off' }).conflict === false, 'no conversion: no conflict');
+
+// 4. Convert starts from the setting the user would print with.
+assert(convertGlossDefault(glossy) === 'FULLPAGE', 'Convert, capable paper: GE ON (as Print)');
+assert(convertGlossDefault(glossy, 'off') === 'OFF', 'Convert after an explicit Print OFF: OFF');
+assert(convertGlossDefault(matte) === 'OFF' && convertGlossDefault(unknown, 'image') === 'OFF'
+  && convertGlossDefault(null) === 'OFF', 'Convert, paper without the Gloss Enhancer or unknown: OFF');
+
+// 5. Settings changes: only a different Gloss Enhancer value becomes a choice.
+assert(eq(mergeParams({ gloss: null, quality: 'HIGH' }, { gloss: 'image', quality: 'FAST' }, 'image'),
+  { gloss: null, quality: 'FAST' }), 'changing the quality makes no Gloss Enhancer choice');
+assert(mergeParams({ gloss: null }, { gloss: 'off' }, 'image').gloss === 'off', 'clicking Off: an explicit choice');
+assert(mergeParams({ gloss: 'off' }, { gloss: 'off', copies: 2 }, 'off').gloss === 'off', 'the choice stays');
+
+// 6. Wiring: one policy in both tabs, the shown value is the one sent.
+{
+  const app = read('App.jsx');
+  assert(/DEFAULT_PARAMS = \{ gloss: null,/.test(app), 'no Gloss Enhancer choice at start');
+  assert(/glossState\(\{\s*paper: status\?\.paper, choice: params\.gloss, provenance: file\?\.info\?\.provenance/.test(app),
+    'Print: the paper, the choice and the loaded file\'s provenance');
+  assert((app.match(/toBackendParams\(paramsEff,/g) || []).length === 2 && !/toBackendParams\(params, advancedEff/.test(app),
+    'the preview and the print send the value shown');
+  assert(!/setParams\(\(p\) => \(\{ \.\.\.p, gloss: 'off' \}\)\)/.test(app), 'no value forced into the choice');
+  assert(/printGlossChoice=\{params\.gloss\}/.test(app), 'Convert told the Print choice');
+  const cv = read('components/Convert/ConvertPage.jsx');
+  assert(/geChoice \?\? convertGlossDefault\(paper, printGlossChoice\)/.test(cv) && /disabled=\{!geSupported\}/.test(cv),
+    'Convert: same default, disabled without the Gloss Enhancer');
+  assert(/print\.gloss_enhancer_option_image/.test(cv) && !/convert\.ge_on/.test(cv), 'Convert: the Print labels');
+  assert(/gloss_enhancer: ge,/.test(cv), 'Convert sends the value shown');
+  const ps = read('components/Sidebar/ParamsSection.jsx');
+  assert(/data-testid="gloss-note"/.test(ps) && /data-testid="gloss-take-conversion"/.test(ps), 'Print: the note and the way out');
+  const fr = JSON.parse(read('i18n/locales/fr.json'));
+  const en = JSON.parse(read('i18n/locales/en.json'));
+  for (const k of ['gloss_as_conversion', 'gloss_conversion_differs', 'gloss_take_conversion']) {
+    assert(k in fr.print && k in en.print, `print.${k} in fr and en`);
+  }
+  assert('error_gloss_not_supported' in fr.convert && 'error_gloss_not_supported' in en.convert, 'convert error code translated');
+  assert(!('ge_on' in fr.convert) && !('ge_off' in en.convert), 'the old Convert labels are gone');
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

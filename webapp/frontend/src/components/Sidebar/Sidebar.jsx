@@ -24,7 +24,7 @@ import PrintButton from './PrintButton.jsx';
  */
 export default function Sidebar({
   state, paper, file,
-  params, onParamsChange,
+  params, onParamsChange, gloss = null, onTakeConversionGloss = null,
   advanced, onAdvancedChange,
   autoX = 0, autoY = 0,
   onPositionReset, centerDisabled = false, onRotate90, xLocked = false,
@@ -85,6 +85,8 @@ export default function Sidebar({
           onChange={onParamsChange}
           disabled={dimAll}
           glossSupported={paper?.gloss_enhancer_supported === true}
+          gloss={gloss}
+          onTakeConversionGloss={onTakeConversionGloss}
           qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}
           copiesInfo={file?.preview?.copies ?? null}/>
 

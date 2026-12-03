@@ -32,8 +32,11 @@ import { rollCenterX, isCenteredX, horizontalLocked } from './lib/placement.js';
 import { backendQuantization, DEFAULT_QUANTIZATION } from './lib/quantization.js';
 import { backendMaxDetail, backendExtraPasses } from './lib/pcl3guiParams.js';
 import { nextOrientation } from './lib/orientation.js';
+import { glossState, mergeParams } from './lib/glossPolicy.js';
 
-const DEFAULT_PARAMS = { gloss: 'image', quality: 'HIGH', copies: 1 };
+// `gloss`: the user's explicit Gloss Enhancer choice, null until they make one; the value
+// shown and sent follows the paper and the file's conversion (lib/glossPolicy.js).
+const DEFAULT_PARAMS = { gloss: null, quality: 'HIGH', copies: 1 };
 // `positionX` / `positionY` are **absolute positions in mm from the
 // top-left corner of the sheet**, consistent with native PJL Z9 and the
 // graphics standards (Affinity, InDesign, Photoshop). `null` = auto-centered
@@ -299,6 +302,17 @@ export default function App() {
     () => (xLocked && advanced.positionX != null ? { ...advanced, positionX: null } : advanced),
     [xLocked, advanced],
   );
+  // Gloss Enhancer shown and sent: the same rules as the Convert tab (lib/glossPolicy.js).
+  // The explicit choice is kept as it is (a paper without the Gloss Enhancer sends OFF
+  // without erasing it); a converted file brings its conversion's setting.
+  const gloss = glossState({
+    paper: status?.paper, choice: params.gloss, provenance: file?.info?.provenance ?? null,
+  });
+  const paramsEff = useMemo(() => ({ ...params, gloss: gloss.value }), [params, gloss.value]);
+  const handleParamsChange = useCallback(
+    (next) => setParams((p) => mergeParams(p, next, gloss.value)), [gloss.value]);
+  // « Use the conversion's setting »: the explicit choice goes, the file's conversion applies.
+  const takeConversionGloss = useCallback(() => setParams((p) => ({ ...p, gloss: null })), []);
   // "Stale geometry": the current preview was computed for an orientation
   // AND/OR a paper DIFFERENT from the current selection. The paper change is
   // not instantaneous (re-fetch), and rotation transposes the footprint on the
@@ -364,24 +378,16 @@ export default function App() {
   useEffect(() => {
     if (!fileId) return;
     const handle = setTimeout(() => {
-      updatePreview(toBackendParams(params, advancedEff, autoX, autoY), fileId);
+      updatePreview(toBackendParams(paramsEff, advancedEff, autoX, autoY), fileId);
     }, 300);
     return () => clearTimeout(handle);
     // paperKey: re-fetch on a paper change (Bug A). Stable string, not the object.
-  }, [fileId, params, advancedEff, autoX, autoY, updatePreview, paperKey]);
+  }, [fileId, paramsEff, advancedEff, autoX, autoY, updatePreview, paperKey]);
 
-  // GE state hygiene (O1): a paper the firmware reports as NOT
-  // gloss-enhancer-capable must not keep a residual gloss='image' inherited
-  // from a previous (capable) paper. The control is also disabled in the UI,
-  // but the state itself is forced back to 'off' so the sent job is coherent.
-  useEffect(() => {
-    // Default-False: a paper not explicitly GE-capable (False OR unknown) must
-    // not keep gloss='image'. Only an explicitly capable paper keeps the choice.
-    if (status?.paper && status.paper.gloss_enhancer_supported !== true
-        && params.gloss !== 'off') {
-      setParams((p) => ({ ...p, gloss: 'off' }));
-    }
-  }, [status?.paper, status?.paper?.gloss_enhancer_supported, params.gloss]);
+  // GE state hygiene (O1): a paper the firmware does not report as gloss-enhancer-
+  // capable (False OR unknown) is sent OFF, the control disabled — now derived in
+  // glossState (above) instead of forced into the state, so the user's choice comes back
+  // with a capable paper.
 
   // Auto-fit orientation — on LOADING a new image. SHEET
   // only (the ROLL is ambiguous → orientation 0, manual only). Also resets
@@ -466,7 +472,7 @@ export default function App() {
     if (!file) return;
     const { job_id } = await postPrint({
       file_id: file.info.id,
-      params: toBackendParams(params, advancedEff, autoX, autoY),
+      params: toBackendParams(paramsEff, advancedEff, autoX, autoY),
     });
     setJobId(job_id);
   }
@@ -629,6 +635,7 @@ export default function App() {
         {(isConvertRoute && showConvertTab) ? (
           <ConvertPage
             paper={status?.paper}
+            printGlossChoice={params.gloss}
             offline={(status?.alerts || []).some((a) => a.code === 'Z9_UNREACHABLE')}
             onSendToPrint={sendConvertedToPrint}/>
         ) : isSettingsRoute ? (
@@ -668,7 +675,8 @@ export default function App() {
               state={state}
               paper={status?.paper}
               file={file}
-              params={params}     onParamsChange={setParams}
+              params={paramsEff}  onParamsChange={handleParamsChange}
+              gloss={gloss}       onTakeConversionGloss={takeConversionGloss}
               advanced={advancedEff} onAdvancedChange={setAdvanced}
               xLocked={xLocked}
               autoX={autoX}       autoY={autoY}

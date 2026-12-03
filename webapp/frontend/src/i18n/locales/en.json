@@ -63,9 +63,7 @@
     "quality_h": "High",
     "quality_u": "Ultra",
     "ge_label": "Gloss Enhancer",
-    "ge_help": "Which resident characterization of the loaded paper is used as the destination: GE ON (Gloss Enhancer applied) or GE OFF. The two do not have the same colour — pick the one matching how you will actually print.",
-    "ge_off": "GE OFF",
-    "ge_on": "GE ON",
+    "ge_help": "The Gloss Enhancer also chooses the paper's profile: the conversion targets the one of the setting you will print with (“On the image” or “Off”). Convert and send to print takes this setting to Print.",
     "image_aware_label": "Image-aware gamut",
     "image_aware_help": "Independent of the intent. Off: map the full source-profile gamut (default). On: map only the gamut the image actually occupies (extracted with tiffgamut) — compresses just what really falls out of the paper's gamut and leaves already-printable colours alone. Useful when the perceptual intent otherwise shifts the whole image.",
     "viewcond_label": "Viewing conditions (destination)",
@@ -108,7 +106,8 @@
     "error_cctiff_failed": "Applying it to the image failed. The details are in the log.",
     "error_abstract_failed": "Building the abstract profile failed. The details are in the log.",
     "error_disk_insufficient": "Not enough disk space to write the converted file.",
-    "error_internal": "The conversion failed. The details are in the log."
+    "error_internal": "The conversion failed. The details are in the log.",
+    "error_gloss_not_supported": "This paper does not support the Gloss Enhancer: the conversion can only target its profile without it (“Off”)."
   },
   "status_bar": {
     "ready": "Ready",
@@ -425,7 +424,10 @@
     "details_file_converted_ia": "from the image's gamut",
     "extra_passes_not_sent_pdf": "Extra passes: a PCL3GUI setting, not sent on the PDF path (kept).",
     "quality_kept_not_declared": "Quality not declared by the printer for this paper on this path: kept, the printer may apply another mode.",
-    "quality_kept_modes_not_read": "The printer's modes were not read: quality kept, result not verified."
+    "quality_kept_modes_not_read": "The printer's modes were not read: quality kept, result not verified.",
+    "gloss_as_conversion": "As for this file's conversion.",
+    "gloss_conversion_differs": "This file was converted for the Gloss Enhancer “{{conversion}}”, not for this setting.",
+    "gloss_take_conversion": "Use the conversion's setting"
   },
   "papers": {
     "section_favorites": "Favorites",

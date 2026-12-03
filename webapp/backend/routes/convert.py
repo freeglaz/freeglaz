@@ -115,6 +115,12 @@ def _resolve_destination(body: "ConvertBody", request: Request, z9):
         raise ConvertFailure("z9_unreachable", f"Z9 unreachable: {e}", status=502) from e
     if loaded is None:
         raise ConvertFailure("no_paper", "No paper loaded in the Z9", status=409)
+    if body.gloss_enhancer == "FULLPAGE" and loaded.gloss_enhancer_supported is not True:
+        # The print rule (resolve_gloss_capability, default-False): a paper not reported
+        # Gloss Enhancer-capable prints with it OFF, so its OFF resident is the only target
+        # a print can match. Refused rather than converted toward another slot.
+        raise ConvertFailure("gloss_not_supported",
+                             "This paper does not support the Gloss Enhancer", status=409)
     try:
         dest_icc = fetch_resident_icc(z9, loaded.id, body.gloss_enhancer)
     except Z9Error as e:

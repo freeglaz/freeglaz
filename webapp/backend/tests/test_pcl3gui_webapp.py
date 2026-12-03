@@ -26,7 +26,7 @@ def _srgb_icc() -> bytes:
     return ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
 
 
-def _fake_z9(model="HP DesignJet Z9+ 44in", send=None, modes=None):
+def _fake_z9(model="HP DesignJet Z9+ 44in", send=None, modes=None, ge_capable=True):
     dashboard = {
         "identification": {"ModelName": model, "SerialNumber": "S", "FwReleaseName": "F"},
         "ink_levels": {}, "ink_warnings": [], "global_status": "Ready",
@@ -47,7 +47,9 @@ def _fake_z9(model="HP DesignJet Z9+ 44in", send=None, modes=None):
             return {"id": "P", "name": "FakePaper", "category_id": "PHOTO", "is_factory": False}
 
         def capabilities(self, _):
-            return None
+            # a glossy paper: these jobs print with the Gloss Enhancer on (the default), which
+            # is sent only to a paper the printer confirms capable (note 198 §14)
+            return {"supports_gloss_enhancer": True} if ge_capable else None
 
         def supported_printmodes(self, _):
             if modes is None:

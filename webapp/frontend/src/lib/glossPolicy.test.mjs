@@ -96,5 +96,22 @@ assert(mergeParams({ gloss: 'off' }, { gloss: 'off', copies: 2 }, 'off').gloss =
     && /« \{\{ge\}\} »/.test(fr.print.details_file_converted_value), 'the conversion line uses the setting\'s words');
 }
 
+// 7. A print refused because the Gloss Enhancer is not confirmed (§14): translated like the
+//    preview's messages, the file and the settings kept; never a "sent" toast.
+{
+  const hook = read('hooks/usePrintJob.js');
+  const app = read('App.jsx');
+  assert(/setErrorCode\(ev\.data\?\.message_code \|\| null\)/.test(hook), 'the hook keeps the refusal code');
+  assert(/messageText\(t, \(k\) => i18n\.exists\(k\), \{ code: jobErrorCode, level: 'error', text: jobError \}/.test(app),
+    'App translates it with the preview messages');
+  const fr = JSON.parse(read('i18n/locales/fr.json')).preview_msg;
+  const en = JSON.parse(read('i18n/locales/en.json')).preview_msg;
+  assert(/n'a pas été envoyée/.test(fr.gloss_unverified) && /n'a pas répondu/.test(fr.gloss_unverified)
+    && /not sent/.test(en.gloss_unverified), 'unverified: not sent, the printer did not answer');
+  assert(/ne supporte pas/.test(fr.gloss_unsupported) && /« Désactivé »/.test(fr.gloss_unsupported)
+    && /does not support/.test(en.gloss_unsupported), 'unsupported: said, with the way to print without it');
+  assert(!/ne supporte pas/.test(fr.gloss_unverified), 'a failed read is not called an incompatibility');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

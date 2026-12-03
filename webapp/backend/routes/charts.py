@@ -1348,6 +1348,15 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
     # path. The chart TIFF still carries its generation-time tag (descriptive
     # only); build_pdfx4 uses this fresh override in priority. Block franc if the
     # resident cannot be read — never fall back to a possibly-stale tag.
+    # The Gloss Enhancer the chart is characterised with, resolved before its resident is
+    # read and never changed afterwards: GE ON only on a paper the printer confirms capable,
+    # otherwise the print is refused (a chart printed with another GE would characterise
+    # other conditions than the ones recorded below).
+    from lib.z9_client.exceptions import Z9GlossEnhancerError
+    try:
+        PrintOps(z9).confirm_gloss_enhancer(job)
+    except Z9GlossEnhancerError as e:
+        raise HTTPException(409, detail={"code": e.code, "message": str(e)})
     try:
         job.icc_override = fetch_resident_icc(z9, loaded.id, gloss, "COLOR")
     except Z9Error as e:

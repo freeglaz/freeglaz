@@ -2903,6 +2903,8 @@
     "pcl3gui_reserve_size": "Raster plus grand que ceux déjà imprimés avec ces réglages.",
     "pcl3gui_reserve_rows": "Rangées plus longues que la plus longue déjà reçue par l'imprimante (expérience, pas une limite connue).",
     "pcl3gui_reserve_page_length": "Page plus longue que la plage documentée de PAPERLENGTH (expérience, pas une limite connue).",
-    "pcl3gui_reserve_copies": "Jamais imprimé à plus d'une copie."
+    "pcl3gui_reserve_copies": "Jamais imprimé à plus d'une copie.",
+    "gloss_unverified": "Impossible de vérifier la disponibilité du Gloss Enhancer pour ce papier : l'imprimante n'a pas répondu. L'impression n'a pas été envoyée, afin de préserver les conditions colorimétriques choisies. Relancez-la quand l'imprimante répond de nouveau.",
+    "gloss_unsupported": "L'imprimante indique que ce papier ne supporte pas le Gloss Enhancer. L'impression n'a pas été envoyée, afin de préserver les conditions colorimétriques choisies. Pour imprimer sans Gloss Enhancer, choisissez « Désactivé » : le profil du papier correspondant sera utilisé."
   }
 }

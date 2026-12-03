@@ -71,7 +71,7 @@ from pikepdf import Array, Dictionary, Name, Stream, String
 from tifffile import TiffFile
 
 from .exceptions import (
-    Z9Error, Z9GeometryError, Z9PaperError, Z9PreflightError,
+    Z9Error, Z9GeometryError, Z9GlossEnhancerError, Z9PaperError, Z9PreflightError,
     Z9PrintCancelled, Z9PrintError, Z9SendError,
 )
 from . import tiff_codecs
@@ -430,6 +430,11 @@ class PrintJob:
     # None = fall back to the source TIFF's own embedded ICC.
     icc_override: Optional[bytes] = None
 
+    # Gloss Enhancer ON confirmed by the printer for this paper id (PrintOps.
+    # confirm_gloss_enhancer, called before the resident is read): the context
+    # (paper, GE, resident, PJL) is resolved once and kept to the send.
+    gloss_confirmed_for: Optional[str] = None
+
     # Paper target
     paper_id: str = ""                   # MediaID hex (32 chars)
     paper_name: str = ""                 # display only
@@ -689,25 +694,35 @@ class PrintResult:
     nc_returncode: Optional[int] = None
     duration_seconds: float = 0.0
     preflight: Optional[PreflightReport] = None
-    warnings: list = field(default_factory=list)  # non-blocking notices (e.g. GE dropped)
+    warnings: list = field(default_factory=list)  # non-blocking notices
     # PCL3GUI only: source depth, requested and applied quantisation, algorithm and mask or
     # kernel identity, quantisation time and PRN size (pcl3gui.BuildInfo.quantization).
     quantization: Optional[dict] = None
 
 
-def resolve_gloss_capability(requested_gloss: str, capable: Optional[bool]):
-    """Decide the effective Gloss Enhancer state given the paper's capability.
+GLOSS_UNSUPPORTED = ("The printer reports that this paper does not support the Gloss Enhancer. "
+                     "The print was not sent, to keep the colour conditions chosen; to print "
+                     "without it, choose Off (the paper's matching profile is then used).")
+GLOSS_UNVERIFIED = ("The Gloss Enhancer could not be verified for this paper (the printer did "
+                    "not answer). The print was not sent, to keep the colour conditions chosen; "
+                    "print again once the printer answers.")
 
-    Returns ``(effective_gloss, warning_or_None)``. GE is applied ONLY when the
-    paper is explicitly capable (``capable is True``). If GE is requested
-    (``FULLPAGE``) and the paper is not known-capable — i.e. ``False`` OR unknown
-    (``None``) — it is dropped to ``OFF`` with a warning. Default-False: not
-    knowing means not applying the GE (coherent with the UI). Pure/side-effect-
-    free (unit-tested directly).
+
+def gloss_refusal(requested_gloss: str, capable: Optional[bool]):
+    """Whether a job may keep the Gloss Enhancer it asks for, given the paper's capability.
+
+    The Gloss Enhancer also chooses the resident profile the values are read with, so it is
+    never changed behind the user's back: ``None`` (the job goes on as asked) or
+    ``(code, message)`` (the job is refused before anything is built or sent). GE ON is sent
+    only to a paper the printer confirms capable (``capable is True``); ``False`` is a
+    confirmed incompatibility, ``None`` an unknown capability or a failed read, which is no
+    proof of incompatibility. GE OFF needs no capability. Pure (unit-tested directly).
     """
-    if requested_gloss == "FULLPAGE" and capable is not True:
-        return "OFF", "Gloss Enhancer ignored: this paper does not support it."
-    return requested_gloss, None
+    if requested_gloss != "FULLPAGE" or capable is True:
+        return None
+    if capable is False:
+        return "gloss_unsupported", GLOSS_UNSUPPORTED
+    return "gloss_unverified", GLOSS_UNVERIFIED
 
 
 def fetch_resident_icc(z9, paper_id: str, gloss_enhancer: str,
@@ -767,28 +782,41 @@ class PrintOps:
 
     def _gloss_enhancer_capable(self, paper_id: str) -> Optional[bool]:
         """True/False/None — whether the firmware reports the paper as
-        gloss-enhancer-capable. None on any lookup failure (permissive)."""
+        gloss-enhancer-capable. None when the lookup fails or the printer does not
+        say (unknown: never taken as an incompatibility); the raw error is logged."""
         try:
             caps = self._client.paper.capabilities(paper_id) or {}
             return caps.get("supports_gloss_enhancer")
-        except Exception as e:  # noqa: BLE001 — never let the guard break a print
-            logger.info("GE capability lookup failed for %s: %s", paper_id, e)
+        except Exception as e:  # noqa: BLE001 — the caller decides, from None
+            logger.warning("GE capability lookup failed for %s: %s", paper_id, e)
             return None
 
-    def _apply_gloss_guard(self, job: "PrintJob", result: "PrintResult") -> None:
-        """Neutralize the Gloss Enhancer if requested on a non-capable paper.
+    def confirm_gloss_enhancer(self, job: "PrintJob") -> None:
+        """Resolve the job's Gloss Enhancer once, before its resident profile is read.
 
-        Safety net independent of the UI (protects the CLI too): never send
-        ``GLOSSENHANCER = FULLPAGE`` to a paper the firmware reports as not
-        capable. Mutates ``job.gloss`` to OFF and appends a warning to
-        ``result.warnings`` (surfaced by the caller: CLI stdout / logs).
+        GE OFF: nothing to check. GE ON: the printer must confirm the paper capable;
+        otherwise ``Z9GlossEnhancerError`` (``gloss_unsupported`` / ``gloss_unverified``)
+        and nothing is built or sent. ``job.gloss`` is never changed: the paper, the
+        Gloss Enhancer, the resident read for them and the PJL value stay one context.
+        A confirmed job (``job.gloss_confirmed_for``) is not asked again.
         """
-        capable = self._gloss_enhancer_capable(job.paper_id)
-        effective, warning = resolve_gloss_capability(job.gloss, capable)
-        if warning:
-            job.gloss = effective
-            result.warnings.append(warning)
-            logger.warning("%s (paper=%s)", warning, job.paper_name or job.paper_id)
+        if job.gloss != "FULLPAGE" or job.gloss_confirmed_for == job.paper_id:
+            return
+        refusal = gloss_refusal(job.gloss, self._gloss_enhancer_capable(job.paper_id))
+        if refusal:
+            code, message = refusal
+            logger.warning("Print refused, %s: %s (paper=%s)", code, message,
+                           job.paper_name or job.paper_id)
+            raise Z9GlossEnhancerError(code, message, job.paper_id)
+        job.gloss_confirmed_for = job.paper_id
+
+    def _apply_gloss_guard(self, job: "PrintJob", result: "PrintResult") -> None:
+        """Gloss Enhancer guard of every send (photo, chart, CLI; PDF and PCL3GUI): never
+        send ``GLOSSENHANCER = FULLPAGE`` to a paper the printer does not confirm capable,
+        and never replace it silently by OFF (the resident read for GE ON would no longer
+        match): the job is refused before anything is built. A job its caller already
+        confirmed (before reading the resident) is not asked again."""
+        self.confirm_gloss_enhancer(job)
 
     # -- Step 1: PDF/X-4 construction ----------------------------
 
@@ -1057,8 +1085,8 @@ class PrintOps:
         progress("validate")
         job.validate()
 
-        # 0.5 Gloss Enhancer capability guard (all paths, incl. CLI): drop GE +
-        # warn if requested on a paper the firmware reports as not capable.
+        # 0.5 Gloss Enhancer guard (all paths, incl. CLI): GE ON only on a paper the
+        # printer confirms capable; otherwise refused here, before anything is built.
         self._apply_gloss_guard(job, result)
 
         # Determine the paths

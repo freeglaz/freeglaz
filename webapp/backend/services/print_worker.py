@@ -52,9 +52,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from lib.z9_client import Z9Client, Z9Error
-from lib.z9_client.exceptions import Z9PrintCancelled, Z9PrintError
+from lib.z9_client.exceptions import Z9GlossEnhancerError, Z9PrintCancelled, Z9PrintError
 from lib.z9_client.printing import PrintJob as LibPrintJob
-from lib.z9_client.printing import PrintControl, fetch_resident_icc
+from lib.z9_client.printing import PrintControl, PrintOps, fetch_resident_icc
 
 from webapp.backend.models import JobEvent, JobStage, PrintParams
 
@@ -514,6 +514,13 @@ async def run_real_job(
             if issues:
                 raise Z9PrintError("PCL3GUI: " + "; ".join(issues))
 
+        # ─── Gloss Enhancer, resolved once BEFORE the resident is read ────
+        # GE ON only on a paper the printer confirms capable, asked fresh at the print go;
+        # otherwise the job is refused here (Z9GlossEnhancerError), nothing built or sent.
+        # Never replaced by OFF: the paper, the GE, the resident read below and the PJL
+        # value stay one context (the lib's guard in send does not ask again).
+        PrintOps(z9).confirm_gloss_enhancer(job)
+
         # ─── Embed the live RESIDENT profile, read FRESH at the print go ──
         # freeglaz never converts values: it embeds the resident of the loaded
         # (paper, GE) so source == what the firmware decodes with → the user's
@@ -598,7 +605,7 @@ async def run_real_job(
                     "image_x_mm":   geometry.image_x_mm,
                     "image_y_mm":   geometry.image_y_mm,
                     "media_source": geometry.media_source,
-                    # Effective GE: job.gloss after the lib's capability guard
+                    # GE of the job as sent: the guard never changes it, it refuses
                     # (FULLPAGE / OFF; the API never sends "image").
                     "gloss_enhancer": job.gloss == "FULLPAGE",
                     # the dimensions above are oriented: the source is turned likewise
@@ -617,6 +624,10 @@ async def run_real_job(
 
     except Z9PrintCancelled as e:
         sink(_evt(JobStage.CANCELLED, 0, str(e), data={"code": "Z9PrintCancelled"}))
+    except Z9GlossEnhancerError as e:
+        # A coded refusal the interface translates (preview message code); nothing was sent.
+        sink(_evt(JobStage.ERROR, 0, str(e),
+                  data={"code": type(e).__name__, "message_code": e.code}))
     except Z9PrintError as e:
         sink(_evt(JobStage.ERROR, 0, str(e),
                   data={"code": type(e).__name__}))

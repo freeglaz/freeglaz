@@ -15,9 +15,11 @@ export function usePrintJob(jobId) {
   const [step,     setStep]     = useState(null);
   const [fraction, setFraction] = useState(null);
   const [startedAt, setStartedAt] = useState(null);
+  const [errorCode, setErrorCode] = useState(null);   // a coded refusal, translated by App
   useEffect(() => {
     // Reset on every jobId change (incl. a new job after a failed one).
     setProgress(0); setState('idle'); setError(null); setStep(null); setFraction(null);
+    setErrorCode(null);
     setStartedAt(jobId ? Date.now() : null);
     if (!jobId) return;
     const sub = subscribePrintJob(jobId, (ev) => {
@@ -29,9 +31,10 @@ export function usePrintJob(jobId) {
       // so the UI can show WHY the print failed instead of resetting silently.
       if (ev.state === 'failed') {
         setError(ev.message || ev.data?.code || null);
+        setErrorCode(ev.data?.message_code || null);
       }
     });
     return () => sub.close();
   }, [jobId]);
-  return { progress, state, error, step, fraction, startedAt };
+  return { progress, state, error, errorCode, step, fraction, startedAt };
 }

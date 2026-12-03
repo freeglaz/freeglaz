@@ -2903,6 +2903,8 @@
     "pcl3gui_reserve_size": "Raster larger than those already printed with these settings.",
     "pcl3gui_reserve_rows": "Rows longer than the longest the printer has received so far (experience, not a known limit).",
     "pcl3gui_reserve_page_length": "Page longer than the documented PAPERLENGTH range (experience, not a known limit).",
-    "pcl3gui_reserve_copies": "Never printed with more than one copy."
+    "pcl3gui_reserve_copies": "Never printed with more than one copy.",
+    "gloss_unverified": "The Gloss Enhancer could not be verified for this paper: the printer did not answer. The print was not sent, to keep the colour conditions you chose. Print again once the printer answers.",
+    "gloss_unsupported": "The printer reports that this paper does not support the Gloss Enhancer. The print was not sent, to keep the colour conditions you chose. To print without it, choose “Off”: the paper's matching profile will be used."
   }
 }

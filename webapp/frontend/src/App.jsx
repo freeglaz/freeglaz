@@ -33,6 +33,7 @@ import { backendQuantization, DEFAULT_QUANTIZATION } from './lib/quantization.js
 import { backendMaxDetail, backendExtraPasses } from './lib/pcl3guiParams.js';
 import { nextOrientation } from './lib/orientation.js';
 import { glossState, mergeParams } from './lib/glossPolicy.js';
+import { messageText } from './lib/previewMessages.js';
 
 // `gloss`: the user's explicit Gloss Enhancer choice, null until they make one; the value
 // shown and sent follows the paper and the file's conversion (lib/glossPolicy.js).
@@ -108,7 +109,7 @@ function toBackendParams(params, advanced, autoX, autoY) {
 }
 
 export default function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   useTheme(); // applies the .dark class on <html>
 
   const { path, navigate } = useRoute();
@@ -247,7 +248,7 @@ export default function App() {
   const [params,   setParams]   = useState(DEFAULT_PARAMS);
   const [advanced, setAdvanced] = useState(DEFAULT_ADVANCED);
   const [jobId,    setJobId]    = useState(null);
-  const { progress, state: jobState, error: jobError, step: jobStep, fraction: jobFraction,
+  const { progress, state: jobState, error: jobError, errorCode: jobErrorCode, step: jobStep, fraction: jobFraction,
     startedAt: jobStartedAt } = usePrintJob(jobId);
   // Confirmation modal for Cancel
   const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -426,7 +427,12 @@ export default function App() {
     // FAILED: surface the reason (backend message/code) in a persistent
     // notice — never a silent reset. The user keeps their file to retry.
     if (jobState === 'failed') {
-      setErrNotice(jobError || t('print.toast_error_generic'));
+      // A coded refusal (e.g. the Gloss Enhancer not confirmed) is translated like the
+      // preview's messages; otherwise the backend's reason, as before.
+      setErrNotice(jobErrorCode
+        ? messageText(t, (k) => i18n.exists(k), { code: jobErrorCode, level: 'error', text: jobError },
+          i18n.language)
+        : (jobError || t('print.toast_error_generic')));
       setJobId(null);
       return;
     }
@@ -454,7 +460,7 @@ export default function App() {
       printedFileIdRef.current = null;
     }, 2500);
     return () => clearTimeout(timer);
-  }, [jobState, jobError, clear]);
+  }, [jobState, jobError, jobErrorCode, clear, t, i18n]);
 
   const workerActive = isWorkerActive(jobId, jobState);
   const state = deriveUIState({ status, file, workerActive });

@@ -58,6 +58,9 @@ CODES: dict[str, str] = {
     "z9_unreachable": "incompatible",
     "no_paper": "incompatible",
     "paper_source_unsupported": "incompatible",
+    # Gloss Enhancer not confirmed at the print go: the job is refused, nothing sent (§14)
+    "gloss_unsupported": "incompatible",
+    "gloss_unverified": "incompatible",
     "other_sources_loaded": "info",
     # file
     "file_unsupported_format": "incompatible",

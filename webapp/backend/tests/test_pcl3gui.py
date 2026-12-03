@@ -410,6 +410,7 @@ class _Sink:
 def _ops_to(sink: _Sink):
     ops = Z9Client("127.0.0.1").print
     ops.send_raw = functools.partial(ops.send_raw, port=sink.port)
+    ops._gloss_enhancer_capable = lambda paper_id: True   # GE ON on a capable paper (§14)
     return ops
 
 
@@ -472,6 +473,7 @@ def test_send_raw_refused_connection_says_nothing_was_sent(tmp_path):
     s.close()                                     # nothing listens there any more
     ops = Z9Client("127.0.0.1").print
     ops.send_raw = functools.partial(ops.send_raw, port=port)
+    ops._gloss_enhancer_capable = lambda paper_id: True   # GE ON on a capable paper (§14)
     tif = write_tiff(tmp_path / "in.tif", golden_image())
     with pytest.raises(Z9SendError, match="No byte of the job was sent"):
         ops.send(make_job(tif, 300, 250), work_dir=tmp_path / "spool")

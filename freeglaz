@@ -4698,6 +4698,13 @@ def cmd_print(args, client):
     # PDF from a TIFF (a pre-built pdf_path skips build_pdfx4). No silent
     # fallback to the file's ICC — a failed fetch blocks the print. Applies to
     # every TIFF print, photo AND chart (charts refetch too — L == F everywhere).
+    # The Gloss Enhancer is resolved first, once: GE ON only on a paper the Z9
+    # confirms capable, never replaced by OFF once its resident is chosen.
+    try:
+        client.print.confirm_gloss_enhancer(job)
+    except Z9PrintError as e:
+        err(f"{e}")
+        return 1
     if job.tiff_path is not None:
         try:
             job.icc_override = fetch_resident_icc(

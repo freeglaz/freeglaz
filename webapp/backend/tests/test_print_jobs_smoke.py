@@ -80,7 +80,8 @@ def _fake_z9_for_real(
         def get(self_inner, _):
             return {"id": "P", "name": "FakePaper",
                     "category_id": "PHOTO", "is_factory": False}
-        def capabilities(self_inner, _): return None
+        # a glossy paper: GE ON (the default) is sent only to a confirmed capable paper
+        def capabilities(self_inner, _): return {"supports_gloss_enhancer": True}
 
     class _Print:
         def send(self_inner, job, on_progress=None, **_):

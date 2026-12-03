@@ -146,3 +146,17 @@ class Z9SendError(Z9PrintError):
 class Z9PrintCancelled(Z9PrintError):
     """The job was cancelled before any byte was sent to the printer."""
     pass
+
+
+class Z9GlossEnhancerError(Z9PrintError):
+    """Gloss Enhancer ON asked for a paper the printer does not confirm capable: the job is
+    refused before anything is built or sent, its Gloss Enhancer is never changed.
+
+    ``code``: ``gloss_unsupported`` (the printer reports the paper not capable) or
+    ``gloss_unverified`` (the capability could not be read, or is not reported).
+    """
+
+    def __init__(self, code, message, paper_id=""):
+        super().__init__(message)
+        self.code = code
+        self.paper_id = paper_id

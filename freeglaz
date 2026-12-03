@@ -65,6 +65,7 @@ try:
         Z9Client, Z9Error, Z9PaperError,
         Z9CalibrationError, Z9CalibrationTimeout,
         Z9PrintError, Z9GeometryError, Z9PreflightError, Z9SendError,
+        Z9GlossEnhancerError,
     )
     from lib.z9_client.printing import PrintJob, TiffInfo, PrintOps, fetch_resident_icc
     from lib.z9_client.preflight import format_report as format_preflight_report
@@ -4548,25 +4549,36 @@ def _resolve_max_detail(client, paper_id, requested):
 
 
 def _resolve_gloss(client, paper_id, requested):
-    """Same for Gloss Enhancer."""
-    if requested == "OFF":
-        return ("OFF", None)
+    """The Gloss Enhancer of a print, decided BEFORE its resident profile is read (the GE
+    also chooses which resident the values are printed with). Returns (gloss, notice).
 
-    try:
-        caps = client.paper.capabilities(paper_id)
-    except Exception:
+    ``requested`` is ``--gloss`` as typed, ``None`` when the user did not choose:
+    - an explicit value is kept, never changed here. FULLPAGE then needs the printer to
+      confirm the paper capable (``PrintOps.confirm_gloss_enhancer``), otherwise the print
+      is refused: gloss_unsupported (reported not capable) or gloss_unverified (unknown);
+    - no choice: FULLPAGE, as before, unless the printer CONFIRMS the paper not capable:
+      then OFF, said in the summary. A capability that cannot be read is no proof that the
+      paper cannot take it: the default stays FULLPAGE, and the print is refused as
+      unverified rather than sent without it.
+    The capability is read by the library's own reader (True / False / None; the raw
+    error goes to the log), so the CLI and the print guard read it the same way.
+    """
+    if requested is not None:
         return (requested, None)
+    if client.print._gloss_enhancer_capable(paper_id) is False:
+        return ("OFF", "The printer reports that this paper does not support the Gloss "
+                       "Enhancer: printed without it (OFF), with the paper's profile for OFF. "
+                       "An explicit --gloss FULLPAGE would be refused.")
+    return ("FULLPAGE", None)
 
-    if caps is None:
-        return (requested, None)
 
-    supports = caps.get("supports_gloss_enhancer")
-    if supports is False:
-        return (
-            "OFF",
-            "This paper does not support the Gloss Enhancer — forced to OFF",
-        )
-    return (requested, None)
+def _gloss_refusal_hint(code, explicit):
+    """What the user can do after a Gloss Enhancer refusal, in the CLI's words."""
+    if code == "gloss_unsupported":
+        return "Use --gloss OFF to print without it (the paper's profile for OFF is then embedded)."
+    why = ("" if explicit else "The Gloss Enhancer is on by default on a paper the printer "
+                               "confirms capable. ")
+    return why + "Retry once the printer answers, or use --gloss OFF to print without it."
 
 
 def cmd_print(args, client):
@@ -4702,6 +4714,10 @@ def cmd_print(args, client):
     # confirms capable, never replaced by OFF once its resident is chosen.
     try:
         client.print.confirm_gloss_enhancer(job)
+    except Z9GlossEnhancerError as e:
+        err(f"{e}")
+        print(f"   {_gloss_refusal_hint(e.code, explicit=args.gloss is not None)}", file=sys.stderr)
+        return 1
     except Z9PrintError as e:
         err(f"{e}")
         return 1
@@ -4864,7 +4880,7 @@ def cmd_print_preview(args, client):
         sheet_w_mm=sheet_w, sheet_h_mm=sheet_h,
         image_w_mm=image_w, image_h_mm=image_h,
         offset_x_mm=offset_x, offset_y_mm=offset_y,
-        gloss=args.gloss, quality=args.quality,
+        gloss=args.gloss or "FULLPAGE", quality=args.quality,   # preview: default unchanged
         rendermode=args.rendermode, max_detail=args.max_detail,
         cutter="OFF" if getattr(args, "no_cut", False) else "ON",
         copies=args.copies,
@@ -6664,9 +6680,12 @@ Examples:
                        help="Left margin in mm (default: centered horizontally)")
         p.add_argument("--offset-y", type=float, default=None, metavar="MM",
                        help="Top margin in mm (default: centered vertically)")
-        p.add_argument("--gloss", default="FULLPAGE",
+        p.add_argument("--gloss", default=None,
                        choices=["FULLPAGE", "OFF"],
-                       help="Gloss Enhancer (default: FULLPAGE)")
+                       help="Gloss Enhancer (default: FULLPAGE; print uses OFF on a paper the "
+                            "printer reports not capable, and says so). An explicit value is "
+                            "never changed: FULLPAGE on a paper the printer does not confirm "
+                            "capable is refused")
         p.add_argument("--quality", default="HIGH",
                        choices=["HIGH", "NORMAL", "FAST"],
                        help="Quality (default: HIGH)")

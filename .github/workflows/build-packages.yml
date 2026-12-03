@@ -326,12 +326,14 @@ jobs:
         run: |
           R="$W/run"; C="$W/conv"; mkdir -p "$C/home/tmp" "$C/home/Documents" "$C/home/Library/Application Support" "$C/res"
           PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))'
-          B="$R/freeglaz.app/Contents/Frameworks/argyll/bin"; PAPER=157F2E9355D517302ABB75C16029A140
-          # The stand-in paper's resident: an RGB printer profile built by the package's ArgyllCMS
-          # from simulated measurements of a public RGB space (no HP data).
-          ( cd "$C/res" && "$B/targen" -v -d2 -G -f 400 resident \
-            && "$B/fakeread" -v "$GITHUB_WORKSPACE/lib/z9_client/assets/sRGB-elle-V2-srgbtrc.icc" resident \
-            && "$B/colprof" -v -qm -D "freeglaz CI stand-in resident (simulated, not a paper)" resident ) \
+          PAPER=157F2E9355D517302ABB75C16029A140
+          # The stand-in paper's resident: an RGB printer profile built from simulated measurements
+          # of a public RGB space (no HP data), with the official ArgyllCMS archive checked above
+          # (the app does not ship fakeread). The conversions run the app's own tools.
+          AB="$W/argyll/Argyll_V3.5.0/bin"
+          ( cd "$C/res" && "$AB/targen" -v -d2 -G -f 400 resident \
+            && "$AB/fakeread" -v "$GITHUB_WORKSPACE/lib/z9_client/assets/sRGB-elle-V2-srgbtrc.icc" resident \
+            && "$AB/colprof" -v -qm -D "freeglaz CI stand-in resident (simulated, not a paper)" resident ) \
             > "$W/logs/convert_resident.txt" 2>&1 \
             || { tail -20 "$W/logs/convert_resident.txt"; echo "::error::the stand-in resident was not built"; exit 1; }
           /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \

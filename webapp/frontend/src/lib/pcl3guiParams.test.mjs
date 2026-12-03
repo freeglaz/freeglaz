@@ -119,7 +119,15 @@ assert(extraPassesShown({ pdl: 'PDF', maxDetail: false }, photolustre, 'HIGH') =
 assert(backendExtraPasses({ pdl: 'PCL3GUI', extraPasses: true }) === 'ON', 'PCL3GUI: ON sent');
 assert(backendExtraPasses({ pdl: 'PDF', extraPasses: true }) === 'OFF', 'PDF: never sent');
 assert(read(join(src, 'App.jsx')).includes('extra_passes:   backendExtraPasses(advanced)'), 'App sends extra_passes');
-for (const k of ['quality_not_declared', 'quality_modes_not_read', 'pcl3gui_undeclared_hint', 'advanced_extra_passes']) {
+// A setting kept from the other path is said next to it, never changed silently (note 198).
+{
+  const params = read(join(src, 'components/Sidebar/ParamsSection.jsx'));
+  const advSrc = read(join(src, 'components/Sidebar/AdvancedSection.jsx'));
+  assert(/data-testid="quality-note"/.test(params) && /quality_kept_\$\{currentReason\}/.test(params), 'kept quality: a note by the control');
+  assert(/value\.pdl !== 'PCL3GUI' && value\.extraPasses/.test(advSrc) && /extra-passes-note/.test(advSrc), 'extra passes kept on PDF: said');
+}
+for (const k of ['quality_not_declared', 'quality_modes_not_read', 'pcl3gui_undeclared_hint', 'advanced_extra_passes',
+  'quality_kept_not_declared', 'quality_kept_modes_not_read', 'extra_passes_not_sent_pdf']) {
   assert(k in fr && k in en, `label ${k} in fr and en`);
 }
 

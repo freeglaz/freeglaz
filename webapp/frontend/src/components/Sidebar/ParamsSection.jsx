@@ -20,6 +20,8 @@ export default function ParamsSection({
 }) {
   const { t, i18n } = useTranslation();
   const estimate = copiesEstimate(copiesInfo, value?.copies, i18n.language);
+  const currentReason = (qualityOptions || []).find(
+    (o) => typeof o === 'object' && o.value === value?.quality && o.disabled)?.reason || null;
   const upd = (patch) => onChange?.({ ...value, ...patch });
   const glossOptions = [
     { value: 'image', label: t('print.gloss_enhancer_option_image') },
@@ -48,6 +50,13 @@ export default function ParamsSection({
             : { ...o, label: t(`print.quality_${o.value}`),
               title: o.reason ? t(`print.quality_${o.reason}`) : undefined }))}
           value={value.quality} onChange={(v) => upd({ quality: v })} disabled={disabled}/>
+        {/* A quality kept from the other path that this one does not offer for the paper:
+            never changed silently, said next to it (note 198, Q4). */}
+        {currentReason && (
+          <p className="text-xs text-text-faint pt-1" data-testid="quality-note">
+            {t(`print.quality_kept_${currentReason}`)}
+          </p>
+        )}
       </Field>
       <Field label={t('print.copies_label')} dim={disabled}>
         <Stepper value={value.copies} onChange={(v) => upd({ copies: v })} disabled={disabled}/>

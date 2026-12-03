@@ -171,6 +171,12 @@ export default function AdvancedSection({
               <Toggle on={!!value.extraPasses} onChange={(v) => upd({ extraPasses: v })}/>
             </Row>
           )}
+          {value.pdl !== 'PCL3GUI' && value.extraPasses && (
+            // Chosen on PCL3GUI, kept for it, not sent by the PDF path: said, not hidden.
+            <p className="text-xs text-text-faint pb-1" data-testid="extra-passes-note">
+              {t('print.extra_passes_not_sent_pdf')}
+            </p>
+          )}
           <Row label={t('print.advanced_dry_time')}>
             <Select value={value.dryTime} onChange={(v) => upd({ dryTime: v })}
                     options={[

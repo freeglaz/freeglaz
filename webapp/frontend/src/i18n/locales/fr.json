@@ -422,7 +422,10 @@
     "converted_badge": "converti · {{intent}}",
     "details_file_converted": "Conversion",
     "details_file_converted_value": "converti depuis « {{source}} » : {{intent}}, vers {{paper}} (profil {{profile}}, Gloss Enhancer {{ge}})",
-    "details_file_converted_ia": "d'après le gamut de l'image"
+    "details_file_converted_ia": "d'après le gamut de l'image",
+    "extra_passes_not_sent_pdf": "Passes supplémentaires : propres à la voie PCL3GUI, non transmises en PDF (réglage conservé).",
+    "quality_kept_not_declared": "Qualité non déclarée par l'imprimante pour ce papier sur cette voie : réglage conservé, l'imprimante peut appliquer un autre mode.",
+    "quality_kept_modes_not_read": "Modes de l'imprimante non lus : qualité conservée, résultat non vérifié."
   },
   "papers": {
     "section_favorites": "Favoris",

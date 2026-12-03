@@ -422,7 +422,10 @@
     "converted_badge": "converted · {{intent}}",
     "details_file_converted": "Conversion",
     "details_file_converted_value": "converted from “{{source}}”: {{intent}}, to {{paper}} (profile {{profile}}, Gloss Enhancer {{ge}})",
-    "details_file_converted_ia": "from the image's gamut"
+    "details_file_converted_ia": "from the image's gamut",
+    "extra_passes_not_sent_pdf": "Extra passes: a PCL3GUI setting, not sent on the PDF path (kept).",
+    "quality_kept_not_declared": "Quality not declared by the printer for this paper on this path: kept, the printer may apply another mode.",
+    "quality_kept_modes_not_read": "The printer's modes were not read: quality kept, result not verified."
   },
   "papers": {
     "section_favorites": "Favorites",

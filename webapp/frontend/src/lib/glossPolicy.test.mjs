@@ -91,6 +91,9 @@ assert(mergeParams({ gloss: 'off' }, { gloss: 'off', copies: 2 }, 'off').gloss =
   }
   assert('error_gloss_not_supported' in fr.convert && 'error_gloss_not_supported' in en.convert, 'convert error code translated');
   assert(!('ge_on' in fr.convert) && !('ge_off' in en.convert), 'the old Convert labels are gone');
+  const td = read('components/Sidebar/TechnicalDetails.jsx');
+  assert(/ge: t\(`print\.gloss_enhancer_option_\$\{conv\.gloss_enhancer === 'FULLPAGE' \? 'image' : 'off'\}`\)/.test(td)
+    && /« \{\{ge\}\} »/.test(fr.print.details_file_converted_value), 'the conversion line uses the setting\'s words');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

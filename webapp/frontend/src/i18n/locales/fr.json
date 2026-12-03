@@ -420,7 +420,7 @@
     "step_sending": "Envoi à la Z9…",
     "converted_badge": "converti · {{intent}}",
     "details_file_converted": "Conversion",
-    "details_file_converted_value": "converti depuis « {{source}} » : {{intent}}, vers {{paper}} (profil {{profile}}, Gloss Enhancer {{ge}})",
+    "details_file_converted_value": "converti depuis « {{source}} » : {{intent}}, vers {{paper}} (profil {{profile}}, Gloss Enhancer « {{ge}} »)",
     "details_file_converted_ia": "d'après le gamut de l'image",
     "extra_passes_not_sent_pdf": "Passes supplémentaires : réglage conservé pour la voie PCL3GUI, non transmis en PDF.",
     "quality_kept_not_declared": "Qualité non déclarée par l'imprimante pour ce papier sur cette voie : réglage conservé et transmis tel quel ; l'imprimante peut appliquer un autre mode.",

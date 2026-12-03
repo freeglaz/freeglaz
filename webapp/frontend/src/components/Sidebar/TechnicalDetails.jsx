@@ -76,7 +76,8 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
                   intent: t(`convert.gamut_${conv.gamut_intent}`, { defaultValue: conv.gamut_intent }),
                   paper: conv.paper?.name || '—',
                   profile: conv.destination_profile || '—',
-                  ge: conv.gloss_enhancer === 'FULLPAGE' ? 'ON' : 'OFF',
+                  // the words of the Gloss Enhancer setting, not ON / OFF (§14)
+                  ge: t(`print.gloss_enhancer_option_${conv.gloss_enhancer === 'FULLPAGE' ? 'image' : 'off'}`),
                 })}
                 {conv.image_aware && ` · ${t('print.details_file_converted_ia')}`}
               </Detail>

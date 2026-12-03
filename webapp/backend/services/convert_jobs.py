@@ -16,9 +16,11 @@ it runs:
 - every job has its own temporary folder in the working storage, removed at the end;
 - the steps are named; the only measured progress is the filling of the link table,
   which ``collink -v`` prints as a percentage (it covers that phase only, not the
-  gamut mapping before it, which measures nothing). ``tiffgamut`` and ``cctiff`` print
-  no progress: their steps are indeterminate, and the size of the TIFF being written is
-  not taken for the progress of the computation;
+  gamut mapping before it, which measures nothing). Read through a pipe, collink's text
+  is block-buffered while each percentage is flushed as it is reached: the measured step
+  begins with the first percentage, never with the buffered "Filling in Lut table" line.
+  ``tiffgamut`` and ``cctiff`` print no progress: their steps are indeterminate, and the
+  size of the TIFF being written is not taken for the progress of the computation;
 - failures have a code the interface translates; the tools' raw output goes to the log.
 
 The synchronous ``POST /api/convert`` runs the same pipeline without a job.
@@ -316,12 +318,20 @@ def convert(*, gamut_intent: str, tau: float, quality: str, image_aware: bool,
             (tmp / "paper.icc").write_bytes(dest_icc)
             link = tmp / "link.icc"
 
+            seen = {"filling": False}
+
             def on_collink(text: str) -> None:
+                # Through a pipe, collink's text is block-buffered: "Filling in Lut table" can
+                # arrive while the gamut mapping still runs. Its percentages are flushed one by
+                # one, as the table fills: the measured step starts with the first of them.
                 if "Filling in Lut table" in text:
-                    c.step_to("link_table", 0.0)
-                elif c.step == "link_table":
-                    m = re.fullmatch(r"\s*(\d{1,3})%\s*", text)
-                    if m:
+                    seen["filling"] = True
+                    return
+                m = re.fullmatch(r"\s*(\d{1,3})%\s*", text)
+                if m and seen["filling"]:
+                    if c.step != "link_table":
+                        c.step_to("link_table", int(m.group(1)) / 100)
+                    else:
                         c.measured(int(m.group(1)) / 100)
 
             if gamut_intent in ABSTRACT_INTENTS:

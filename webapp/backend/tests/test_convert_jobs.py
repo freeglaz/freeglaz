@@ -114,10 +114,13 @@ FAKE = textwrap.dedent('''\
         child = subprocess.Popen(["sleep", "60"])
         with open(pidfile, "a") as f: f.write(f"{{child.pid}}\\n")
     if name == "collink":
-        say("Got options\\nCreating Gamut Mapping\\n")
+        # as through a pipe: the text up to the table filling comes in one buffered block,
+        # before the gamut mapping is done; the percentages come one by one
+        say("Got options\\nCreating Gamut Mapping\\nCreating link profile\\nFilling in Lut table\\n")
         if mode in ("hang", "spawn"): time.sleep(60)
-        say("Creating link profile\\nFilling in Lut table\\n\\rRev cache RAM = 1 Mbytes\\n")
-        for p in range(0, 101, 10): say(f"\\r{{p:3d}}%")
+        time.sleep(0.4)
+        say("\\rRev cache RAM = 1 Mbytes\\n")
+        for p in range(10, 101, 10): say(f"\\r{{p:3d}}%")
         say("\\nWriting ICC file '" + out + "'\\n")
         open(out, "wb").write(b"LINK")
     elif name == "cctiff":
@@ -210,7 +213,10 @@ def test_steps_and_measured_progress(fake_argyll):
     measured = [(s, f) for s, f in seen if f is not None]
     assert measured and all(s == "link_table" for s, _ in measured)        # nowhere else
     fr = [f for _, f in measured]
-    assert fr == sorted(fr) and fr[0] == 0.0 and fr[-1] == 1.0              # 0 → 100 %, rising
+    assert fr == sorted(fr) and fr[0] == 0.1 and fr[-1] == 1.0              # from the first % reached
+    # the buffered "Filling in Lut table" line does not start the measured step
+    i = steps.index("link_table")
+    assert steps[i - 1] == "link_prepare" and seen[i][1] == 0.1
     assert out.read_bytes() == b"\0" * 20000                                # complete, renamed
     assert not list(out.parent.glob(".converting_*"))
     snap = job.snapshot()

@@ -1224,6 +1224,7 @@ function _normalizeWorkerEvent(payload) {
     state:    WORKER_STAGE_TO_STATE[payload.stage] || payload.stage,
     progress: (payload.progress ?? 0) / 100,  // backend 0-100 → frontend 0-1
     message:  payload.message,
+    // data.step names the worker's step; data.done / data.total measure it, when known.
     data:     payload.data,
   };
 }

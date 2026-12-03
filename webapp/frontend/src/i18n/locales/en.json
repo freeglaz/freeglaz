@@ -218,7 +218,6 @@
     "preview_blocked_fallback": "Cannot print with these settings",
     "preview_warnings_title_one": "Warning",
     "preview_warnings_title_other": "Warnings ({{count}})",
-    "sending_to_z9": "Sending to Z9…",
     "advanced_max_detail": "Max Detail",
     "advanced_dry_time": "Dry time",
     "paper_card_no_paper_hint": "Load a paper into the Z9 to print.",
@@ -384,7 +383,16 @@
     "quality_HIGH": "Best",
     "quality_NORMAL": "Normal",
     "quality_FAST": "Fast",
-    "max_detail_help": "HP print mode for fine detail: finer rendering, slower printing. Offered depending on the paper."
+    "max_detail_help": "HP print mode for fine detail: finer rendering, slower printing. Offered depending on the paper.",
+    "step_init": "Preparing the job…",
+    "step_validate": "Preparing the job…",
+    "step_pdf": "Building the PDF/X-4…",
+    "step_preflight": "Checking the PDF/X-4…",
+    "step_prn": "Building the print file…",
+    "step_raster": "Encoding the raster…",
+    "step_raster_check": "Checking the raster…",
+    "step_send": "Sending to the Z9…",
+    "step_sending": "Sending to the Z9…"
   },
   "papers": {
     "section_favorites": "Favorites",

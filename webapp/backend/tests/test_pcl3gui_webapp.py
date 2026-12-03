@@ -255,6 +255,11 @@ def test_worker_pcl3gui_spool_on_disk_progress_and_cleanup(monkeypatch, tmp_path
     progress = [(e.stage.value, e.progress) for e in events]
     assert ("rendering", 44) in progress and ("preflight", 73) in progress
     assert ("sending", 95) in progress and progress[-1] == ("done", 100)
+    # the measured steps carry what was done of what: the interface's only percentages
+    measured = [(e.data["step"], e.data["done"], e.data["total"]) for e in events
+                if e.data and "total" in e.data]
+    assert measured == [("raster", 50, 100), ("raster_check", 1, 4), ("sending", 3, 4)]
+    assert events[0].data == {"step": "init"}
 
 
 def test_worker_pcl3gui_sends_max_detail_as_chosen(monkeypatch, tmp_path):

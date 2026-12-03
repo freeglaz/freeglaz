@@ -218,7 +218,6 @@
     "preview_blocked_fallback": "Impression impossible avec ces réglages",
     "preview_warnings_title_one": "Avertissement",
     "preview_warnings_title_other": "Avertissements ({{count}})",
-    "sending_to_z9": "Envoi à la Z9…",
     "advanced_max_detail": "Max Detail",
     "advanced_dry_time": "Temps de séchage",
     "paper_card_no_paper_hint": "Charger un papier sur la Z9 pour imprimer.",
@@ -384,7 +383,16 @@
     "quality_HIGH": "Optimale",
     "quality_NORMAL": "Normale",
     "quality_FAST": "Rapide",
-    "max_detail_help": "Mode d'impression HP pour les détails fins : rendu plus fin, impression plus lente. Proposé selon le papier."
+    "max_detail_help": "Mode d'impression HP pour les détails fins : rendu plus fin, impression plus lente. Proposé selon le papier.",
+    "step_init": "Préparation du travail…",
+    "step_validate": "Préparation du travail…",
+    "step_pdf": "Création du PDF/X-4…",
+    "step_preflight": "Contrôle du PDF/X-4…",
+    "step_prn": "Création du fichier d'impression…",
+    "step_raster": "Encodage du raster…",
+    "step_raster_check": "Contrôle du raster…",
+    "step_send": "Envoi à la Z9…",
+    "step_sending": "Envoi à la Z9…"
   },
   "papers": {
     "section_favorites": "Favoris",

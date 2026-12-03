@@ -475,6 +475,13 @@ async def test_run_real_job_emits_mapped_stages(tmp_path, monkeypatch):
     assert (JobStage.SENDING, 85) in stages_progress       # send
     assert (JobStage.DONE, 100) in stages_progress         # done
 
+    # Every event names its step (note 198): the interface shows the step, and a
+    # percentage only for a measured one; the PDF path measures none of its steps.
+    steps = [(e.data or {}).get("step") for e in final.events]
+    assert steps == ["init", "validate", "pdf", "preflight", "prn", "send", "done"]
+    assert not any("done" in (e.data or {}) or "total" in (e.data or {})
+                   for e in final.events if e.stage != JobStage.DONE)
+
 
 @pytest.mark.asyncio
 async def test_run_real_job_z9_preflight_error_to_event(tmp_path, monkeypatch):

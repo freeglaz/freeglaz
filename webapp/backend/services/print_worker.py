@@ -99,16 +99,18 @@ async def run_mock_job(
     error path — not exposed via HTTP).
     """
     t = timing or MockTiming()
+    # The steps of a PDF job, as the real worker names them (``data.step``); no measured
+    # amount: a simulation has nothing to measure, so the interface shows no percentage.
     stages = [
-        (JobStage.PREPARING, 5,  "Preparing the job",       t.preparing_s),
-        (JobStage.PREFLIGHT, 15, "Validating the file",     t.preflight_s),
-        (JobStage.RENDERING, 35, "Generating the PRN",      t.rendering_s),
-        (JobStage.SENDING,   50, "Sending to the Z9...",    t.sending_half_s),
-        (JobStage.SENDING,   75, "Sending to the Z9... 50 %", t.sending_quarter_s),
-        (JobStage.SENDING,   95, "Sending to the Z9... 90 %", 0.2),
+        (JobStage.PREPARING, 5,  "Preparing the job",       "validate",  t.preparing_s),
+        (JobStage.PREFLIGHT, 15, "Validating the file",     "preflight", t.preflight_s),
+        (JobStage.RENDERING, 35, "Generating the PRN",      "prn",       t.rendering_s),
+        (JobStage.SENDING,   50, "Sending to the Z9...",    "send",      t.sending_half_s),
+        (JobStage.SENDING,   75, "Sending to the Z9...",    "send",      t.sending_quarter_s),
+        (JobStage.SENDING,   95, "Sending to the Z9...",    "send",      0.2),
     ]
-    for stage, progress, message, delay in stages:
-        sink(_evt(stage, progress, message))
+    for stage, progress, message, step, delay in stages:
+        sink(_evt(stage, progress, message, data={"step": step}))
         await asyncio.sleep(delay)
         if fail_at == stage:
             sink(_evt(JobStage.ERROR, progress, fail_message,
@@ -135,7 +137,10 @@ _LIB_STAGE_MAP: dict[str, tuple[JobStage, int, str]] = {
     "sending":      (JobStage.SENDING,   85, "Sending to the Z9"),
 }
 
-# Stages that report ``done`` / ``total``: progress moves inside [start, end].
+# Stages that report ``done`` / ``total``: progress moves inside [start, end]. Every event
+# also carries the lib stage as ``data.step`` (and ``done`` / ``total`` when measured): the
+# interface names the step, and shows a percentage only where the work is measured; the
+# fixed numbers of the other stages are never shown as an amount of work done.
 _LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
     "raster":       (20, 69),
     "raster_check": (70, 84),
@@ -452,7 +457,7 @@ async def run_real_job(
     from webapp.backend.services.file_inspector import to_file_info
 
     # Initial event: the UI shows something as soon as the 202
-    sink(_evt(JobStage.PREPARING, 2, "Initializing"))
+    sink(_evt(JobStage.PREPARING, 2, "Initializing", data={"step": "init"}))
 
     try:
         # ─── Setup (event loop, fast sync) ──────────────────────────
@@ -536,8 +541,8 @@ async def run_real_job(
                 return
             target_stage, progress, message = mapping
             progress = _stage_progress(stage, data, progress)
-            payload = _serialize_progress_data(data)
-            evt = _evt(target_stage, progress, message, data=payload or None)
+            payload = {**_serialize_progress_data(data), "step": stage}
+            evt = _evt(target_stage, progress, message, data=payload)
             # Thread-safe dispatch to the event loop (sink touches the asyncio queues)
             loop.call_soon_threadsafe(sink, evt)
 

@@ -18,7 +18,7 @@ import PrintButton from './PrintButton.jsx';
  *   file:  import('../../api/types').FileWithPreview | null,
  *   params: any, onParamsChange: (p:any) => void,
  *   advanced: any, onAdvancedChange: (a:any) => void,
- *   progress: number,
+ *   printJob: { step: string|null, fraction: number|null, startedAt: number|null } | null,
  *   onPrint: () => void, onCancel: () => void,
  * }} props
  */
@@ -28,7 +28,7 @@ export default function Sidebar({
   advanced, onAdvancedChange,
   autoX = 0, autoY = 0,
   onPositionReset, centerDisabled = false, onRotate90, xLocked = false,
-  progress, geomStale = false, onPrint, onCancel,
+  printJob = null, geomStale = false, onPrint, onCancel,
 }) {
   const { t } = useTranslation();
   const dimAll = state === UIState.D_NOPAPER;
@@ -122,7 +122,7 @@ export default function Sidebar({
         <div className="h-6"/>
       </div>
 
-      <PrintButton state={state} progress={progress} geomStale={geomStale} onPrint={onPrint} onCancel={onCancel}/>
+      <PrintButton state={state} printJob={printJob} geomStale={geomStale} onPrint={onPrint} onCancel={onCancel}/>
     </aside>
   );
 }

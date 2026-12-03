@@ -244,7 +244,8 @@ export default function App() {
   const [params,   setParams]   = useState(DEFAULT_PARAMS);
   const [advanced, setAdvanced] = useState(DEFAULT_ADVANCED);
   const [jobId,    setJobId]    = useState(null);
-  const { progress, state: jobState, error: jobError } = usePrintJob(jobId);
+  const { progress, state: jobState, error: jobError, step: jobStep, fraction: jobFraction,
+    startedAt: jobStartedAt } = usePrintJob(jobId);
   // Confirmation modal for Cancel
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingPrint, setConfirmingPrint]   = useState(false);
@@ -674,7 +675,7 @@ export default function App() {
               onPositionReset={handlePositionReset}
               centerDisabled={centerDisabled}
               onRotate90={handleRotate90}
-              progress={progress}
+              printJob={{ step: jobStep, fraction: jobFraction, startedAt: jobStartedAt }}
               geomStale={geomStale}
               onPrint={requestPrint}
               onCancel={requestCancel}/>
@@ -688,7 +689,7 @@ export default function App() {
         paper={status?.paper}
         inks={status?.inks}
         job={status?.current_job}
-        progress={progress}
+        printJob={{ step: jobStep, fraction: jobFraction }}
         z9Activity={status?.z9_activity}
         queueSnapshot={queue.snapshot}
         queueOpen={queueOpen}

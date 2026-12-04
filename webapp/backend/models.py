@@ -177,6 +177,11 @@ class PrintParams(BaseModel):
     # PJL EXTRAPASSES of the PCL3GUI path, offered only where the paper declares it; ignored
     # by the PDF path.
     extra_passes: Literal["ON", "OFF"] = "OFF"
+    # EXPERIMENTAL, opt-in (Settings, off by default): lets the PCL3GUI path run on a
+    # printer identified as a Z9 Pro, on the roll and with the Gloss Enhancer OFF only
+    # (freeglaz note 200). Never printed on a Z9 Pro. Ignored on every other printer and
+    # by the PDF path.
+    pcl3gui_z9pro: bool = False
 
     media_source_override: Optional[Literal["AUTO", "MANUALFEED", "ROLL"]] = None
     sheet_width_mm_override: Optional[float] = None

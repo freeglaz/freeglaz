@@ -936,6 +936,9 @@
     "convert_tab_label": "Afficher l'onglet Convertir",
     "convert_tab_hint": "Votre choix est conservé dans ce navigateur.",
     "convert_tab_status": "Expérimental — recherche uniquement. Non validé pour la production.",
+    "pcl3gui_z9pro_label": "Voie PCL3GUI sur la Z9 Pro",
+    "pcl3gui_z9pro_hint": "Permet la voie PCL3GUI (onglet Imprimer, réglages avancés) sur une Z9 Pro, sur rouleau et Gloss Enhancer désactivé seulement. Sans effet sur les autres imprimantes. Votre choix est conservé dans ce navigateur.",
+    "pcl3gui_z9pro_status": "Expérimental — jamais imprimé sur une Z9 Pro. Un essai, un tirage à la fois.",
     "about": {
       "section_title": "À propos",
       "version_label": "Version de freeglaz"
@@ -2885,6 +2888,9 @@
     "z9pro_roll_no_virtual_document": "Z9 Pro sur rouleau : le mode document virtuel n'est pas disponible.",
     "z9pro_roll_position_fixed": "Z9 Pro sur rouleau : l'imprimante décide de la position horizontale, elle ne peut pas être déplacée.",
     "pcl3gui_model_unsupported": "La voie PCL3GUI est disponible sur la Z9 (modèle de base) seulement. Choisissez la voie PDF.",
+    "pcl3gui_z9pro_roll_only": "PCL3GUI sur la Z9 Pro (expérimental) : rouleau seulement. Choisissez la voie PDF.",
+    "pcl3gui_z9pro_gloss_off": "PCL3GUI sur la Z9 Pro (expérimental) : Gloss Enhancer désactivé seulement.",
+    "pcl3gui_z9pro_experimental": "PCL3GUI sur la Z9 Pro est expérimental : jamais imprimé sur une Z9 Pro. L'imprimante peut refuser le travail ou l'imprimer mal, et elle décide de la position horizontale.",
     "pcl3gui_tiff_only": "La voie PCL3GUI imprime des fichiers TIFF seulement.",
     "pcl3gui_media_source": "La voie PCL3GUI imprime en alimentation manuelle ou sur rouleau, pas sur {{source}}.",
     "pcl3gui_page_layout": "La voie PCL3GUI ne prend pas en charge cette mise en page ({{layout}}).",

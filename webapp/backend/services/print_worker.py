@@ -147,6 +147,32 @@ _LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
     "sending":      (85, 99),
 }
 
+def pcl3gui_model_issues(family: Optional[str], params: PrintParams,
+                         media_source: Optional[str]) -> list:
+    """``(code, text)`` refusals of the PCL3GUI path for this printer, the same in the
+    preview and at print time.
+
+    The Z9 (base model) takes it. A printer identified as a Z9 Pro takes it only when the
+    experimental opt-in ``pcl3gui_z9pro`` is set, on the roll and with the Gloss Enhancer
+    OFF (freeglaz note 200); every other printer is refused. ``media_source`` is the
+    geometry's source, None when unknown (the print computes it, then checks again).
+    """
+    from lib.z9_client import printer_model
+    if family == printer_model.FAMILY_Z9:
+        return []
+    if family != printer_model.FAMILY_Z9_PRO or not params.pcl3gui_z9pro:
+        return [("pcl3gui_model_unsupported",
+                 "PCL3GUI is validated on the Z9 (base model) only")]
+    out = []
+    if media_source is not None and media_source != "ROLL":
+        out.append(("pcl3gui_z9pro_roll_only",
+                    "PCL3GUI on the Z9 Pro (experimental): roll only"))
+    if params.gloss_enhancer != "OFF":
+        out.append(("pcl3gui_z9pro_gloss_off",
+                    "PCL3GUI on the Z9 Pro (experimental): Gloss Enhancer OFF only"))
+    return out
+
+
 def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                            family: Optional[str], *, paper_name: Optional[str] = None,
                            modes: Optional[dict] = None) -> tuple[list, dict]:
@@ -177,9 +203,14 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                                                                         params.rendermode)},
                   "raster_px": None, "row_bytes_estimate": None, "page_length_mm": None,
                   "reserves": [], "qualified_on_sheet": None}
-    if family != printer_model.FAMILY_Z9:
-        messages.append(pm.msg("pcl3gui_model_unsupported",
-                               "PCL3GUI is validated on the Z9 (base model) only"))
+    model_issues = pcl3gui_model_issues(family, params,
+                                        geometry.media_source if geometry else None)
+    messages += [pm.msg(code, text) for code, text in model_issues]
+    if family == printer_model.FAMILY_Z9_PRO and geometry is not None and not model_issues:
+        messages.append(pm.msg(
+            "pcl3gui_z9pro_experimental",
+            "PCL3GUI on the Z9 Pro is experimental: never printed on a Z9 Pro, the printer "
+            "may refuse the job or print it wrongly, and it sets the horizontal position"))
     if geometry is None:
         return messages, info
     is_tiff = source.suffix.lower() in (".tif", ".tiff")
@@ -504,12 +535,12 @@ async def run_real_job(
         job = _build_lib_job(source, params, loaded, geometry, original_filename=original_name)
 
         if job.pdl == "PCL3GUI":
-            # Experimental path: Z9 base model, manual feed and roll (notes 181-184, 196).
-            # Refused with the reasons spelled out, before anything is built.
+            # Experimental path: Z9 base model, manual feed and roll (notes 181-184, 196);
+            # Z9 Pro on the roll, GE OFF, only when opted in (note 200). Refused with the
+            # reasons spelled out, before anything is built.
             from lib.z9_client import pcl3gui
-            issues = []
-            if family != printer_model.FAMILY_Z9:
-                issues.append("PCL3GUI is validated on the Z9 (base model) only")
+            issues = [text for _, text in pcl3gui_model_issues(family, params,
+                                                               geometry.media_source)]
             issues += pcl3gui.static_issues(job)
             if issues:
                 raise Z9PrintError("PCL3GUI: " + "; ".join(issues))

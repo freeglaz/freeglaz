@@ -13,6 +13,7 @@ import { useTheme } from './hooks/useTheme.js';
 import { useQueue } from './hooks/useQueue.js';
 import { useRoute } from './hooks/useRoute.js';
 import { useShowConvertTab } from './hooks/useShowConvertTab.js';
+import { usePcl3guiZ9Pro } from './hooks/usePcl3guiZ9Pro.js';
 import { takeDroppedFile } from './lib/fileIO.js';
 import TopNav from './components/TopNav/TopNav.jsx';
 import PapersPage from './components/Papers/PapersPage.jsx';
@@ -89,7 +90,7 @@ function suggestOrientation(sheet_w, sheet_h, image_w, image_h) {
 // absolute position → delta conversion uses the effective dimensions passed as
 // arguments — the Pydantic backend always expects a delta from the
 // default centering (PrintParams.offset_x_mm), webapp API unchanged.
-function toBackendParams(params, advanced, autoX, autoY) {
+function toBackendParams(params, advanced, autoX, autoY, pcl3guiZ9Pro = false) {
   const effX = advanced.positionX ?? autoX;
   const effY = advanced.positionY ?? autoY;
   return {
@@ -105,6 +106,8 @@ function toBackendParams(params, advanced, autoX, autoY) {
     pdl:            advanced.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF',
     quantization:   backendQuantization(advanced),
     extra_passes:   backendExtraPasses(advanced),
+    // Experimental opt-in (Settings): PCL3GUI on a Z9 Pro; ignored by the backend elsewhere.
+    pcl3gui_z9pro:  Boolean(pcl3guiZ9Pro),
   };
 }
 
@@ -116,6 +119,7 @@ export default function App() {
   // Convert is experimental → its tab is hidden by default, opt-in in Settings.
   // Single source of truth here; passed to TopNav (gate) and Settings (control).
   const { showConvertTab, setShowConvertTab } = useShowConvertTab();
+  const { pcl3guiZ9Pro, setPcl3guiZ9Pro } = usePcl3guiZ9Pro();
   const { status, stale, reconnect } = useStatus();
   const { file, error, load, loadFromId, loadDropped, clear, updatePreview, loading: fileLoading } = useFileLoader();
   const loadRef = useRef(load);   // stable handle for the Dock-drop listener (registered once, below)
@@ -381,11 +385,11 @@ export default function App() {
   useEffect(() => {
     if (!fileId) return;
     const handle = setTimeout(() => {
-      updatePreview(toBackendParams(paramsEff, advancedEff, autoX, autoY), fileId);
+      updatePreview(toBackendParams(paramsEff, advancedEff, autoX, autoY, pcl3guiZ9Pro), fileId);
     }, 300);
     return () => clearTimeout(handle);
     // paperKey: re-fetch on a paper change (Bug A). Stable string, not the object.
-  }, [fileId, paramsEff, advancedEff, autoX, autoY, updatePreview, paperKey]);
+  }, [fileId, paramsEff, advancedEff, autoX, autoY, updatePreview, paperKey, pcl3guiZ9Pro]);
 
   // GE state hygiene (O1): a paper the firmware does not report as gloss-enhancer-
   // capable (False OR unknown) is sent OFF, the control disabled — now derived in
@@ -481,7 +485,7 @@ export default function App() {
     if (!file) return;
     const { job_id } = await postPrint({
       file_id: file.info.id,
-      params: toBackendParams(paramsEff, advancedEff, autoX, autoY),
+      params: toBackendParams(paramsEff, advancedEff, autoX, autoY, pcl3guiZ9Pro),
     });
     setJobId(job_id);
   }
@@ -650,7 +654,9 @@ export default function App() {
         ) : isSettingsRoute ? (
           <SettingsPage
             showConvertTab={showConvertTab}
-            onShowConvertTabChange={setShowConvertTab}/>
+            onShowConvertTabChange={setShowConvertTab}
+            pcl3guiZ9Pro={pcl3guiZ9Pro}
+            onPcl3guiZ9ProChange={setPcl3guiZ9Pro}/>
         ) : isLogsRoute ? (
           <LogsPage/>
         ) : isProfilsRoute ? (

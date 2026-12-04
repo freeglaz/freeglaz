@@ -67,11 +67,11 @@ def free_space(path) -> Optional[int]:
     return None if usage.total == 0 else usage.free
 
 
-def ram_backed(path) -> Optional[bool]:
+def ram_backed(path, mountinfo="/proc/self/mountinfo") -> Optional[bool]:
     """Whether ``path`` lies on a file system held in memory (Linux tmpfs or ramfs). None when
     the system does not say (no /proc/self/mountinfo: macOS, Windows)."""
     try:
-        lines = Path("/proc/self/mountinfo").read_text().splitlines()
+        lines = Path(mountinfo).read_text().splitlines()
     except OSError:
         return None
     target = str(_existing(path).resolve())
@@ -87,9 +87,9 @@ def ram_backed(path) -> Optional[bool]:
     return None if fstype is None else fstype in ("tmpfs", "ramfs")
 
 
-def _meminfo() -> dict:
+def _meminfo(path="/proc/meminfo") -> dict:
     out = {}
-    for line in Path("/proc/meminfo").read_text().splitlines():
+    for line in Path(path).read_text().splitlines():
         key, _, value = line.partition(":")
         parts = value.split()
         if parts:
@@ -97,15 +97,17 @@ def _meminfo() -> dict:
     return out
 
 
-def _cgroup_limits() -> tuple:
+def _cgroup_limits(proc_cgroup="/proc/self/cgroup", root="/sys/fs/cgroup") -> tuple:
     """(memory still allowed, hard limit with its swap) of the process's cgroup v2 and its
-    ancestors, the tightest of each; (None, None) without a limit or without cgroup v2."""
+    ancestors, the tightest of each; (None, None) without a limit or without cgroup v2. A
+    cgroup whose swap is not accounted (no ``memory.swap.max``: swap accounting off) may swap
+    beyond ``memory.max``: it sets no hard limit."""
     try:
-        rel = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines()
+        rel = next(line[3:] for line in Path(proc_cgroup).read_text().splitlines()
                    if line.startswith("0::"))
     except (OSError, StopIteration):
         return None, None
-    root = Path("/sys/fs/cgroup")
+    root = Path(root)
     node = (root / rel.strip().lstrip("/")).resolve()
     left = hard = None
     while True:
@@ -123,7 +125,7 @@ def _cgroup_limits() -> tuple:
                 raw_swap = (node / "memory.swap.max").read_text().strip()
                 swap = None if raw_swap == "max" else int(raw_swap)
             except (OSError, ValueError):
-                swap = 0
+                swap = None                         # not accounted: no hard limit known
             left = max(0, limit - current) if left is None else min(left, max(0, limit - current))
             this_hard = None if swap is None else limit + swap
             if this_hard is not None:

@@ -69,6 +69,42 @@ def test_an_interrupted_pdf_transmission_says_how_much_left(tmp_path):
     assert sink.connections == 1
 
 
+def test_bytes_sent_within_the_first_mib_are_counted(tmp_path, monkeypatch):
+    """A connection lost inside the first MiB: what left the machine is said, to the byte,
+    never "no byte" (the count used to move only after each whole MiB)."""
+    import socket
+
+    class Flaky:                                  # accepts ten writes of 4 KiB, then resets
+        writes = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def setsockopt(self, *args):
+            pass
+
+        def settimeout(self, *args):
+            pass
+
+        def send(self, data, flags=0):
+            Flaky.writes += 1
+            if Flaky.writes > 10:
+                raise ConnectionResetError("connection reset by peer")
+            return min(4096, len(data))
+
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: Flaky())
+    tif, w, h = _noise(tmp_path)
+    sink = _Sink()
+    with pytest.raises(Z9SendError) as e:
+        _ops_to(sink).send(_pdf_job(tif, w, h), work_dir=tmp_path / "spool")
+    sink.srv.close()
+    assert "Transmission interrupted after 40960 of" in str(e.value)
+    assert "No byte" not in str(e.value)
+
+
 def test_a_refused_pdf_transmission_says_nothing_was_sent(tmp_path):
     import functools
     import socket

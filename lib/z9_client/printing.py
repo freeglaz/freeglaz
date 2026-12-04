@@ -1042,7 +1042,8 @@ class PrintOps:
                         (a 1.5GB job can take minutes under backpressure). This
                         is a per-operation stall guard, NOT a global cap that
                         would cut a legitimate in-progress transfer.
-        :param on_sent: optional ``callback(bytes_sent, total)`` after each chunk
+        :param on_sent: optional ``callback(bytes_sent, total)`` after every write the
+                        socket accepts (bytes handed to the system, to the byte)
         :return: 0 on success (historical contract: callers test ``rc == 0``)
         :raises Z9SendError: connection refused, incomplete transfer, or I/O error
         """
@@ -1077,8 +1078,10 @@ class PrintOps:
                             n = s.send(view, _MSG_NOSIGNAL)
                             view = view[n:]
                             sent += n
-                        if on_sent is not None:
-                            on_sent(sent, total)
+                            # every accepted write, so that an interruption says, to the
+                            # byte, how much left the machine (not to the MiB)
+                            if on_sent is not None:
+                                on_sent(sent, total)
                 if sent != total:
                     raise Z9SendError(
                         f"Incomplete transfer: {sent}/{total} bytes sent to the Z9"

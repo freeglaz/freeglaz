@@ -9,6 +9,7 @@ import WakeButton from './WakeButton.jsx';
 import CalibrationBadge from './CalibrationBadge.jsx';
 import ProfilingBadge from './ProfilingBadge.jsx';
 import JobQueueButton from '../JobQueue/JobQueueButton.jsx';
+import { stepKey } from '../../lib/printProgress.js';
 
 /**
  * Bottom bar, fixed height 36px. Left: Z9 state. Center: 8 ink
@@ -20,7 +21,7 @@ import JobQueueButton from '../JobQueue/JobQueueButton.jsx';
  * @param {() => void} p.onToggleQueue Toggle panel open
  */
 export default function StatusBar({
-  state, paper, inks, job, progress = 0,
+  state, paper, inks, job, printJob = null,
   printerModel, printerFamily,   // status.model / status.family — the name shown
   z9Activity,     // status.z9_activity — physical printer state (Processing/Drying…)
   queueSnapshot, queueOpen, queueButtonRef, onToggleQueue,
@@ -102,9 +103,14 @@ export default function StatusBar({
       <div className="flex-1"/>
       {printing && job ? (
         <div className="flex items-center gap-2.5">
-          <span className="font-mono text-text-strong tabular-nums">{job.id?.slice(0, 23) || 'job'} · {fmtPct(progress * 100)}</span>
+          <span className="font-mono text-text-strong tabular-nums">
+            {job.id?.slice(0, 23) || 'job'} · {t(stepKey(printJob?.step))}
+            {printJob?.fraction != null && ` · ${fmtPct(printJob.fraction * 100)}`}
+          </span>
           <div className="w-[120px] h-1 bg-sunken rounded-full overflow-hidden">
-            <div className="h-full bg-accent" style={{ width: `${progress * 100}%` }}/>
+            {printJob?.fraction != null
+              ? <div key="measured" className="h-full bg-accent" style={{ width: `${printJob.fraction * 100}%` }}/>
+              : <div key="activity" className="h-full w-full bg-accent opacity-60 animate-pulse"/>}
           </div>
         </div>
       ) : (

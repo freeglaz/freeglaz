@@ -83,9 +83,15 @@ HANDOFF_TIMEOUT_S = 2.0
 # home for this advert.
 
 
+# Resolved once, when this module is imported, i.e. before the backend starts: the backend
+# then points tempfile and TMPDIR at its working storage (work_storage.setup), and an advert
+# written there would be invisible to a later launch, which looks in the user's own
+# temporary directory (macOS, where XDG_RUNTIME_DIR is not set).
+_INSTANCE_DIR = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+
+
 def _instance_file() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return Path(base) / "freeglaz-instance.json"
+    return Path(_INSTANCE_DIR) / "freeglaz-instance.json"
 
 
 # Identifies THIS process in the advert. Not the pid: under Flatpak every instance

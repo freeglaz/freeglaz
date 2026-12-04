@@ -17,7 +17,8 @@
 """Management of temporary storage for webapp uploads.
 
 Files are stored in ``<ROOT>/<uuid4>/source.<ext>``.
-Default ROOT = /tmp/freeglaz-webapp. The tests monkeypatch it.
+Default ROOT = ``<work dir>/uploads`` (``paths.work_dir()``: the user cache directory,
+on disk, never ``/tmp``). The tests monkeypatch it.
 """
 import logging
 import re
@@ -27,9 +28,11 @@ import uuid
 from pathlib import Path
 from typing import Optional, Tuple
 
+from webapp.backend.paths import work_dir
+
 logger = logging.getLogger(__name__)
 
-ROOT = Path("/tmp/freeglaz-webapp")
+ROOT = work_dir() / "uploads"
 
 _UUID4_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -101,6 +104,38 @@ def get_original_name(file_id: str) -> Optional[str]:
         return name_file.read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
+
+
+# Where a stored file comes from when freeglaz made it (a conversion): source file, intent
+# and parameters, paper and destination profile. Kept beside the file, never sent as a path.
+_PROVENANCE_FILE = ".provenance.json"
+
+
+def save_provenance(dir_path: Path, provenance: dict) -> None:
+    import json
+    (dir_path / _PROVENANCE_FILE).write_text(json.dumps(provenance, ensure_ascii=False),
+                                             encoding="utf-8")
+
+
+def get_provenance(file_id: str) -> Optional[dict]:
+    import json
+    dir_path = get_storage(file_id)
+    if dir_path is None:
+        return None
+    p = dir_path / _PROVENANCE_FILE
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def discard(file_id: str) -> None:
+    """Remove a stored file and its folder (a conversion that did not complete)."""
+    dir_path = get_storage(file_id)
+    if dir_path is not None:
+        shutil.rmtree(dir_path, ignore_errors=True)
 
 
 def cleanup_all() -> None:

@@ -24,7 +24,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional
 
 from webapp.backend.models import (
     JobEvent, JobStage, PrintJobState, PrintParams,
@@ -42,6 +42,9 @@ class _JobSlot:
     state: PrintJobState
     subscribers: list[asyncio.Queue] = field(default_factory=list)
     task: Optional[asyncio.Task] = None
+    # PrintControl of a real job (lib.z9_client.printing): cooperative cancellation
+    # up to the start of transmission. None for the mock worker.
+    control: Optional[Any] = None
 
 
 class JobStore:
@@ -69,6 +72,15 @@ class JobStore:
         slot = self._slots.get(job_id)
         if slot:
             slot.task = task
+
+    def attach_control(self, job_id: str, control: Any) -> None:
+        slot = self._slots.get(job_id)
+        if slot:
+            slot.control = control
+
+    def get_control(self, job_id: str) -> Optional[Any]:
+        slot = self._slots.get(job_id)
+        return slot.control if slot else None
 
     def publish(self, job_id: str, event: JobEvent) -> None:
         """Append to the history + put_nowait to all subscribers."""
@@ -140,6 +152,9 @@ class JobStore:
         """Lifespan shutdown: cancel all tasks still in progress."""
         tasks = [s.task for s in self._slots.values()
                  if s.task and not s.task.done()]
+        for s in self._slots.values():
+            if s.control is not None:
+                s.control.cancel()          # stop worker threads before transmission
         for t in tasks:
             t.cancel()
         if tasks:

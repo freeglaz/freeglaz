@@ -35,8 +35,12 @@ def test_tiff_upload_info_preview_roundtrip(sample_tiff_path):
     assert abs(info["width_mm"] - 5.4186) < 0.01
     assert info["is_printable"] is True
     assert info["blocking_issues"] == []
-    # 8-bit + embedded sRGB -> 1 warning "TIFF 8-bit"
-    assert any("8-bit" in w for w in info["warnings"])
+    # 8-bit: carried in 16 bits by the PDF path, without loss: a technical fact, no
+    # longer a warning (note 198, Q10)
+    assert info["warnings"] == []
+    promoted = [m for m in info["messages"] if m["code"] == "pdf_promoted_16bit"]
+    assert len(promoted) == 1 and promoted[0]["level"] == "technical"
+    assert promoted[0]["params"] == {"bits": 8} and "8-bit" in promoted[0]["text"]
     # icc_name may be "" (Pillow generates an sRGB with an empty desc tag) — the
     # invariant that matters is that extraction was attempted without crashing.
     assert info["icc_name"] is not None
@@ -64,6 +68,7 @@ def test_tiff_without_icc_is_accepted_and_printable(tmp_path):
     assert info["is_printable"] is True
     assert info["blocking_issues"] == []
     assert any("ICC" in w for w in info["warnings"])
+    assert [m["code"] for m in info["messages"] if m["level"] == "warning"] == ["icc_none"]
 
 
 def test_pdf_upload_is_rejected(sample_pdf_path):

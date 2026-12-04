@@ -66,13 +66,19 @@ for (const c of IDENTITY_CODES) {
   assert(both(`errors.${c}`), `errors.${c} translated`);
 }
 const diffCodes = ['method_differs', 'instrument_differs', 'condition_differs', 'spectral_differs',
-  'calibration_standard_differs', 'method_unknown', 'instrument_unknown', 'condition_unknown', 'calibration_standard_unknown'];
+  'calibration_standard_differs', 'method_unknown', 'instrument_unknown', 'condition_unknown', 'calibration_standard_unknown',
+  'unit_differs', 'unit_unknown', 'uv_filter_differs', 'source_profile_not_established'];
+assert(ident.includes('"unit_differs"') && ident.includes('"unit_unknown"') && ident.includes('"uv_filter_differs"')
+       && binputs.includes('"source_profile_not_established"'), 'per-unit, UV filter and source-profile codes in the backend');
+const profileReasons = [...binputs.matchAll(/_not_established\("([a-z_]+)"/g)].map((m) => m[1]);
+assert(profileReasons.length >= 5 && [...new Set(profileReasons), 'unreadable_profile', 'manifest_incomplete']
+  .every((c) => both(`measurement.profile_reason.${c}`)), `every reason a source profile is not established is translated (${[...new Set(profileReasons)]})`);
 assert(ident.includes('f"{code}_differs"') && ident.includes('f"{code}_unknown"') && ident.includes('"condition_differs"')
        && ident.includes('"spectral_differs"') && ident.includes('"calibration_standard_differs"')
        && ident.includes('"condition_unknown"') && ident.includes('"calibration_standard_unknown"'), 'difference codes produced by compare_identities');
 assert(diffCodes.every((c) => both(`measurement.difference.${c}`)), 'every difference translated');
-const remedies = new Set([...binputs.matchAll(/"((?:exclude_scan|use_base_last|remove_extra_chart|remove_or_fix_the_record))"/g)].map((m) => m[1]));
-assert(remedies.size === 4, `4 remedies in build_inputs (${[...remedies]})`);
+const remedies = new Set([...binputs.matchAll(/"((?:exclude_scan|use_base_last|remove_extra_chart|remove_or_fix_the_record|remove_source_profile))"/g)].map((m) => m[1]));
+assert(remedies.size === 5, `5 remedies in build_inputs (${[...remedies]})`);
 assert([...remedies, 'exclude_scan'].every((c) => both(`measurement.remedy.${c}`)), 'every remedy translated');
 const mconds = /M_CONDITIONS = \(([^)]*)\)/.exec(ident)[1].match(/"([^"]+)"/g).map((s) => s.replaceAll('"', ''));
 const conds = [...mconds, 'D65', 'fixed', 'unknown'];

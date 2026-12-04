@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 import JobItem from './JobItem.jsx';
 import JobPreviewPopover from './JobPreviewPopover.jsx';
 import ConfirmModal from '../ui/ConfirmModal.jsx';
+import { queueShortcut } from '../../lib/platform.js';
+import { jobDisplayName } from '../../lib/queueJob.js';
 
 // P3.H: UX pivot hover → click. The preview opens on an explicit click
 // on a job, no longer on hover. Avoids the flickering observed in live
@@ -302,7 +304,7 @@ export default function JobQueuePanel({
       <ConfirmModal
         open={!!confirmingRemove}
         title={t('queue.modal_cancel_confirm_title')}
-        message={t('queue.modal_remove_message', { name: confirmingRemove?.name || t('queue.modal_remove_unnamed') })}
+        message={t('queue.modal_remove_message', { name: (confirmingRemove ? jobDisplayName(confirmingRemove) : '') || t('queue.modal_remove_unnamed') })}
         confirmLabel={t('queue.action_delete')}
         cancelLabel={t('common.cancel')}
         confirmKind="danger"
@@ -328,7 +330,7 @@ export default function JobQueuePanel({
         open={!!confirmingReprint}
         title={t('print.modal_reprint_confirm_title')}
         message={t('print.modal_reprint_confirm_message', {
-          name: confirmingReprint?.name || t('queue.modal_remove_unnamed'),
+          name: (confirmingReprint ? jobDisplayName(confirmingReprint) : '') || t('queue.modal_remove_unnamed'),
         })}
         confirmLabel={t('print.modal_reprint_confirm_button')}
         cancelLabel={t('common.cancel')}
@@ -629,7 +631,7 @@ function Footer() {
   const { t } = useTranslation();
   return (
     <div className="px-4 py-2 border-t border-border-soft flex items-center gap-3 text-tiny text-text-faint">
-      <span><kbd className="font-mono text-text-muted">⌘J</kbd> {t('queue.footer_kbd_toggle')}</span>
+      <span><kbd className="font-mono text-text-muted">{queueShortcut()}</kbd> {t('queue.footer_kbd_toggle')}</span>
       <span><kbd className="font-mono text-text-muted">Esc</kbd> {t('queue.footer_kbd_close')}</span>
       <div className="flex-1"/>
       <span className="text-text-faint">{t('queue.footer_autorefresh')}</span>

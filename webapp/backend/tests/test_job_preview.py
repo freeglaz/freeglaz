@@ -268,3 +268,182 @@ def test_generate_thumbnail_from_pdf_succeeds(tmp_path):
     with Image.open(out) as img:
         assert img.format == "JPEG"
         assert max(img.size) <= 512
+
+
+# ─── composite of a turned job: the content the two print paths generate ──────
+#
+# The thumbnail is compared with what each engine really produces for the job: the image
+# inside the PDF/X-4 that the PDF path builds, and the rows decoded from the PCL3GUI PRN
+# (not with another intermediate representation).
+
+import numpy as np                                                      # noqa: E402
+
+PPI = 300
+SRC_W, SRC_H = 1200, 720                       # landscape, 101.6 x 61 mm at 300 ppi
+RED, BLUE = (220, 20, 20), (20, 40, 220)
+
+
+def _asymmetric_source(path: Path) -> np.ndarray:
+    """White, a red square near the top-left corner and a blue one near the top-right:
+    every turn and every mirror tells apart, and a square must stay square."""
+    import tifffile
+    from PIL import ImageCms
+    a = np.full((SRC_H, SRC_W, 3), 255, np.uint8)
+    a[60:300, 60:300] = RED
+    a[60:300, 900:1140] = BLUE
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()  # the PDF path needs one
+    tifffile.imwrite(path, a, photometric="rgb", resolution=(PPI, PPI), resolutionunit="INCH",
+                     metadata=None, extratags=[(34675, "B", len(icc), icc, False)])
+    return a
+
+
+def _markers(img: np.ndarray) -> dict:
+    """Centroid (x, y as fractions of the image) and box ratio of each marker."""
+    out = {}
+    for name, (r, g, b) in (("red", RED), ("blue", BLUE)):
+        mask = ((np.abs(img[..., 0].astype(int) - r) < 60) & (np.abs(img[..., 1].astype(int) - g) < 60)
+                & (np.abs(img[..., 2].astype(int) - b) < 60))
+        ys, xs = np.nonzero(mask)
+        assert len(xs), name
+        h, w = img.shape[:2]
+        out[name] = (xs.mean() / w, ys.mean() / h,
+                     (xs.max() - xs.min() + 1) / (ys.max() - ys.min() + 1))
+    return out
+
+
+def _job(tif: Path, orientation: int, **kw):
+    from lib.z9_client.printing import PrintJob
+    wo, ho = (SRC_H, SRC_W) if orientation in (90, 270) else (SRC_W, SRC_H)
+    fields = dict(tiff_path=tif, paper_id="0123456789ABCDEF0123456789ABCDEF",
+                  paper_name="test", media_source="MANUALFEED", sheet_w_mm=210.0,
+                  sheet_h_mm=297.0, image_w_mm=wo / PPI * 25.4, image_h_mm=ho / PPI * 25.4,
+                  offset_x_mm=20.0, offset_y_mm=30.0, gloss="OFF", quality="HIGH",
+                  rendermode="COLOR", max_detail="OFF", drytime="NORMAL", cutter="ON",
+                  copies=1, orientation=orientation, username="t")
+    fields.update(kw)
+    return PrintJob(**fields)
+
+
+def _pdf_path_content(job, tmp_path: Path) -> np.ndarray:
+    """The image of the PDF/X-4 the PDF path builds for this job, as 8-bit RGB."""
+    import pikepdf
+    from lib.z9_client.client import Z9Client
+    from lib.z9_client.printing import PrintOps
+    client = Z9Client.__new__(Z9Client)
+    client.host, client.admin_pwd = "127.0.0.1", None
+    pdf = tmp_path / f"o{job.orientation}.pdf"
+    PrintOps(client).build_pdfx4(job, pdf)
+    with pikepdf.open(pdf) as doc:
+        (name, raw), = list(doc.pages[0].images.items())
+        w, h = int(raw.Width), int(raw.Height)
+        assert int(raw.BitsPerComponent) == 16
+        px = np.frombuffer(raw.read_bytes(), ">u2").reshape(h, w, 3)
+    return (px >> 8).astype(np.uint8)
+
+
+def _pcl3gui_content(job, tmp_path: Path) -> np.ndarray:
+    """The rows of the PCL3GUI PRN built for this job, decoded."""
+    from lib.z9_client import pcl3gui
+    from lib.z9_client.printing import pjl_geometry
+    job.pdl = "PCL3GUI"
+    prn = tmp_path / f"o{job.orientation}.prn"
+    pcl3gui.build_prn(job, prn, pjl_geometry(job), username="t", timestamp="20261202000000",
+                      job_uuid="00000000-0000-4000-8000-000000000001", job_name="t")
+    rows = []
+    info = pcl3gui.decode_prn(prn, rows.append)
+    return np.frombuffer(b"".join(rows), np.uint8).reshape(info["rows"], info["width"], 3)
+
+
+def _composite_image_region(out: Path, job, orientation) -> np.ndarray:
+    scale = job_preview.COMPOSITE_MAX_PAPER_DIM_PX / max(job.sheet_w_mm, job.sheet_h_mm)
+    m = job_preview.COMPOSITE_PAPER_MARGIN_PX
+    x0, y0 = m + round(job.offset_x_mm * scale), m + round(job.offset_y_mm * scale)
+    w, h = round(job.image_w_mm * scale), round(job.image_h_mm * scale)
+    with Image.open(out) as im:
+        return np.asarray(im.convert("RGB"))[y0:y0 + h, x0:x0 + w]
+
+
+@pytest.mark.parametrize("orientation", [0, 90, 180, 270])
+def test_composite_shows_the_content_both_paths_print(tmp_path, orientation):
+    src = tmp_path / "src.tif"
+    a = _asymmetric_source(src)
+    job = _job(src, orientation)
+    pdf = _pdf_path_content(job, tmp_path)
+    prn = _pcl3gui_content(_job(src, orientation), tmp_path)
+    # the two engines turn the same way: np.rot90, counter-clockwise
+    assert np.array_equal(pdf, prn) and np.array_equal(prn, np.rot90(a, orientation // 90))
+    out = job_preview.render_page_composite(
+        src, f"JA5-o{orientation}", sheet_w_mm=job.sheet_w_mm, sheet_h_mm=job.sheet_h_mm,
+        image_w_mm=job.image_w_mm, image_h_mm=job.image_h_mm, image_x_mm=job.offset_x_mm,
+        image_y_mm=job.offset_y_mm, media_source="MANUAL_FEED", orientation=orientation)
+    thumb = _composite_image_region(out, job, orientation)
+    printed, shown = _markers(prn), _markers(thumb)
+    for name in ("red", "blue"):
+        px, py, _ = printed[name]
+        sx, sy, ratio = shown[name]
+        assert abs(sx - px) < 0.04 and abs(sy - py) < 0.04, (name, printed, shown)
+        assert 0.8 < ratio < 1.25, (name, ratio)            # proportions kept: square stays square
+    # placement and margins: white around the pasted image, inside the white sheet
+    with Image.open(out) as im:
+        c = np.asarray(im.convert("RGB")).astype(int)
+    scale = job_preview.COMPOSITE_MAX_PAPER_DIM_PX / 297.0
+    m = job_preview.COMPOSITE_PAPER_MARGIN_PX
+    assert (c[m + 2, m + 2] > 245).all()                            # sheet corner left white
+    assert (c[m + round(30 * scale) - 3, m + round(20 * scale) - 3] > 245).all()  # just outside
+
+
+@pytest.mark.parametrize("orientation", [0, 90, 180, 270])
+def test_composite_gloss_window_follows_the_turned_image(tmp_path, orientation):
+    """The gloss enhancer overlay outlines the image as placed, after the turn."""
+    src = tmp_path / "src.tif"
+    _asymmetric_source(src)
+    job = _job(src, orientation)
+    kw = dict(sheet_w_mm=job.sheet_w_mm, sheet_h_mm=job.sheet_h_mm, image_w_mm=job.image_w_mm,
+              image_h_mm=job.image_h_mm, image_x_mm=job.offset_x_mm, image_y_mm=job.offset_y_mm,
+              media_source="MANUAL_FEED", orientation=orientation)
+    off = job_preview.render_page_composite(src, "off", gloss_enhancer=False, **kw)
+    with Image.open(off) as im:
+        a = np.asarray(im.convert("RGB")).astype(int)
+    on = job_preview.render_page_composite(src, "on", gloss_enhancer=True, **kw)
+    with Image.open(on) as im:
+        b = np.asarray(im.convert("RGB")).astype(int)
+    ys, xs = np.nonzero(np.abs(a - b).sum(-1) > 45)        # JPEG ringing aside
+    scale = job_preview.COMPOSITE_MAX_PAPER_DIM_PX / 297.0
+    m = job_preview.COMPOSITE_PAPER_MARGIN_PX
+    x0, y0 = m + round(job.offset_x_mm * scale), m + round(job.offset_y_mm * scale)
+    x1, y1 = x0 + round(job.image_w_mm * scale) - 1, y0 + round(job.image_h_mm * scale) - 1
+    assert abs(xs.min() - x0) <= 3 and abs(xs.max() - x1) <= 3, (xs.min(), x0, xs.max(), x1)
+    assert abs(ys.min() - y0) <= 3 and abs(ys.max() - y1) <= 3, (ys.min(), y0, ys.max(), y1)
+
+
+def test_composite_turns_the_reduced_image_only(tmp_path, monkeypatch):
+    """Memory stays bounded: the turn applies to the image the loader already reduced
+    (at most _LOAD_MAX_SIDE_PX), never to the full raster."""
+    src = tmp_path / "big.tif"
+    _make_tiff(src, w=6000, h=2500)
+    sizes = []
+    real = Image.Image.transpose
+
+    def spy(self, method):
+        sizes.append(self.size)
+        return real(self, method)
+
+    monkeypatch.setattr(Image.Image, "transpose", spy)
+    out = job_preview.render_page_composite(
+        src, "big", sheet_w_mm=610.0, sheet_h_mm=520.0, image_w_mm=2500 / 300 * 25.4,
+        image_h_mm=6000 / 300 * 25.4, image_x_mm=5.0, image_y_mm=5.0, media_source="ROLL",
+        orientation=90)
+    assert out is not None and sizes
+    assert max(max(s) for s in sizes) <= job_preview._LOAD_MAX_SIDE_PX
+
+
+def test_composite_orientation_zero_is_unchanged(tmp_path):
+    """No orientation given (older callers) and 0 give the same thumbnail."""
+    src = tmp_path / "src.tif"
+    _asymmetric_source(src)
+    kw = dict(sheet_w_mm=210.0, sheet_h_mm=297.0, image_w_mm=SRC_W / PPI * 25.4,
+              image_h_mm=SRC_H / PPI * 25.4, image_x_mm=20.0, image_y_mm=30.0,
+              media_source="MANUAL_FEED")
+    a = job_preview.render_page_composite(src, "a", **kw).read_bytes()
+    b = job_preview.render_page_composite(src, "b", orientation=0, **kw).read_bytes()
+    assert a == b

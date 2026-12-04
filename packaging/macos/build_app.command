@@ -52,6 +52,12 @@ fi
 # allowed". TMPDIR (/var/folders) is not file-provider managed, so signing
 # there is clean. On a CI runner there is no file provider and this is simply
 # a scratch build dir.
+# Native kernel of the PCL3GUI error diffusion (lib/z9_client/native/fgquant.c), built here
+# with the platform clang, for the bundle's minimum macOS (LSMinimumSystemVersion of
+# freeglaz.spec; the Mach-O guard below checks it). freeglaz.spec refuses to build without it.
+echo "==> Building the native quantisation kernel…"
+MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}" python3 lib/z9_client/native/build.py
+
 BUILD_ROOT="${TMPDIR:-/tmp}/freeglaz-pkg"
 APP="$BUILD_ROOT/dist/freeglaz.app"
 echo "==> Building freeglaz.app with PyInstaller (in $BUILD_ROOT)…"

@@ -4,11 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, Info, Loader2, Pause, Play, Send, Usb, X, XCircle } from 'lucide-react';
 import Stepper from '../wizards/shared/Stepper.jsx';
 import StripMap from './StripMap.jsx';
+import ChartLocator from './ChartLocator.jsx';
 import { errorText } from '../../lib/errorText.js';
 import { instrumentLabel } from '../../lib/measurementMethod.js';
 import {
-  STEPS, allowed, canCreate, conditionChoices, createPresenceWatch, durability, presenceState, problem, progress,
-  promptView, publishChecks, recentEvents, startBlock, stepOf, watchesPresence,
+  STEPS, allowed, canCreate, chartLocator, conditionChoices, createPresenceWatch, durability, presenceState, problem,
+  progress, promptView, publishChecks, recentEvents, startBlock, stepOf, stripColumn, watchesPresence,
 } from '../../lib/externalSession.js';
 
 /**
@@ -363,6 +364,11 @@ function ReadStep({ t, snap, session, can, confirm, setConfirm, correctPick, set
         <div className="rounded-md border border-accent bg-accent-soft px-4 py-3" data-expected-pass={pv.pass}>
           <div className="text-tiny uppercase tracking-[0.06em] text-text-muted">{t('external_measure.read.expected')}</div>
           <div className="text-[28px] font-semibold font-mono text-accent leading-tight">{pv.pass}</div>
+          {stripColumn(snap, pv.pass) != null && (
+            <p className="text-xs2 font-semibold text-text-strong" data-expected-column={stripColumn(snap, pv.pass)}>
+              {t('external_measure.read.in_column', { column: stripColumn(snap, pv.pass), count: chartLocator(snap)?.columns })}
+            </p>
+          )}
           {pv.readBefore && <p className="text-tiny text-icc-warn-deep">{t('external_measure.read.reread')}</p>}
           <p className="text-xs2 text-text-strong mt-1">{t('external_measure.read.how')}</p>
           <div className="flex gap-2 mt-2">
@@ -400,6 +406,7 @@ function ReadStep({ t, snap, session, can, confirm, setConfirm, correctPick, set
         <DurabilityLine t={t} snap={snap}/>
       </div>
       <StripMap snap={snap}/>
+      <ChartLocator snap={snap}/>
       {!snap?.running && allowed(snap, 'correct') && saved.length > 0 && (
         <CorrectBox t={t} saved={saved} session={session} pick={correctPick} setPick={setCorrectPick}
                     confirm={confirm} setConfirm={setConfirm} can={can}/>

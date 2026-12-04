@@ -1,0 +1,147 @@
+<!-- getSupportedPrintmodes of a DesignJet Z9 24in (JGR9_09_26_06.1), read on 2026-12-01 (freeglaz note 194, E0). Trimmed to the COLOR contone modes and the halftone mode, the custom paper key replaced by a placeholder; raw answer sha256 5e0c6d564d212901ac1345e678ad341a72d6b08d8ac23b6d89c26c747a142355. -->
+<SOAP-ENV:Envelope xmlns="http://www.bpo.hp.com/PaperManagement" xmlns:ColorSpaces="http://www.bpo.hp.com/ColorSpaces" xmlns:EngineOperations="http://www.bpo.hp.com/EngineOperations" xmlns:Languages="http://www.bpo.hp.com/Languages" xmlns:PaperDetails="http://www.bpo.hp.com/PaperDetails" xmlns:PublicIcc="http://www.bpo.hp.com/PublicIcc" xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/" xmlns:SelectorList="http://www.bpo.hp.com/SelectorList" xmlns:cds="http://www.bpo.hp.com/cds" xmlns:printmodeList="http://www.bpo.hp.com/printmodeList" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" >
+    <SOAP-ENV:Body >
+        <GET-SUPPORTED-PRINTMODES-RESPONSE outcome="OK" version="MEDIUM_LIST_VERSION_287" >
+            <mediumPmodesList >
+                <EngineOperations:mediumPmodes id="0000000000000000000000000000C057" >
+                    <EngineOperations:supportedPrintmodesHalftonePath >
+                        <printmodeList:printmode Bpp="2" Direction="unidir" HorizResolution="1200" Passes="16" Speed="40" VertResolution="1200" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="BLACKANDWHITE" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="ON" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="FULLPAGE" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="BEST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                    </EngineOperations:supportedPrintmodesHalftonePath>
+                    <EngineOperations:supportedPrintmodesContonePath >
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="unidir" GlossEnhancer="FULLPAGE" HorizResolution="1200" Passes="16" PrintQuality="HIGH" Speed="40" VertResolution="1200" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="ON" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="FULLPAGE" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="BEST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="unidir" GlossEnhancer="OFF" HorizResolution="1200" Passes="16" PrintQuality="HIGH" Speed="40" VertResolution="1200" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="ON" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="BEST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="unidir" GlossEnhancer="FULLPAGE" HorizResolution="600" Passes="12" PrintQuality="HIGH" Speed="40" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="FULLPAGE" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="BEST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="ON" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="bidir" GlossEnhancer="FULLPAGE" HorizResolution="600" Passes="12" PrintQuality="HIGH" Speed="40" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="FULLPAGE" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="BEST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="unidir" GlossEnhancer="OFF" HorizResolution="600" Passes="12" PrintQuality="HIGH" Speed="40" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="BEST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="ON" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="bidir" GlossEnhancer="OFF" HorizResolution="600" Passes="12" PrintQuality="HIGH" Speed="40" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="BEST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="bidir" GlossEnhancer="FULLPAGE" HorizResolution="600" Passes="8" PrintQuality="AUTOSELECT" Speed="60" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="FULLPAGE" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="AUTOSELECT" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="bidir" GlossEnhancer="FULLPAGE" HorizResolution="600" Passes="6" PrintQuality="DRAFT" Speed="60" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="FULLPAGE" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="FAST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="bidir" GlossEnhancer="OFF" HorizResolution="600" Passes="8" PrintQuality="AUTOSELECT" Speed="60" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="AUTOSELECT" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                        <printmodeList:printmode Bpp="2" Color="COLOR" Direction="bidir" GlossEnhancer="OFF" HorizResolution="600" Passes="6" PrintQuality="DRAFT" Speed="60" VertResolution="600" >
+                            <printmodeList:Selectors >
+                                <SelectorList:Selector key="Color" value="COLOR" ></SelectorList:Selector>
+                                <SelectorList:Selector key="MaximumDetail" value="AUTO" ></SelectorList:Selector>
+                                <SelectorList:Selector key="GlossEnhancer" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Econofast" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Quality" value="FAST" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ResolutionEnhancement" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="Unidirectional" value="OFF" ></SelectorList:Selector>
+                                <SelectorList:Selector key="ExtraPasses" value="OFF" ></SelectorList:Selector>
+                            </printmodeList:Selectors>
+                        </printmodeList:printmode>
+                    </EngineOperations:supportedPrintmodesContonePath>
+                </EngineOperations:mediumPmodes>
+            </mediumPmodesList>
+        </GET-SUPPORTED-PRINTMODES-RESPONSE>
+    </SOAP-ENV:Body>
+</SOAP-ENV:Envelope>

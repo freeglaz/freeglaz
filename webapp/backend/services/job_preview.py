@@ -94,11 +94,42 @@ def thumbnail_path(jobacct5: str) -> Path:
     return PREVIEWS_DIR / f"{jobacct5}.jpg"
 
 
-def _load_first_page(source: Path) -> Optional[Image.Image]:
-    """Load the 1st page of a source file into an RGB ``PIL.Image``.
+# Largest side of the image handed to the thumbnail and the page composite (both draw
+# at most a few hundred pixels): the TIFF is shrunk on load to this size.
+_LOAD_MAX_SIDE_PX = 2048
 
-    - TIFF / TIF: Pillow direct (native TIFF mode). 8-bit conversion via
-      ``.convert("RGB")`` which handles 16-bit → 8-bit.
+# The content turn of both print paths, np.rot90(k=orientation // 90) (counter-clockwise),
+# as a PIL transpose: ROTATE_90/180/270 give exactly np.rot90 with k = 1/2/3.
+_ROTATIONS = {90: Image.Transpose.ROTATE_90, 180: Image.Transpose.ROTATE_180,
+              270: Image.Transpose.ROTATE_270}
+
+
+def _tiff_small_rgb(loadpath: str) -> Image.Image:
+    """Shrink-on-load a TIFF with libvips into a small 8-bit RGB ``PIL.Image``.
+
+    Never decodes the full image in memory, so it works for any print size (Pillow
+    decoded everything and refused past ~179 Mpx with ``DecompressionBombError``),
+    16-bit and LZW/JPEG files included. No colour conversion: like before, the values
+    are shown as they are. ``loadpath`` may carry libvips loader options.
+    """
+    import pyvips
+    img = pyvips.Image.thumbnail(loadpath, _LOAD_MAX_SIDE_PX, size="down")   # shrink only
+    if img.format != "uchar":
+        img = img.cast("uchar", shift=True)           # 16-bit scaled down, not truncated
+    if img.hasalpha():
+        img = img.flatten(background=255)
+    if img.bands == 1:
+        img = img.bandjoin([img, img])
+    elif img.bands > 3:
+        img = img.extract_band(0, n=3)
+    return Image.frombytes("RGB", (img.width, img.height), img.write_to_memory())
+
+
+def _load_first_page(source: Path) -> Optional[Image.Image]:
+    """Load the 1st page of a source file into a small RGB ``PIL.Image``.
+
+    - TIFF / TIF: libvips shrink-on-load (``_tiff_small_rgb``), at most
+      ``_LOAD_MAX_SIDE_PX`` on the long side, in bounded memory.
     - PDF: ``pypdfium2`` rasterizes the 1st page at ~150 DPI (enough for
       a thumb 512 px max).
     - Other formats: returns None (case not supposed to happen — the
@@ -107,10 +138,10 @@ def _load_first_page(source: Path) -> Optional[Image.Image]:
     suffix = source.suffix.lower()
     if suffix in (".tif", ".tiff"):
         try:
-            img = Image.open(source)
-            # ``.convert("RGB")`` also applies the EXIF rotation if needed
-            # (but mainly: 16-bit → 8-bit, RGBA → RGB, P → RGB).
-            return img.convert("RGB")
+            # Same opening as the upload preview and the print paths: "[unlimited]" only for
+            # a compressed strip or tile too large for libvips' cap, inside the file.
+            from lib.z9_client import tiff_codecs
+            return _tiff_small_rgb(tiff_codecs.vips_loadpath(source))
         except Exception:  # noqa: BLE001 — we log and return None
             logger.exception("job_preview: impossible de lire TIFF %s", source)
             return None
@@ -189,6 +220,7 @@ def render_page_composite(
     image_y_mm: float,
     media_source: str,
     gloss_enhancer: bool = False,
+    orientation: int = 0,
     max_paper_dim_px: int = COMPOSITE_MAX_PAPER_DIM_PX,
     jpeg_quality: int = 80,
 ) -> Optional[Path]:
@@ -205,6 +237,12 @@ def render_page_composite(
       ``gloss_enhancer=True`` (selective freeglaz GE area)
     - Gray dashed line at the bottom if ``media_source="MANUAL_FEED"`` to
       visualize the 17.4 mm asymmetry (informative only)
+
+    ``orientation`` (0/90/180/270) is the job's: the image dimensions are the oriented
+    ones, so the source is turned the way both print paths turn it
+    (``np.rot90(k=orientation // 90)``, counter-clockwise) before it is resized. The
+    turn is applied to the image already reduced by the loader (at most
+    ``_LOAD_MAX_SIDE_PX``): memory stays bounded whatever the print size.
 
     All dimensions are in mm — computed by
     ``print_geometry.compute_geometry`` **before** the placement hack.
@@ -229,6 +267,9 @@ def render_page_composite(
     img = _load_first_page(source)
     if img is None:
         return None
+    turn = _ROTATIONS.get(orientation)
+    if turn is not None:
+        img = img.transpose(turn)
 
     # Scale: sheet long side → max_paper_dim_px
     scale = max_paper_dim_px / max(sheet_w_mm, sheet_h_mm)
@@ -298,10 +339,10 @@ def render_page_composite(
         return None
     logger.info(
         "render_page_composite: %s generated (%d bytes, sheet %.0f×%.0f mm, "
-        "image @%.1f,%.1f %.0f×%.0f mm, gloss=%s, source=%s)",
+        "image @%.1f,%.1f %.0f×%.0f mm, orientation=%d, gloss=%s, source=%s)",
         out_path.name, out_path.stat().st_size,
         sheet_w_mm, sheet_h_mm,
-        image_x_mm, image_y_mm, image_w_mm, image_h_mm,
+        image_x_mm, image_y_mm, image_w_mm, image_h_mm, orientation,
         gloss_enhancer, media_source,
     )
     return out_path

@@ -1,13 +1,24 @@
 import { useState } from 'react';
-import { ChevronRight, Crosshair, RotateCw } from 'lucide-react';
+import { ChevronRight, Crosshair, RotateCcw, HelpCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Toggle from '../ui/Toggle.jsx';
 import Select from '../ui/Select.jsx';
+import { QUANTIZATION_METHODS, DEFAULT_QUANTIZATION, quantizationState } from '../../lib/quantization.js';
+import { comboDeclared, extraPassesShown } from '../../lib/pcl3guiParams.js';
+import { transmissionNote } from '../../lib/technicalDetails.js';
 
-function Row({ label, children }) {
+function Row({ label, help, children }) {
   return (
     <div className="flex items-center justify-between gap-3 py-1.5">
-      <div className="text-sm2 text-text-strong font-normal whitespace-nowrap">{label}</div>
+      <div className="text-sm2 text-text-strong font-normal whitespace-nowrap flex items-center gap-1">
+        <span>{label}</span>
+        {help && (
+          // Same help as the settings' fields (ui/Field): a native tooltip on a span.
+          <span title={help} aria-label={help} className="inline-flex cursor-help">
+            <HelpCircle size={11} strokeWidth={2} className="text-text-muted/70" aria-hidden="true"/>
+          </span>
+        )}
+      </div>
       <div>{children}</div>
     </div>
   );
@@ -57,9 +68,16 @@ export default function AdvancedSection({
   autoX = 0, autoY = 0,
   onPositionReset, centerDisabled = false, onRotate90,
   xLocked = false,
+  quality = 'HIGH', pcl3gui = null, preview = null,
   disabled = false,
 }) {
   const { t } = useTranslation();
+  // How the values travel on the chosen path: the one difference the photographer needs.
+  const transmission = transmissionNote(value.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF', preview);
+  // The 16 -> 8-bit reduction only matters for a 16-bit source on PCL3GUI; the choice is
+  // kept across files and paths, never applied where nothing is reduced.
+  const quant = quantizationState(value.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF', preview?.source?.bits ?? null);
+  const method = value.quantization || DEFAULT_QUANTIZATION;
   const [open, setOpen] = useState(false);
   const upd = (patch) => onChange?.({ ...value, ...patch });
 
@@ -131,12 +149,34 @@ export default function AdvancedSection({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-sunken
                            hover:bg-sunken-deep text-xs2 text-text-strong font-medium
                            transition-colors ml-auto">
-                <RotateCw size={11} strokeWidth={2}/>
+                <RotateCcw size={11} strokeWidth={2}/>
                 {t('print.advanced_orientation_button')}
               </button>
             </div>
           </Row>
-          <Row label={t('print.advanced_max_detail')}><Toggle on={value.maxDetail} onChange={(v) => upd({ maxDetail: v })}/></Row>
+          <Row label={t('print.advanced_max_detail')} help={t('print.max_detail_help')}>
+            {/* One switch for both print paths, independent of the file's resolution
+                (lot 187): sent as it is (lib/pcl3guiParams.js). */}
+            <Toggle on={!!value.maxDetail}
+                    onChange={(v) => upd({ maxDetail: v })}/>
+          </Row>
+          {value.pdl === 'PCL3GUI' && comboDeclared(pcl3gui, quality, value.maxDetail ? 'ON' : 'OFF',
+            value.extraPasses ? 'ON' : 'OFF') === false && (
+            <p className="text-xs text-text-faint pb-1" data-testid="pcl3gui-undeclared-hint">
+              {t('print.pcl3gui_undeclared_hint')}
+            </p>
+          )}
+          {extraPassesShown(value, pcl3gui, quality) && (
+            <Row label={t('print.advanced_extra_passes')}>
+              <Toggle on={!!value.extraPasses} onChange={(v) => upd({ extraPasses: v })}/>
+            </Row>
+          )}
+          {value.pdl !== 'PCL3GUI' && value.extraPasses && (
+            // Chosen on PCL3GUI, kept for it, not sent by the PDF path: said, not hidden.
+            <p className="text-xs text-text-faint pb-1" data-testid="extra-passes-note">
+              {t('print.extra_passes_not_sent_pdf')}
+            </p>
+          )}
           <Row label={t('print.advanced_dry_time')}>
             <Select value={value.dryTime} onChange={(v) => upd({ dryTime: v })}
                     options={[
@@ -151,6 +191,42 @@ export default function AdvancedSection({
                       { value: 'Niveaux de gris', label: t('print.advanced_render_grayscale') },
                     ]}/>
           </Row>
+          <Row label={t('print.advanced_pdl')}>
+            <Select value={value.pdl || 'PDF'} onChange={(v) => upd({ pdl: v })}
+                    options={[
+                      { value: 'PDF', label: t('print.advanced_pdl_pdf') },
+                      { value: 'PCL3GUI', label: t('print.advanced_pdl_pcl3gui') },
+                    ]}/>
+          </Row>
+          <p className="text-xs text-text-faint pb-1" data-testid="transmission-note">
+            {t(transmission.key, transmission.params)}
+          </p>
+          {quant !== 'hidden' && (
+            // Label above the choice: the method names are too long to share one line with it.
+            <div className="py-1.5" data-testid="quantization" data-state={quant}>
+              <div className={`text-sm2 font-normal pb-1 ${quant === 'active' ? 'text-text-strong' : 'text-text-faint'}`}>
+                {t('print.advanced_quantization')}
+              </div>
+              <div className="flex justify-end">
+                {quant === 'active' ? (
+                  <Select value={method} placement="top"
+                          onChange={(v) => upd({ quantization: v })}
+                          options={QUANTIZATION_METHODS.map((m) => ({
+                            value: m, label: t(`print.advanced_quantization_${m}`),
+                          }))}/>
+                ) : (
+                  // 8-bit source: nothing to reduce. Shown, disabled; the method stays chosen.
+                  <Select value={method} disabled
+                          options={[{ value: method, label: t('print.advanced_quantization_not_needed_value') }]}/>
+                )}
+              </div>
+              <p className="text-xs text-text-faint pt-1">
+                {quant === 'active'
+                  ? t(`print.advanced_quantization_${method}_hint`)
+                  : t('print.advanced_quantization_not_needed')}
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

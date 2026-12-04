@@ -5,6 +5,8 @@ export const UIState = {
   A_EMPTY:     'A_empty',
   B_READY:     'B_ready',
   C_OVERSIZED: 'C_oversized',
+  // Print refused for another reason than the image size (backend blocking_issues).
+  C_BLOCKED:   'C_blocked',
   D_NOPAPER:   'D_nopaper',
   E_PRINTING:  'E_printing',
   F_MISMATCH:  'F_mismatch',
@@ -34,7 +36,9 @@ export function deriveUIState({ status, file, workerActive = false }) {
   if (!status || status.paper === null) return UIState.D_NOPAPER;
   if (workerActive)                      return UIState.E_PRINTING;
   if (!file)                             return UIState.A_EMPTY;
-  if (file.preview && !file.preview.fits) return UIState.C_OVERSIZED;
+  if (file.preview && !file.preview.fits) {
+    return file.preview.oversize === false ? UIState.C_BLOCKED : UIState.C_OVERSIZED;
+  }
   if (file.info?.icc_status === 'mismatch') return UIState.F_MISMATCH;
   return UIState.B_READY;
 }

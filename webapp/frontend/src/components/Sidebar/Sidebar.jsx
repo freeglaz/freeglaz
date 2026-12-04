@@ -4,6 +4,10 @@ import Label from '../ui/Label.jsx';
 import PaperCard from '../PaperCard/PaperCard.jsx';
 import ParamsSection from './ParamsSection.jsx';
 import AdvancedSection from './AdvancedSection.jsx';
+import TechnicalDetails from './TechnicalDetails.jsx';
+import { qualityOptions, backendMaxDetail, backendExtraPasses, pjlQuality } from '../../lib/pcl3guiParams.js';
+import { DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
+import { glossUnavailableKey } from '../../lib/glossPolicy.js';
 import PrintButton from './PrintButton.jsx';
 
 /**
@@ -15,17 +19,17 @@ import PrintButton from './PrintButton.jsx';
  *   file:  import('../../api/types').FileWithPreview | null,
  *   params: any, onParamsChange: (p:any) => void,
  *   advanced: any, onAdvancedChange: (a:any) => void,
- *   progress: number,
+ *   printJob: { step: string|null, fraction: number|null, startedAt: number|null } | null,
  *   onPrint: () => void, onCancel: () => void,
  * }} props
  */
 export default function Sidebar({
   state, paper, file,
-  params, onParamsChange,
+  params, onParamsChange, gloss = null, onTakeConversionGloss = null,
   advanced, onAdvancedChange,
   autoX = 0, autoY = 0,
   onPositionReset, centerDisabled = false, onRotate90, xLocked = false,
-  progress, geomStale = false, onPrint, onCancel,
+  printJob = null, geomStale = false, onPrint, onCancel,
 }) {
   const { t } = useTranslation();
   const dimAll = state === UIState.D_NOPAPER;
@@ -67,7 +71,9 @@ export default function Sidebar({
           paper={paperWithIcc}
           iccStatus={iccStatus}
           fileProfile={fileProfile}
-          iccReason={iccReason}/>
+          iccReason={iccReason}
+          iccReasonCode={file?.preview?.icc_match_reason_code ?? null}
+          hasFile={Boolean(file)}/>
         {xLocked && (
           <p className="mt-2 text-xs2 text-text-muted" data-testid="z9pro-roll-centred">
             {t('print.z9pro_roll_centred')}
@@ -79,7 +85,12 @@ export default function Sidebar({
           value={params}
           onChange={onParamsChange}
           disabled={dimAll}
-          glossSupported={paper?.gloss_enhancer_supported === true}/>
+          glossSupported={paper?.gloss_enhancer_supported === true}
+          glossUnavailableKey={glossUnavailableKey(paper)}
+          gloss={gloss}
+          onTakeConversionGloss={onTakeConversionGloss}
+          qualityOptions={qualityOptions(advanced?.pdl, file?.preview?.pcl3gui, params?.quality)}
+          copiesInfo={file?.preview?.copies ?? null}/>
 
         <div className="h-2"/>
         <AdvancedSection
@@ -91,12 +102,34 @@ export default function Sidebar({
           centerDisabled={centerDisabled}
           onRotate90={onRotate90}
           xLocked={xLocked}
+          quality={params?.quality}
+          preview={file?.preview ?? null}
+          pcl3gui={file?.preview?.pcl3gui ?? null}
           disabled={dimAll}/>
+
+        {/* One organisation for both print paths, its content following the path
+            (note 198); collapsed, like the advanced settings. */}
+        {file && (
+          <TechnicalDetails
+            preview={file.preview ?? null}
+            pdl={advanced?.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF'}
+            quantization={advanced?.quantization || DEFAULT_QUANTIZATION}
+            provenance={file.info?.provenance ?? null}
+            // The values written in the PJL, as each path writes them (not the values kept).
+            requested={{
+              quality: pjlQuality(advanced?.pdl, params?.quality),
+              gloss_enhancer: params?.gloss === 'image' ? 'FULLPAGE' : 'OFF',
+              max_detail: backendMaxDetail(advanced),
+              extra_passes: backendExtraPasses(advanced),
+              rendermode: advanced?.renderMode === 'Niveaux de gris' ? 'GRAYSCALE' : 'COLOR',
+            }}
+            disabled={dimAll}/>
+        )}
 
         <div className="h-6"/>
       </div>
 
-      <PrintButton state={state} progress={progress} geomStale={geomStale} onPrint={onPrint} onCancel={onCancel}/>
+      <PrintButton state={state} printJob={printJob} geomStale={geomStale} onPrint={onPrint} onCancel={onCancel}/>
     </aside>
   );
 }

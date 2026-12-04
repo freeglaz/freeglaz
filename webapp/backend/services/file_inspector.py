@@ -17,6 +17,7 @@
 """TIFF/PDF metadata extraction for /api/files/{id}/info."""
 import hashlib
 import logging
+import math
 from io import BytesIO
 from pathlib import Path
 from typing import Optional
@@ -29,11 +30,17 @@ from lib.z9_client.exceptions import Z9PrintError
 from lib.z9_client.printing import TiffInfo
 
 from webapp.backend.models import FileInfo
+from webapp.backend.services import preview_messages as pm
 from webapp.backend.services.icc_identity import icc_color_hash
 
 logger = logging.getLogger(__name__)
 
 PT_PER_MM = 72.0 / 25.4
+
+# Below this resolution the inspector warns that pixels may show in the print. It does
+# not block: no technical limit depends on it (audit of lot 187, note 194 §9.3). The
+# value is the historical one, kept as a qualitative trigger only.
+LOW_PPI_WARNING = 72
 
 
 def _extract_icc_description(icc_bytes: bytes) -> str:
@@ -101,42 +108,87 @@ def _read_tiff_extras(
     return bits, icc_name, icc_md5, icc_color
 
 
+def _tiff_refused(message) -> dict:
+    return {
+        "kind": "tiff",
+        "width_mm": 0.0, "height_mm": 0.0,
+        "dpi": None, "bits_per_sample": None,
+        "has_icc": False, "icc_name": None, "icc_md5": None,
+        "icc_color_hash": None,
+        "messages": [message],
+    }
+
+
+def _valid_ppi(value) -> bool:
+    return value is not None and math.isfinite(value) and value > 0
+
+
+def _resolution_unit(path: Path) -> Optional[int]:
+    """TIFF ResolutionUnit (296): 1 none, 2 inch (the default when absent), 3 centimetre."""
+    try:
+        with TiffFile(path) as tif:
+            tags = tif.pages[0].tags
+            return int(tags[296].value) if 296 in tags else 2
+    except Exception:  # noqa: BLE001 — unreadable tag: treated like the default
+        return 2
+
+
 def _inspect_tiff(path: Path) -> dict:
     try:
         ti = TiffInfo.from_path(path)
     except Z9PrintError as e:
-        return {
-            "kind": "tiff",
-            "width_mm": 0.0, "height_mm": 0.0,
-            "dpi": None, "bits_per_sample": None,
-            "has_icc": False, "icc_name": None, "icc_md5": None,
-            "icc_color_hash": None,
-            "blocking_issues": [str(e)],
-            "warnings": [],
-        }
+        # Includes a resolution rational with a zero denominator (TiffInfo refuses it).
+        return _tiff_refused(pm.msg("tiff_unreadable", str(e), detail=str(e)))
+    # The print size is pixels / resolution: it needs a finite, positive resolution on both
+    # axes. This check used to happen only by accident, through the 72 ppi rule.
+    if not (_valid_ppi(ti.xdpi) and _valid_ppi(ti.ydpi)):
+        return _tiff_refused(pm.msg(
+            "tiff_resolution_invalid",
+            f"Invalid TIFF resolution ({ti.xdpi:g} x {ti.ydpi:g} ppi): the print size is "
+            "undefined", x=_finite(ti.xdpi), y=_finite(ti.ydpi)))
 
     bits, icc_name, icc_md5, icc_color = _read_tiff_extras(path)
     dpi = round((ti.xdpi + ti.ydpi) / 2)
+    unit = _resolution_unit(path)
 
-    blocking: list[str] = []
-    warnings: list[str] = []
-
-    if dpi < 72:
-        blocking.append(f"DPI too low ({dpi} dpi)")
+    messages = []
+    mean_ppi = (ti.xdpi + ti.ydpi) / 2
+    if mean_ppi < LOW_PPI_WARNING:
+        if unit == 1:
+            # ResolutionUnit 1: the values are not a physical resolution. Read as inches,
+            # as the print paths always have, a value this low almost always means "no
+            # information" (1/1 is what many writers put by default). Refused as before.
+            messages.append(pm.msg(
+                "tiff_resolution_no_unit",
+                f"The TIFF resolution has no physical unit ({mean_ppi:g} per unit): the print "
+                "size is undefined. Save the file with a resolution in pixels per inch or per "
+                "centimetre.", value=mean_ppi))
+        else:
+            messages.append(pm.msg(
+                "low_resolution",
+                f"Low resolution ({mean_ppi:.3g} ppi): pixels may be visible in the print. "
+                "Printing is still possible.", ppi=mean_ppi))
     if bits is not None and bits < 16:
-        warnings.append(f"TIFF {bits}-bit, promoted to 16-bit (16-bit source preferred)")
+        # The PDF path carries the values in 16 bits, without loss: a fact, not a risk.
+        messages.append(pm.msg("pdf_promoted_16bit",
+                               f"TIFF {bits}-bit, promoted to 16-bit in the PDF (lossless)",
+                               bits=bits))
     if not ti.has_icc:
-        warnings.append("No embedded ICC profile")
+        messages.append(pm.icc_none())
 
     return {
         "kind": "tiff",
         "width_mm": ti.width_mm, "height_mm": ti.height_mm,
-        "dpi": dpi, "bits_per_sample": bits,
+        "dpi": dpi, "xdpi": ti.xdpi, "ydpi": ti.ydpi, "bits_per_sample": bits,
+        "resolution_unit": unit,
         "has_icc": ti.has_icc, "icc_name": icc_name, "icc_md5": icc_md5,
         "icc_color_hash": icc_color,
-        "blocking_issues": blocking,
-        "warnings": warnings,
+        "messages": messages,
     }
+
+
+def _finite(v) -> Optional[float]:
+    return v if v is not None and math.isfinite(v) else None
 
 
 def _read_pdf_string(node) -> Optional[str]:
@@ -208,16 +260,14 @@ def _inspect_pdf(path: Path) -> dict:
             "dpi": None, "bits_per_sample": None,
             "has_icc": False, "icc_name": None, "icc_md5": None,
             "icc_color_hash": None,
-            "blocking_issues": [f"PDF illisible : {e}"],
-            "warnings": [],
+            "messages": [pm.msg("pdf_unreadable", f"Unreadable PDF: {e}", detail=str(e))],
         }
 
-    blocking: list[str] = []
-    warnings: list[str] = []
+    messages = []
     if width_mm <= 0 or height_mm <= 0:
-        blocking.append("MediaBox PDF invalide")
+        messages.append(pm.msg("pdf_mediabox_invalid", "Invalid PDF MediaBox"))
     if not has_icc:
-        warnings.append("Aucun profil ICC dans l'OutputIntent")
+        messages.append(pm.icc_none())
 
     return {
         "kind": "pdf",
@@ -225,8 +275,7 @@ def _inspect_pdf(path: Path) -> dict:
         "dpi": None, "bits_per_sample": None,
         "has_icc": has_icc, "icc_name": icc_name, "icc_md5": icc_md5,
         "icc_color_hash": icc_color,
-        "blocking_issues": blocking,
-        "warnings": warnings,
+        "messages": messages,
     }
 
 
@@ -243,8 +292,18 @@ def to_file_info(file_id: str, filename: str, path: Path) -> FileInfo:
             width_mm=0.0, height_mm=0.0,
             has_icc=False, icc_md5=None,
             is_printable=False,
-            blocking_issues=[f"Unsupported format: {path.suffix or '(none)'}"],
-            warnings=[],
+            **_with_texts([pm.msg("file_unsupported_format",
+                                  f"Unsupported format: {path.suffix or '(none)'}",
+                                  ext=path.suffix or None)]),
         )
+    data.update(_with_texts(data.pop("messages")))
     is_printable = not data["blocking_issues"]
-    return FileInfo(file_id=file_id, filename=filename, is_printable=is_printable, **data)
+    from webapp.backend.services import file_storage
+    return FileInfo(file_id=file_id, filename=filename, is_printable=is_printable,
+                    provenance=file_storage.get_provenance(file_id), **data)
+
+
+def _with_texts(messages: list) -> dict:
+    """``messages`` and the English texts of its errors and warnings."""
+    return {"messages": messages, "blocking_issues": pm.texts(messages, "error"),
+            "warnings": pm.texts(messages, "warning")}

@@ -7,7 +7,8 @@ name: ci
 # brew libvips, masking whether the bundled wheel actually works standalone).
 on:
   push:
-    branches: [main, 'release/**']
+    # feat/pcl3gui: branch-local qualification of the PCL3GUI quantisation (note 193); remove before any merge.
+    branches: [main, 'release/**', 'feat/pcl3gui']
   pull_request:
 
 jobs:
@@ -63,8 +64,12 @@ jobs:
       - name: Install (uv sync, with the dev group)
         run: uv sync --python 3.13
 
+      - name: Native quantisation kernel (lib/z9_client/native, PCL3GUI error diffusion)
+        run: python3 lib/z9_client/native/build.py
+
       - name: Backend tests (loopback-only network namespace, mandatory)
         env:
+          FREEGLAZ_REQUIRE_NATIVE: "1"    # the kernel tests fail instead of being skipped
           FREEGLAZ_DATA_DIR: ${{ runner.temp }}/fg-data
           FREEGLAZ_STORE_ROOT: ${{ runner.temp }}/fg-store
           FREEGLAZ_REQUIRE_NETNS: "1"     # no namespace → fail, never run with the Python guard alone

@@ -266,43 +266,42 @@ export async function postPrintPreview({ file_id, params = {} }) {
   // too large / position < margin / position > max). Reproduced in
   // the mock to stay consistent with the real backend, otherwise the
   // oversize scenarios in mocks would show a bland error.
-  const blocking_issues = [];
+  // Coded like the backend's preview messages (note 198): the interface translates them.
+  const messages = [];
+  const err = (code, text, params) => messages.push({ code, level: 'error', category: 'incompatible', params, text });
   const too_wide = info.width_mm  > printable_w + 0.01;
   const too_tall = info.height_mm > printable_h + 0.01;
   if (too_wide) {
-    blocking_issues.push(
-      `Image trop large pour la zone imprimable : ${info.width_mm.toFixed(0)} mm > ${printable_w.toFixed(0)} mm (largeur utile = feuille − marges mécaniques)`
-    );
+    err('image_too_wide', 'Image too wide for the printable area',
+      { image_mm: info.width_mm, printable_mm: printable_w });
   } else {
     if (image_x < printable_x - 0.01) {
-      blocking_issues.push(
-        `Position X (${image_x.toFixed(1)} mm) inférieure à la marge gauche (${printable_x.toFixed(0)} mm)`
-      );
+      err('position_x_below_margin', 'Position X below the left margin',
+        { position_mm: image_x, margin_mm: printable_x });
     }
     const max_x = printable_x + printable_w - info.width_mm;
     if (image_x > max_x + 0.01) {
-      blocking_issues.push(
-        `Image déborde à droite : Position X max = ${max_x.toFixed(1)} mm (actuelle ${image_x.toFixed(1)} mm)`
-      );
+      err('overflow_right', 'Image overflows on the right', { max_mm: max_x, position_mm: image_x });
     }
   }
   if (too_tall) {
-    blocking_issues.push(
-      `Image trop haute pour la zone imprimable : ${info.height_mm.toFixed(0)} mm > ${printable_h.toFixed(0)} mm (hauteur utile = feuille − marges mécaniques)`
-    );
+    err('image_too_tall', 'Image too tall for the printable area',
+      { image_mm: info.height_mm, printable_mm: printable_h });
   } else {
     if (image_y < printable_y - 0.01) {
-      blocking_issues.push(
-        `Position Y (${image_y.toFixed(1)} mm) inférieure à la marge haute (${printable_y.toFixed(0)} mm)`
-      );
+      err('position_y_below_margin', 'Position Y below the top margin',
+        { position_mm: image_y, margin_mm: printable_y });
     }
     const max_y = printable_y + printable_h - info.height_mm;
     if (image_y > max_y + 0.01) {
-      blocking_issues.push(
-        `Image déborde en bas : Position Y max = ${max_y.toFixed(1)} mm (actuelle ${image_y.toFixed(1)} mm)`
-      );
+      err('overflow_bottom', 'Image overflows at the bottom', { max_mm: max_y, position_mm: image_y });
     }
   }
+  if (info.icc_status === 'mismatch') {
+    messages.push({ code: 'icc_mismatch', level: 'warning', category: 'risk', params: {},
+      text: 'File ICC profile differs from the paper' });
+  }
+  const blocking_issues = messages.filter((m) => m.level === 'error').map((m) => m.text);
 
   return {
     fits,
@@ -314,8 +313,9 @@ export async function postPrintPreview({ file_id, params = {} }) {
     icc_status:       info.icc_status,
     icc_match_reason,
     geometry,
+    messages,
     blocking_issues,
-    warnings: [],
+    warnings: messages.filter((m) => m.level === 'warning').map((m) => m.text),
     file_icc_name:    info.icc_profile,
     file_icc_md5:     info.icc_profile ? 'mockfile' + (info.id || '').slice(0, 24) : null,
     paper_icc_name:   paper.icc_profile,
@@ -425,4 +425,38 @@ if (typeof window !== 'undefined') {
     loadPaper:   () => { _paperLoaded = true;  pushStatus(); },
     cancelJob:   () => { _currentJob = null;   pushStatus(); },
   };
+}
+
+// Conversion job (demo): the steps one after the other, nothing measured.
+const _convertJobs = new Map();
+export async function startConvertJob(body) {
+  const id = `mock-${Date.now()}`;
+  const steps = ['profiles', ...(body.image_aware ? ['image_gamut'] : []), 'link_prepare', 'link_table', 'apply', 'register'];
+  _convertJobs.set(id, { id, body, steps, t0: Date.now(), cancelled: false });
+  return getConvertJob(id);
+}
+export async function getConvertJob(id) {
+  const j = _convertJobs.get(id);
+  if (!j) throw new Error('unknown job');
+  const elapsed = (Date.now() - j.t0) / 1000;
+  const i = Math.floor(elapsed / 0.6);
+  const status = j.cancelled ? 'cancelled' : (i >= j.steps.length ? 'done' : 'running');
+  if (status === 'done' && !j.result) {
+    // stored as a file of its own, as the server does (no blob back to Print)
+    const { blob } = await postConvert(j.body);
+    const up = await postFile(new File([blob], 'converted.tif', { type: 'image/tiff' }));
+    j.result = { file_id: up.file_id, name: 'converted.tif', download_name: 'converted_relative.tif',
+      provenance: { kind: 'icc_conversion', gamut_intent: j.body.gamut_intent || 'relative' } };
+  }
+  return { job_id: id, status, steps: j.steps, step: j.steps[Math.min(i, j.steps.length - 1)],
+    fraction: null, elapsed_s: elapsed, error: null, result: status === 'done' ? j.result : null };
+}
+export async function cancelConvertJob(id) {
+  const j = _convertJobs.get(id);
+  if (j) j.cancelled = true;
+  return getConvertJob(id);
+}
+export async function fetchConvertJobFile(id) {
+  const j = _convertJobs.get(id);
+  return postConvert(j.body);
 }

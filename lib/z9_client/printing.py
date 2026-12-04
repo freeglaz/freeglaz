@@ -57,6 +57,7 @@ import os
 import re
 import socket
 import subprocess
+import threading
 import uuid
 import zlib
 from dataclasses import dataclass, field
@@ -70,9 +71,10 @@ from pikepdf import Array, Dictionary, Name, Stream, String
 from tifffile import TiffFile
 
 from .exceptions import (
-    Z9Error, Z9GeometryError, Z9PaperError, Z9PreflightError,
-    Z9PrintError, Z9SendError,
+    Z9Error, Z9GeometryError, Z9GlossEnhancerError, Z9PaperError, Z9PreflightError,
+    Z9PrintCancelled, Z9PrintError, Z9ResourceError, Z9SendError,
 )
+from . import tiff_codecs
 from .preflight import PreflightReport, preflight_pdfx4
 
 logger = logging.getLogger(__name__)
@@ -170,6 +172,13 @@ RIGHTMARGIN_PJL = 142
 #   PrintJob.validate).
 PAGE_LAYOUT_PAPERWIDTH = "paperwidth"
 PAGE_LAYOUT_Z9PRO_ROLL = "z9pro_roll"
+
+# Page description language sent to the Z9. PDF (PDF/X-4 through APPE) is the default
+# and only validated path for every printer; PCL3GUI (8-bit raster, see pcl3gui.py) is an
+# experimental path for the Z9 base model: printed on sheets, generated on the roll.
+PDL_PDF = "PDF"
+PDL_PCL3GUI = "PCL3GUI"
+ALLOWED_PDL = (PDL_PDF, PDL_PCL3GUI)
 ALLOWED_PAGE_LAYOUT = (PAGE_LAYOUT_PAPERWIDTH, PAGE_LAYOUT_Z9PRO_ROLL)
 
 # Default rendering intent (ignored when COLORSPACE=DEVICECALIBRATED)
@@ -210,6 +219,56 @@ def mm_to_pjl(mm: float) -> int:
     return round(mm * PJL_PER_MM)
 
 
+def pjl_geometry(job: "PrintJob") -> dict:
+    """PJL page geometry of a job, shared by the PDF and PCL3GUI paths.
+
+    Margins come from the job offsets (LEFT/TOPMARGIN), the page is the image plus
+    margins (the GE window), and EFFECTIVE* follow the firmware's conventions. The keys
+    are the keyword arguments of ``PrintOps._build_pjl_header``, plus ``rightmargin``.
+    """
+    bottommargin_pjl = BOTTOMMARGIN_PJL_BY_SOURCE[job.media_source]
+    topmargin = mm_to_pjl(job.offset_y_mm)
+    leftmargin = mm_to_pjl(job.offset_x_mm)
+    return {
+        "paperwidth": leftmargin + mm_to_pjl(job.image_w_mm) + RIGHTMARGIN_PJL,
+        "paperlength": topmargin + mm_to_pjl(job.image_h_mm) + bottommargin_pjl,
+        "topmargin": topmargin,
+        "leftmargin": leftmargin,
+        "bottommargin_pjl": bottommargin_pjl,
+        "rightmargin": RIGHTMARGIN_PJL,
+        # Effective* = internal values for the firmware (slightly shifted)
+        "etm": topmargin - 1,
+        "elm": leftmargin - 1,
+        "erm": RIGHTMARGIN_PJL - 1,
+        "ebm": bottommargin_pjl,
+        "ew": mm_to_pjl(job.image_w_mm),
+        "el": mm_to_pjl(job.image_h_mm),
+    }
+
+
+def pjl_job_identity(job: "PrintJob") -> dict:
+    """User, timestamp, fresh JobAcct5 and sanitised file name of a new print."""
+    username = job.username or os.environ.get("USER") or "freeglaz"
+    timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    # JobAcct5 - fresh UUID4 per print. Without it, the Z9 treats 2
+    # consecutive PRNs with the same JOB NAME as the same job and
+    # silently overwrites the previous one in the queue (verified
+    # empirically). UUID format: uppercase, with dashes, without braces.
+    job_uuid = str(uuid.uuid4()).upper()
+    # Source filename for the PJL JOB NAME. We prefer
+    # ``job.source_filename`` (original uploaded name) if provided,
+    # otherwise we fall back to ``path.name`` (which is "source.tif" for
+    # webapp uploads - not very useful to distinguish 2 jobs in the Z9
+    # queue). Sanitize ASCII to stay firmware-safe.
+    if job.source_filename:
+        source_name = job.source_filename
+    else:
+        source_path = job.tiff_path or job.pdf_path
+        source_name = Path(source_path).name if source_path else "untitled"
+    return {"username": username, "timestamp": timestamp, "job_uuid": job_uuid,
+            "job_filename": sanitize_for_pjl(source_name)}
+
+
 def paperwidth_pjl(offset_x_mm: float, image_w_mm: float) -> int:
     """PAPERWIDTH as ``build_prn`` emits it, in PJL units (LEFTMARGIN + image +
     RIGHTMARGIN, each rounded the way build_prn rounds them)."""
@@ -226,6 +285,42 @@ def z9pro_roll_image_x_mm(roll_w_mm: float, offset_x_mm: float, image_w_mm: floa
     page_mm = paperwidth_pjl(offset_x_mm, image_w_mm) / PJL_PER_MM
     left_mm = mm_to_pjl(offset_x_mm) / PJL_PER_MM
     return (roll_w_mm - page_mm) / 2 + left_mm
+
+
+def pdf_page_mm(job: "PrintJob") -> tuple:
+    """(width, height) in mm of the PDF page (MediaBox) ``_build_pdf`` makes for ``job``: the
+    same arithmetic (tested against the built PDFs). Not the image, not the PJL page."""
+    if job.page_layout == PAGE_LAYOUT_Z9PRO_ROLL:
+        return job.sheet_w_mm, job.sheet_h_mm
+    right_margin_mm = MECHANICAL_MARGINS_MM[job.media_source]["right"]
+    return job.offset_x_mm + job.image_w_mm + right_margin_mm, job.sheet_h_mm
+
+
+def _file_bytes(path: Path) -> int:
+    """Size of an existing file, 0 when there is none."""
+    try:
+        return path.stat().st_size if path.is_file() else 0
+    except OSError:
+        return 0
+
+
+def _require_space(folder: Path, need: int, what: str, *, replaced: int = 0,
+                   written: str = "Nothing was written") -> None:
+    """``Z9ResourceError`` (``disk_insufficient``) when ``folder``'s file system cannot hold
+    ``need`` more bytes: checked before writing. ``replaced``: bytes of existing files that the
+    writes free before they need the space (a previous print's files, the CLI writing beside
+    the TIFF). ``written``: what is on disk already when it is refused. An unknown free space
+    lets the write go on (the system then reports a full disk itself)."""
+    from . import host_resources
+    free = host_resources.free_space(folder)
+    if free is not None and need > free + replaced:
+        also = (f", {replaced / 1e9:.2f} GB more once the previous files are replaced"
+                if replaced else "")
+        raise Z9ResourceError(
+            "disk_insufficient",
+            f"Not enough disk space to write {what}: {need / 1e9:.2f} GB needed, "
+            f"{free / 1e9:.2f} GB free in {folder}{also}. {written}, nothing sent.",
+            need_bytes=need, free_bytes=free, folder=str(folder))
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -308,8 +403,23 @@ class TiffInfo:
             if 282 in page.tags and 283 in page.tags:
                 xres = page.tags[282].value
                 yres = page.tags[283].value
+                for res in (xres, yres):
+                    # A rational with a zero denominator is no resolution at all (it used to
+                    # raise ZeroDivisionError): refused with the reason, as the web app does.
+                    if isinstance(res, tuple) and not float(res[1]):
+                        raise Z9PrintError(
+                            "Invalid TIFF resolution (zero denominator): the print size is "
+                            f"undefined ({path.name})"
+                        )
                 xdpi = float(xres[0]) / float(xres[1]) if isinstance(xres, tuple) else float(xres)
                 ydpi = float(yres[0]) / float(yres[1]) if isinstance(yres, tuple) else float(yres)
+                # ResolutionUnit (296): 3 = pixels per centimetre. Without this, a
+                # TIFF saved in centimetres was read as pixels per inch and printed
+                # 2.54 times too large. 2 (inch, the TIFF default) and 1 (no unit,
+                # historically read as inches) are left as they were.
+                if 296 in page.tags and int(page.tags[296].value) == 3:
+                    xdpi *= 2.54
+                    ydpi *= 2.54
 
             if not xdpi or not ydpi:
                 raise Z9PrintError(
@@ -357,6 +467,11 @@ class PrintJob:
     # None = fall back to the source TIFF's own embedded ICC.
     icc_override: Optional[bytes] = None
 
+    # Gloss Enhancer ON confirmed by the printer for this paper id (PrintOps.
+    # confirm_gloss_enhancer, called before the resident is read): the context
+    # (paper, GE, resident, PJL) is resolved once and kept to the send.
+    gloss_confirmed_for: Optional[str] = None
+
     # Paper target
     paper_id: str = ""                   # MediaID hex (32 chars)
     paper_name: str = ""                 # display only
@@ -397,6 +512,14 @@ class PrintJob:
     # Job
     copies: int = 1
     username: str = ""                   # PJL JobAttribute JobAcct1
+    pdl: str = PDL_PDF                   # PDF | PCL3GUI (experimental, see pcl3gui.py)
+    # 16 -> 8-bit reduction of the PCL3GUI path (quantize.METHODS): "round" (default,
+    # historical behaviour), "bluenoise", "ostromoukhov", "bluenoise_tri". No effect on the
+    # PDF path, which sends 16 bits.
+    quantization: str = "round"
+    # PJL EXTRAPASSES of the PCL3GUI path ("ON" writes the variable, "OFF" leaves it out, as
+    # before). Offered only where the paper declares it; no effect on the PDF path.
+    extra_passes: str = "OFF"
     # Original filename (uploaded by the user, before internal renaming to
     # /tmp/.../source.<ext>). Optional: if provided, it is used as-is as the
     # base of the PJL JOB NAME; otherwise build_prn falls back to
@@ -503,6 +626,14 @@ class PrintJob:
             errors.append(f"Image too small: {self.image_w_mm:.1f}×{self.image_h_mm:.1f} mm (min 10mm)")
         if self.copies < 1:
             errors.append(f"copies must be >= 1 (current: {self.copies})")
+        if self.pdl not in ALLOWED_PDL:
+            errors.append(f"invalid pdl '{self.pdl}' (expected: {ALLOWED_PDL})")
+        elif self.pdl == PDL_PCL3GUI:
+            from . import pcl3gui
+            errors.extend(pcl3gui.static_issues(self))
+        from .quantize import METHODS as _QUANT_METHODS
+        if self.quantization not in _QUANT_METHODS:
+            errors.append(f"invalid quantization '{self.quantization}' (expected: {_QUANT_METHODS})")
 
         # Geometry: offsets and overflows per the mechanical margins
         # specific to the media_source (MANUALFEED/ROLL)
@@ -543,6 +674,52 @@ class PrintJob:
             )
 
 
+CANCELLED_BEFORE_SEND = "Print cancelled before sending: nothing was sent to the printer"
+
+
+class PrintControl:
+    """Cooperative cancellation of one print, shared by the worker and the cancel request.
+
+    Until ``begin_transmission()``, ``cancel()`` is accepted: the pipeline stops at its
+    next check and no byte reaches the printer. ``begin_transmission()`` is the point of
+    no return, taken under the same lock as ``cancel()``: once it has succeeded,
+    ``cancel()`` is refused, so a cancellation is never reported as successful while the
+    job is being sent. A job is never resent automatically.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._transmitting = False
+
+    def cancel(self) -> bool:
+        """Request cancellation. False when the transmission has already begun."""
+        with self._lock:
+            if self._transmitting:
+                return False
+            self._cancelled = True
+            return True
+
+    def is_set(self) -> bool:
+        """True once a cancellation has been accepted."""
+        return self._cancelled
+
+    @property
+    def transmitting(self) -> bool:
+        return self._transmitting
+
+    def check(self) -> None:
+        if self._cancelled:
+            raise Z9PrintCancelled(CANCELLED_BEFORE_SEND)
+
+    def begin_transmission(self) -> None:
+        """Atomically pass the point of no return, or raise if cancelled before it."""
+        with self._lock:
+            if self._cancelled:
+                raise Z9PrintCancelled(CANCELLED_BEFORE_SEND)
+            self._transmitting = True
+
+
 @dataclass
 class PrintResult:
     """Result of a send to the Z9."""
@@ -553,22 +730,35 @@ class PrintResult:
     nc_returncode: Optional[int] = None
     duration_seconds: float = 0.0
     preflight: Optional[PreflightReport] = None
-    warnings: list = field(default_factory=list)  # non-blocking notices (e.g. GE dropped)
+    warnings: list = field(default_factory=list)  # non-blocking notices
+    # PCL3GUI only: source depth, requested and applied quantisation, algorithm and mask or
+    # kernel identity, quantisation time and PRN size (pcl3gui.BuildInfo.quantization).
+    quantization: Optional[dict] = None
 
 
-def resolve_gloss_capability(requested_gloss: str, capable: Optional[bool]):
-    """Decide the effective Gloss Enhancer state given the paper's capability.
+GLOSS_UNSUPPORTED = ("The printer reports that this paper does not support the Gloss Enhancer. "
+                     "The print was not sent, to keep the colour conditions chosen; to print "
+                     "without it, choose Off (the paper's matching profile is then used).")
+GLOSS_UNVERIFIED = ("The Gloss Enhancer could not be verified for this paper (the printer did "
+                    "not answer). The print was not sent, to keep the colour conditions chosen; "
+                    "print again once the printer answers.")
 
-    Returns ``(effective_gloss, warning_or_None)``. GE is applied ONLY when the
-    paper is explicitly capable (``capable is True``). If GE is requested
-    (``FULLPAGE``) and the paper is not known-capable — i.e. ``False`` OR unknown
-    (``None``) — it is dropped to ``OFF`` with a warning. Default-False: not
-    knowing means not applying the GE (coherent with the UI). Pure/side-effect-
-    free (unit-tested directly).
+
+def gloss_refusal(requested_gloss: str, capable: Optional[bool]):
+    """Whether a job may keep the Gloss Enhancer it asks for, given the paper's capability.
+
+    The Gloss Enhancer also chooses the resident profile the values are read with, so it is
+    never changed behind the user's back: ``None`` (the job goes on as asked) or
+    ``(code, message)`` (the job is refused before anything is built or sent). GE ON is sent
+    only to a paper the printer confirms capable (``capable is True``); ``False`` is a
+    confirmed incompatibility, ``None`` an unknown capability or a failed read, which is no
+    proof of incompatibility. GE OFF needs no capability. Pure (unit-tested directly).
     """
-    if requested_gloss == "FULLPAGE" and capable is not True:
-        return "OFF", "Gloss Enhancer ignored: this paper does not support it."
-    return requested_gloss, None
+    if requested_gloss != "FULLPAGE" or capable is True:
+        return None
+    if capable is False:
+        return "gloss_unsupported", GLOSS_UNSUPPORTED
+    return "gloss_unverified", GLOSS_UNVERIFIED
 
 
 def fetch_resident_icc(z9, paper_id: str, gloss_enhancer: str,
@@ -628,32 +818,46 @@ class PrintOps:
 
     def _gloss_enhancer_capable(self, paper_id: str) -> Optional[bool]:
         """True/False/None — whether the firmware reports the paper as
-        gloss-enhancer-capable. None on any lookup failure (permissive)."""
+        gloss-enhancer-capable. None when the lookup fails or the printer does not
+        say (unknown: never taken as an incompatibility); the raw error is logged."""
         try:
             caps = self._client.paper.capabilities(paper_id) or {}
             return caps.get("supports_gloss_enhancer")
-        except Exception as e:  # noqa: BLE001 — never let the guard break a print
-            logger.info("GE capability lookup failed for %s: %s", paper_id, e)
+        except Exception as e:  # noqa: BLE001 — the caller decides, from None
+            logger.warning("GE capability lookup failed for %s: %s", paper_id, e)
             return None
 
-    def _apply_gloss_guard(self, job: "PrintJob", result: "PrintResult") -> None:
-        """Neutralize the Gloss Enhancer if requested on a non-capable paper.
+    def confirm_gloss_enhancer(self, job: "PrintJob") -> None:
+        """Resolve the job's Gloss Enhancer once, before its resident profile is read.
 
-        Safety net independent of the UI (protects the CLI too): never send
-        ``GLOSSENHANCER = FULLPAGE`` to a paper the firmware reports as not
-        capable. Mutates ``job.gloss`` to OFF and appends a warning to
-        ``result.warnings`` (surfaced by the caller: CLI stdout / logs).
+        GE OFF: nothing to check. GE ON: the printer must confirm the paper capable;
+        otherwise ``Z9GlossEnhancerError`` (``gloss_unsupported`` / ``gloss_unverified``)
+        and nothing is built or sent. ``job.gloss`` is never changed: the paper, the
+        Gloss Enhancer, the resident read for them and the PJL value stay one context.
+        A confirmed job (``job.gloss_confirmed_for``) is not asked again.
         """
-        capable = self._gloss_enhancer_capable(job.paper_id)
-        effective, warning = resolve_gloss_capability(job.gloss, capable)
-        if warning:
-            job.gloss = effective
-            result.warnings.append(warning)
-            logger.warning("%s (paper=%s)", warning, job.paper_name or job.paper_id)
+        if job.gloss != "FULLPAGE" or job.gloss_confirmed_for == job.paper_id:
+            return
+        refusal = gloss_refusal(job.gloss, self._gloss_enhancer_capable(job.paper_id))
+        if refusal:
+            code, message = refusal
+            logger.warning("Print refused, %s: %s (paper=%s)", code, message,
+                           job.paper_name or job.paper_id)
+            raise Z9GlossEnhancerError(code, message, job.paper_id)
+        job.gloss_confirmed_for = job.paper_id
+
+    def _apply_gloss_guard(self, job: "PrintJob", result: "PrintResult") -> None:
+        """Gloss Enhancer guard of every send (photo, chart, CLI; PDF and PCL3GUI): never
+        send ``GLOSSENHANCER = FULLPAGE`` to a paper the printer does not confirm capable,
+        and never replace it silently by OFF (the resident read for GE ON would no longer
+        match): the job is refused before anything is built. A job its caller already
+        confirmed (before reading the resident) is not asked again."""
+        self.confirm_gloss_enhancer(job)
 
     # -- Step 1: PDF/X-4 construction ----------------------------
 
-    def build_pdfx4(self, job: PrintJob, output_pdf: Union[str, Path]) -> Path:
+    def build_pdfx4(self, job: PrintJob, output_pdf: Union[str, Path], *,
+                    prn_follows: bool = False, report: Optional[dict] = None) -> Path:
         """
         Generate a freeglaz-compliant 16-bit PDF/X-4 from the source TIFF.
 
@@ -668,6 +872,11 @@ class PrintOps:
 
         :param job: PrintJob (must be validated beforehand via job.validate())
         :param output_pdf: output path
+        :param prn_follows: the PRN will be written beside it (``send``): once the stream is
+            compressed, and before anything is written, the free space must hold both;
+            otherwise the PDF alone. ``Z9ResourceError`` (``disk_insufficient``) if not.
+        :param report: filled with ``stream_bytes`` and ``raw_bytes`` (the image stream once
+            compressed, and the pixels it holds), when given.
         :return: Path of the created PDF
         """
         if not job.tiff_path:
@@ -697,13 +906,20 @@ class PrintOps:
 
         icc_name = _get_icc_profile_description(icc_data)
 
-        # PDF geometry (freeglaz formula - see _build_pdf docstring)
+        # PDF geometry (freeglaz formula - see _build_pdf docstring). The pixels are handed
+        # over in a list that _build_pdf empties: no reference to them stays here, so they are
+        # freed as soon as they are compressed, before the PDF objects are made (note 199
+        # §12.5).
+        pixels = [raw]
+        del raw
         self._build_pdf(
-            raw=raw,
+            pixels=pixels,
             px_w=px_w, px_h=px_h,
             icc_data=icc_data, icc_name=icc_name,
             output_pdf=output_pdf,
             job=job,
+            prn_follows=prn_follows,
+            report=report,
         )
 
         return output_pdf
@@ -757,49 +973,18 @@ class PrintOps:
         if not pdf_path.exists():
             raise Z9PrintError(f"PDF not found: {pdf_path}")
 
-        # PJL computations - mechanical margins per media_source
-        bottommargin_pjl = BOTTOMMARGIN_PJL_BY_SOURCE[job.media_source]
-
-        topmargin = mm_to_pjl(job.offset_y_mm)
-        leftmargin = mm_to_pjl(job.offset_x_mm)
-        paperwidth = leftmargin + mm_to_pjl(job.image_w_mm) + RIGHTMARGIN_PJL
-        paperlength = topmargin + mm_to_pjl(job.image_h_mm) + bottommargin_pjl
-
-        # Effective* = internal values for the firmware (slightly shifted)
-        etm = topmargin - 1
-        elm = leftmargin - 1
-        erm = RIGHTMARGIN_PJL - 1
-        ebm = bottommargin_pjl
-        ew = mm_to_pjl(job.image_w_mm)
-        el = mm_to_pjl(job.image_h_mm)
-
-        username = job.username or os.environ.get("USER") or "freeglaz"
-        timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-
-        # JobAcct5 - fresh UUID4 per print. Without it, the Z9 treats 2
-        # consecutive PRNs with the same JOB NAME as the same job and
-        # silently overwrites the previous one in the queue (verified
-        # empirically). UUID format: uppercase, with dashes, without braces.
-        job_uuid = str(uuid.uuid4()).upper()
-        # Source filename for the PJL JOB NAME. We prefer
-        # ``job.source_filename`` (original uploaded name) if provided,
-        # otherwise we fall back to ``path.name`` (which is "source.tif" for
-        # webapp uploads - not very useful to distinguish 2 jobs in the Z9
-        # queue). Sanitize ASCII to stay firmware-safe.
-        if job.source_filename:
-            source_name = job.source_filename
-        else:
-            source_path = job.tiff_path or job.pdf_path
-            source_name = Path(source_path).name if source_path else "untitled"
-        job_filename = sanitize_for_pjl(source_name)
+        # PJL computations - mechanical margins per media_source (shared with
+        # the PCL3GUI path: same page values by construction)
+        g = pjl_geometry(job)
+        ident = pjl_job_identity(job)
 
         header_lines = self._build_pjl_header(
-            job=job, username=username, timestamp=timestamp,
-            job_uuid=job_uuid, job_filename=job_filename,
-            paperwidth=paperwidth, paperlength=paperlength,
-            topmargin=topmargin, leftmargin=leftmargin,
-            bottommargin_pjl=bottommargin_pjl,
-            etm=etm, elm=elm, erm=erm, ebm=ebm, ew=ew, el=el,
+            job=job, username=ident["username"], timestamp=ident["timestamp"],
+            job_uuid=ident["job_uuid"], job_filename=ident["job_filename"],
+            paperwidth=g["paperwidth"], paperlength=g["paperlength"],
+            topmargin=g["topmargin"], leftmargin=g["leftmargin"],
+            bottommargin_pjl=g["bottommargin_pjl"],
+            etm=g["etm"], elm=g["elm"], erm=g["erm"], ebm=g["ebm"], ew=g["ew"], el=g["el"],
         )
 
         # Writing the PRN
@@ -808,6 +993,13 @@ class PrintOps:
             header_bytes += (line + "\n").encode("utf-8")
 
         footer = b"\r\n" + UEL + b"@PJL EOJ\r\n" + UEL
+
+        from . import pdf_resources
+        # Opened "wb" below: a previous PRN is truncated before the new one is written.
+        _require_space(output_prn.parent,
+                       pdf_path.stat().st_size + pdf_resources.PRN_HEADER_BYTES, "the PRN",
+                       replaced=_file_bytes(output_prn),
+                       written="The PDF was written, not the PRN")
 
         with open(pdf_path, "rb") as f:
             pdf_data = f.read()
@@ -822,7 +1014,8 @@ class PrintOps:
     # -- Step 4: send to port 9100 -------------------------------
 
     def send_raw(self, prn_path: Union[str, Path], timeout: int = 600,
-                 port: int = 9100) -> int:
+                 port: int = 9100,
+                 on_sent: Optional[Callable[[int, int], None]] = None) -> int:
         """
         Send a raw PRN to port 9100 (JetDirect) over a plain Python socket,
         guaranteeing that EVERY byte is delivered even under Z9 backpressure.
@@ -849,6 +1042,8 @@ class PrintOps:
                         (a 1.5GB job can take minutes under backpressure). This
                         is a per-operation stall guard, NOT a global cap that
                         would cut a legitimate in-progress transfer.
+        :param on_sent: optional ``callback(bytes_sent, total)`` after every write the
+                        socket accepts (bytes handed to the system, to the byte)
         :return: 0 on success (historical contract: callers test ``rc == 0``)
         :raises Z9SendError: connection refused, incomplete transfer, or I/O error
         """
@@ -883,6 +1078,10 @@ class PrintOps:
                             n = s.send(view, _MSG_NOSIGNAL)
                             view = view[n:]
                             sent += n
+                            # every accepted write, so that an interruption says, to the
+                            # byte, how much left the machine (not to the MiB)
+                            if on_sent is not None:
+                                on_sent(sent, total)
                 if sent != total:
                     raise Z9SendError(
                         f"Incomplete transfer: {sent}/{total} bytes sent to the Z9"
@@ -909,15 +1108,28 @@ class PrintOps:
     def send(self, job: PrintJob,
              work_dir: Optional[Union[str, Path]] = None,
              on_progress: Optional[Callable[[str, dict], None]] = None,
-             skip_preflight: bool = False) -> PrintResult:
+             skip_preflight: bool = False,
+             control: Optional[PrintControl] = None) -> PrintResult:
         """
         Full pipeline: validate -> PDF/X-4 -> preflight -> PRN -> 9100.
+
+        With ``job.pdl == "PCL3GUI"`` (experimental): validate -> raster PRN (streamed
+        to disk) -> decoding check -> 9100, stages "validate", "raster", "raster_check",
+        "send", "sending", "done". Both paths report the transmission the same way:
+        "send", then "sending" with ``done`` / ``total`` bytes of the PRN.
+
+        ``control`` (a ``PrintControl``) makes the job cancellable until transmission,
+        on both paths: a cancelled job raises ``Z9PrintCancelled`` at the next stage
+        boundary (inside the raster loops for PCL3GUI), sends nothing and removes the
+        files this run wrote. Transmission starts with ``control.begin_transmission()``;
+        from then on the job is neither interrupted nor ever resent automatically.
 
         :param job: PrintJob (validated automatically at the start)
         :param work_dir: directory for intermediate PDF/PRN. If None, uses
                          the directory of the source TIFF.
         :param on_progress: callback(stage, data) called before each step.
-                            stages: "validate", "pdf", "preflight", "prn", "send", "done"
+                            stages: "validate", "pdf", "preflight", "prn", "send",
+                            "sending" (bytes sent: ``done`` / ``total``), "done"
         :param skip_preflight: if True, skips the preflight (not recommended)
         :return: PrintResult with paths and metrics
         :raises Z9PrintError: any error in the chain
@@ -934,8 +1146,8 @@ class PrintOps:
         progress("validate")
         job.validate()
 
-        # 0.5 Gloss Enhancer capability guard (all paths, incl. CLI): drop GE +
-        # warn if requested on a paper the firmware reports as not capable.
+        # 0.5 Gloss Enhancer guard (all paths, incl. CLI): GE ON only on a paper the
+        # printer confirms capable; otherwise refused here, before anything is built.
         self._apply_gloss_guard(job, result)
 
         # Determine the paths
@@ -950,35 +1162,194 @@ class PrintOps:
         pdf_path = work_dir / f"{base}.pdf"
         prn_path = work_dir / f"{base}.prn"
 
-        # 1. PDF/X-4 (unless the user provided an already-built PDF)
-        if job.tiff_path:
-            progress("pdf", output=pdf_path)
-            self.build_pdfx4(job, pdf_path)
-        else:
-            pdf_path = Path(job.pdf_path)
+        if job.pdl == PDL_PCL3GUI:
+            return self._send_pcl3gui(job, prn_path, progress, result, start, control)
 
-        result.pdf_path = pdf_path
+        def checkpoint():
+            if control is not None:
+                control.check()
 
-        # 2. Preflight (unless explicitly skipped)
-        if not skip_preflight:
-            progress("preflight", pdf=pdf_path)
-            report = self.preflight_or_raise(pdf_path)
-            result.preflight = report
+        try:
+            checkpoint()
+            # 1. PDF/X-4 (unless the user provided an already-built PDF). The resources are
+            # assessed before the TIFF is read: refused only when established (pdf_resources).
+            if job.tiff_path:
+                self._assess_pdf_resources(job, work_dir, result)
+                progress("pdf", output=pdf_path)
+                built: dict = {}
+                self.build_pdfx4(job, pdf_path, prn_follows=True, report=built)
+                self._note_large_pdf(job, built, result)
+            else:
+                pdf_path = Path(job.pdf_path)
 
-        # 3. PRN
-        progress("prn", pdf=pdf_path, output=prn_path)
-        self.build_prn(job, pdf_path, prn_path)
-        result.prn_path = prn_path
-        result.prn_size_bytes = prn_path.stat().st_size
+            result.pdf_path = pdf_path
 
-        # 4. Send
+            # 2. Preflight (unless explicitly skipped)
+            checkpoint()
+            if not skip_preflight:
+                progress("preflight", pdf=pdf_path)
+                report = self.preflight_or_raise(pdf_path)
+                result.preflight = report
+
+            # 3. PRN
+            checkpoint()
+            progress("prn", pdf=pdf_path, output=prn_path)
+            self.build_prn(job, pdf_path, prn_path)
+            result.prn_path = prn_path
+            result.prn_size_bytes = prn_path.stat().st_size
+
+            # Point of no return: after this, a cancel request is refused.
+            if control is not None:
+                control.begin_transmission()
+        except Z9PrintCancelled:
+            # Remove what this run wrote, never a PDF the user provided.
+            if job.tiff_path:
+                Path(pdf_path).unlink(missing_ok=True)
+            prn_path.unlink(missing_ok=True)
+            raise
+
+        # 4. Send: bytes sent of the PRN, as on the PCL3GUI path (``_transmit``)
         progress("send", prn=prn_path, host=self._client.host)
-        rc = self.send_raw(prn_path)
+        rc = self._transmit(prn_path, result.prn_size_bytes, progress)
         result.nc_returncode = rc
         result.sent = (rc == 0)
 
         result.duration_seconds = time.time() - start
         progress("done", result=result)
+        return result
+
+    def _assess_pdf_resources(self, job: PrintJob, work_dir: Path, result: PrintResult) -> None:
+        """Memory and disk for the PDF of ``job``, before its TIFF is read (``pdf_resources``):
+        ``Z9ResourceError`` when the insufficiency is established, the risks in
+        ``result.warnings`` and the log. An estimate that cannot be made (unreadable header)
+        is logged and skipped: building the PDF then says what is wrong with the file."""
+        from . import pdf_resources
+        try:
+            icc = len(job.icc_override) if job.icc_override is not None else 0
+            cost = pdf_resources.estimate(job.tiff_path, icc_bytes=icc)
+            findings = pdf_resources.assess(cost, work_dir)
+        except Exception as e:  # noqa: BLE001 — never block a print on the estimate itself
+            logger.info("PDF resources not estimated (%s: %s)", type(e).__name__, e)
+            return
+        logger.info("PDF job estimate: %d x %d px, %s %d-bit (%s), memory about %.2f GB "
+                    "(at least %.2f GB), PDF about %.2f GB, temporary disk about %.2f GB",
+                    cost.width, cost.height, cost.compression, cost.bits, cost.reader,
+                    cost.memory_estimate_bytes / 1e9, cost.memory_min_bytes / 1e9,
+                    cost.pdf_estimate_bytes / 1e9, cost.temp_disk_estimate_bytes / 1e9)
+        for f in findings:
+            if f.kind == "refusal":
+                logger.warning("Print refused, %s: %s", f.code, f.text)
+                raise Z9ResourceError(f.code, f.text, **f.params)
+            if f.kind == "risk":
+                logger.warning("Resources, %s: %s", f.code, f.text)
+                result.warnings.append(f.text)
+
+    def _note_large_pdf(self, job: PrintJob, built: dict, result: PrintResult) -> None:
+        """The built PDF against what is not verified on the Z9 (``pdf_resources``): the page
+        beyond 200 inches, the image stream's real length beyond 2^31 − 1. Logged and in
+        ``result.warnings``; the job goes on unchanged."""
+        from . import pdf_resources
+        logger.info("PDF image stream: %d bytes for %d bytes of pixels",
+                    built.get("stream_bytes", 0), built.get("raw_bytes", 0))
+        found = [pdf_resources.page_finding(*pdf_page_mm(job),
+                                            pjl_length_mm=pjl_geometry(job)["paperlength"]
+                                            / PJL_PER_MM),
+                 pdf_resources.stream_finding(built.get("stream_bytes", 0),
+                                              built.get("raw_bytes", 0), measured=True)]
+        for f in filter(None, found):
+            logger.warning("Not verified on the Z9, %s: %s", f.code, f.text)
+            result.warnings.append(f.text)
+
+    def _transmit(self, prn_path: Path, total: int, progress) -> int:
+        """Send a built PRN, both print paths: ``sending`` progress in bytes sent of ``total``
+        (at most every ``pcl3gui.PROGRESS_INTERVAL_S``, and at the end), and an interrupted
+        transmission says how much left the machine. Never resent automatically."""
+        from . import pcl3gui
+        sent = {"n": 0}
+        tick = pcl3gui._Throttle(
+            lambda d, t: progress("sending", prn=prn_path, done=d, total=t), total)
+
+        def on_sent(n: int, _total: int) -> None:
+            sent["n"] = n
+            tick(n)
+
+        try:
+            return self.send_raw(prn_path, on_sent=on_sent)
+        except Z9SendError as e:
+            if sent["n"] == 0:
+                raise Z9SendError(f"{e}. No byte of the job was sent.") from e
+            raise Z9SendError(
+                f"Transmission interrupted after {sent['n']} of {total} bytes ({e}). The Z9 "
+                "may have received part of the job: check its front panel before printing "
+                "again. freeglaz never resends a job automatically.") from e
+
+    def _send_pcl3gui(self, job: PrintJob, prn_path: Path, progress, result: PrintResult,
+                      start: float, control: Optional[PrintControl]) -> PrintResult:
+        """PCL3GUI branch of ``send``: streamed raster PRN, decoding check, transmission."""
+        import time
+        from . import pcl3gui
+
+        g = pjl_geometry(job)
+        ident = pjl_job_identity(job)
+        progress("raster", output=prn_path)
+        build = pcl3gui.build_prn(
+            job, prn_path, g,
+            username=ident["username"], timestamp=ident["timestamp"],
+            job_uuid=ident["job_uuid"],
+            job_name=f"{ident['job_filename']} PCL3GUI (1 page) - freeglaz",
+            on_progress=lambda d, t: progress("raster", output=prn_path, done=d, total=t),
+            cancel=control,
+        )
+        result.prn_path = prn_path
+        result.prn_size_bytes = build.size
+        result.quantization = dict(build.quantization)
+        q = build.quantization
+        logger.info(
+            "PCL3GUI quantisation: source %s-bit, requested %s, applied %s (%s%s), %.3f s; "
+            "PRN %d bytes, raster built in %.1f s",
+            q.get("source_bits"), q.get("requested"), q.get("applied"),
+            q.get("algorithm") or q.get("note", ""),
+            (", mask sha256 " + q["mask_sha256"]) if q.get("mask_sha256")
+            else (", kernel sha256 " + q["native_sha256"]) if q.get("native_sha256") else "",
+            q.get("seconds", 0.0), build.size, build.seconds)
+        # Measured here, after encoding (the preview only had row_bytes_estimate); compared
+        # with what the Z9 has received from freeglaz, width and length apart.
+        logger.info(
+            "PCL3GUI raster %d x %d px at %d ppi; longest row measured: %d bytes "
+            "(estimated before encoding: at most about %d)%s%s", build.width,
+            build.height, build.ppi, build.max_row_bytes,
+            pcl3gui.row_bytes_estimate(build.width),
+            "; longer than any row the Z9 has received from freeglaz (%d bytes)"
+            % pcl3gui.LONGEST_ROW_RECEIVED_BYTES
+            if build.max_row_bytes > pcl3gui.LONGEST_ROW_RECEIVED_BYTES else "",
+            "; wider than any raster freeglaz has printed (%d px)"
+            % pcl3gui.WIDEST_RASTER_PRINTED_PX
+            if build.width > pcl3gui.WIDEST_RASTER_PRINTED_PX else "")
+
+        # Safety check in place of the PDF preflight: the PRN must decode back to
+        # exactly the rows that were encoded, under the expected header.
+        progress("raster_check", prn=prn_path)
+        try:
+            pcl3gui.verify_prn(
+                build, cancel=control,
+                on_progress=lambda d, t: progress("raster_check", prn=prn_path, done=d, total=t),
+            )
+            # Point of no return: after this, a cancel request is refused.
+            if control is not None:
+                control.begin_transmission()
+        except Z9PrintCancelled:
+            prn_path.unlink(missing_ok=True)
+            raise
+
+        # From here on the job leaves the machine: no cancellation, no automatic resend.
+        progress("send", prn=prn_path, host=self._client.host)
+        rc = self._transmit(prn_path, build.size, progress)
+        result.nc_returncode = rc
+        result.sent = (rc == 0)
+        result.duration_seconds = time.time() - start
+        progress("done", result=result, quant_requested=build.quantization.get("requested"),
+                 quant_applied=build.quantization.get("applied"),
+                 quant_seconds=build.quantization.get("seconds"))
         return result
 
     # -----------------------------------------------------------
@@ -991,16 +1362,25 @@ class PrintOps:
 
         16-bit pixels pass through as-is; 8-bit pixels are promoted to
         full-range 16-bit. Returns the pixels in big-endian (native PDF
-        16-bit format). Raises Z9PrintError if the format is incompatible.
+        16-bit format), row by row: ``raw_be`` is a flat byte view
+        (``memoryview``) of the one array that holds them, not a copy.
+        Raises Z9PrintError if the format is incompatible.
         """
         tiff_path = Path(tiff_path)
         with TiffFile(tiff_path) as tif:
-            arr = tif.asarray()
             page = tif.pages[0]
+            # tifffile decodes none/Deflate/PackBits/LZMA itself; LZW, JPEG, ZSTD...
+            # need imagecodecs (not shipped): libvips decodes those (same samples).
+            arr = tif.asarray() if tiff_codecs.tifffile_decodes(page.compression) else None
 
             icc_data = None
             if 34675 in page.tags:
                 icc_data = bytes(page.tags[34675].value)
+        if arr is None:
+            try:
+                arr = tiff_codecs.read_all(tiff_path)
+            except Exception as e:  # noqa: BLE001 — pyvips.Error, unsupported format
+                raise Z9PrintError(f"TIFF pixels cannot be decoded ({page.compression.name}): {e}") from e
 
         # Shape normalization
         if arr.ndim == 2:
@@ -1032,17 +1412,24 @@ class PrintOps:
         if orientation:
             arr = np.rot90(arr, k=orientation // 90)
 
-        # Big-endian conversion (native PDF)
-        arr_be = arr.astype(">u2", copy=True)
+        # Big-endian conversion (native PDF), one copy in C order (rotation included): its
+        # memory is handed to zlib as it is, through the buffer protocol, as a flat byte view.
+        # The same bytes as tobytes(), without that second copy of the image (note 199 §12.5).
+        arr_be = arr.astype(">u2", order="C")
         h, w, _ = arr_be.shape
-        raw = arr_be.tobytes()
+        raw = memoryview(arr_be.reshape(-1).view(np.uint8))
 
         return raw, w, h, icc_data
 
-    def _build_pdf(self, raw, px_w, px_h, icc_data, icc_name,
-                   output_pdf: Path, job: PrintJob):
+    def _build_pdf(self, pixels: list, px_w, px_h, icc_data, icc_name,
+                   output_pdf: Path, job: PrintJob, prn_follows: bool = False,
+                   report: Optional[dict] = None):
         """
         Build the PDF/X-4 according to the freeglaz formula.
+
+        ``pixels``: a one-item list holding the big-endian pixels (``_load_tiff_for_pdf``),
+        emptied here: the caller keeps no reference, and the pixels are freed once their
+        Flate stream exists. The stream is then held only until pikepdf has its own copy.
 
         Geometric formula (empirically validated):
           - The image is ALWAYS placed at y = margins["bottom"] from the bottom
@@ -1088,16 +1475,37 @@ class PrintOps:
         x_pt = mm_to_pt(x_mm)
         y_pt = mm_to_pt(margin_bottom_mm)         # per media_source
 
+        # 16-bit Flate image stream, the pixels freed as soon as it exists (their only
+        # reference). Its length is the size of the PDF, known only now: the free space is
+        # checked before anything is written (with the PRN beside it, in send).
+        raw = pixels.pop()
+        raw_bytes = len(raw)
+        compressed = zlib.compress(raw, level=6)
+        del raw
+        from . import pdf_resources
+        if report is not None:
+            report.update(stream_bytes=len(compressed), raw_bytes=raw_bytes)
+        pdf_need = len(compressed) + len(icc_data) + pdf_resources.PDF_OVERHEAD_BYTES
+        # pikepdf writes over an existing PDF through a temporary file renamed at the end: the
+        # new PDF needs its whole size while the old one is still there. The PRN that send()
+        # writes next, beside it under the same name, is written in place: by then the old PDF
+        # and the old PRN are both gone.
+        folder = Path(output_pdf).parent
+        _require_space(folder, pdf_need, "the PDF")
+        if prn_follows:
+            _require_space(folder, 2 * pdf_need + pdf_resources.PRN_HEADER_BYTES,
+                           "the PDF and the PRN",
+                           replaced=_file_bytes(Path(output_pdf))
+                           + _file_bytes(Path(output_pdf).with_suffix(".prn")))
+
         pdf = pikepdf.Pdf.new()
 
         # ICC profile shared between image and OutputIntent
         icc_stream = pdf.make_indirect(Stream(pdf, icc_data))
         icc_stream["/N"] = 3   # RGB
 
-        # 16-bit FlateDecode image stream
-        image_stream = pdf.make_indirect(
-            Stream(pdf, zlib.compress(raw, level=6))
-        )
+        image_stream = pdf.make_indirect(Stream(pdf, compressed))
+        del compressed      # pikepdf holds its own copy, now the only one
         image_stream["/Type"] = Name("/XObject")
         image_stream["/Subtype"] = Name("/Image")
         image_stream["/Width"] = px_w
@@ -1250,7 +1658,11 @@ class PrintOps:
             f'@PJL SET MEDIAID = "{job.paper_id}"',
             f"@PJL SET MEDIASOURCE = {job.media_source}",
             "@PJL SET NESTMODE = OFF",
-            f"@PJL SET PAGECOPIES = {job.copies}",
+            # The copies are the job's (COPIES above); the page itself is printed once.
+            # HP's SDK documents job copies as "multiplicative with the surface copies":
+            # N in both variables could print N x N sheets. Never observed on the Z9,
+            # but one copy per page can never print more than the N copies asked for.
+            "@PJL SET PAGECOPIES = 1",
             "@PJL SET PRINTAREA = FULLSIZE",
             f"@PJL SET PRINTQUALITY = {job.quality}",
             "@PJL SET RET = ON",

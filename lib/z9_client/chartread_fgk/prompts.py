@@ -87,7 +87,7 @@ _LINE_PATTERNS: list[tuple[str, str]] = [
     ("steps_in_pass", r"Steps in each Pass = (?P<sip_n>\d+)"),
     ("passes_in_strip", r"Passes in each Strip = (?P<pis_n>\d+)"),
     ("instrument_field", r"(?P<if_name>Instrument Type|Serial Number|Firmware version|Version string"
-                         r"|Calibration Ver\.|Chip ID|Production No\.):[ \t]*(?P<if_value>.*)"),
+                         r"|Calibration Ver\.|Chip ID|Production No\.|U\.V\. filter \?):[ \t]*(?P<if_value>.*)"),
     # chartread.c start-up failures (it exits right after them, status 0)
     ("start_failed", r"Establishing communications with instrument failed with message '(?P<sf_msg>.*)"
                      r"|Initialising instrument failed with message '(?P<sf_msg2>.*)"

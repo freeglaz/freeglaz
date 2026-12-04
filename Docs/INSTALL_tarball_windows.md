@@ -105,6 +105,13 @@ recommended mode — see §6).
 > extra: `uv sync --extra desktop` (and the WebView2 runtime, §2.3). Browser mode
 > does not need the extra.
 
+> **Optional — PCL3GUI error diffusion.** The "Error diffusion — Ostromoukhov"
+> reduction of the experimental PCL3GUI path uses a small native kernel, which
+> needs a C compiler to build (`python lib\z9_client\native\build.py --cc <compiler>`,
+> untested on Windows). Without it, that method is reported unavailable (the print
+> is refused with the reason, never done with another method); the other methods
+> and the PDF path do not need it.
+
 ---
 
 ## 5. Check the color engine

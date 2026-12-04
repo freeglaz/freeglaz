@@ -71,6 +71,15 @@ datas = [
 # i.e. sys._MEIPASS). The runtime hook adds that dir to DYLD_LIBRARY_PATH so
 # pyvips' ABI-mode dlopen("libvips.42.dylib") resolves it.
 binaries = [(_LIBVIPS[0], ".")]
+
+# Native kernel of the PCL3GUI error diffusion, built by build_app.command
+# (lib/z9_client/native/build.py). Required: without it the method would be unavailable.
+# lib/z9_client/native/__init__.py looks for it next to itself, i.e. in lib/z9_client/native.
+_FGQ = ROOT / "lib" / "z9_client" / "native" / "libfgquant.dylib"
+if not _FGQ.is_file():
+    raise SystemExit("lib/z9_client/native/libfgquant.dylib missing: run "
+                     "python3 lib/z9_client/native/build.py (build_app.command does it)")
+binaries += [(str(_FGQ), "lib/z9_client/native")]
 hiddenimports = []
 
 # ── Components shipped inside the app (release builds) ────────────────────

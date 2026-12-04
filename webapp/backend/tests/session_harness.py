@@ -27,8 +27,19 @@ from typing import Callable, Optional
 from webapp.backend.tests.chartread_harness import FAKE
 
 SERIAL = "CN0TEST0001"
-TARGET_TI2 = {"colormunki": "X-Rite ColorMunki", "i1pro3plus": "GretagMacbeth i1 Pro"}
-TARGET_TI3 = {"colormunki": "X-Rite ColorMunki", "i1pro3plus": "X-Rite i1 Pro 3"}
+# what printtarg writes in the .ti2 for each model, and what chartread writes in the .ti3 for the
+# device it read with: the library's own tables (printtarg_chart, measurement_identity)
+from lib.z9_client import measurement_identity as _mi
+from lib.z9_client.printtarg_chart import INSTRUMENTS as _PT
+
+TARGET_TI2 = {k: spec.ti2_target_instrument for k, spec in _PT.items()}
+TARGET_TI3 = {k: _mi.INSTRUMENT_MODELS[k].reported_names[0] for k in _PT}
+# the calibration prompt each driver prints (instappsup.c): the munki asks for the dial, the
+# i1Pro drivers for the white tile
+CALIBRATION_INSTRUCTION = {k: ("Set instrument sensor to calibration position,"
+                               if _mi.INSTRUMENT_MODELS[k].instrument_types == ("ColorMunki",)
+                               else "Place the instrument on its reflective white reference S/N 12345,")
+                           for k in _PT}
 NB = 36
 
 
@@ -162,7 +173,8 @@ def identity_of(model: str) -> dict:
     and the fake's device type for the TARGET_INSTRUMENT it writes in the .ti3."""
     from lib.z9_client import measurement_identity as mi
     return {"type_name": mi.INSTRUMENT_MODELS[model].instrument_types[0], "serial": TEST_SERIAL,
-            "type": "i1pro3" if model == "i1pro3plus" else "colormunki"}
+            "type": "i1pro3" if model == "i1pro3plus" else "colormunki",
+            "target_instrument": TARGET_TI3[model]}
 
 
 def python_engine(tmp: Path, chart: Chart, name: str = "engine", **measure) -> tuple[Path, dict]:

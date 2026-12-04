@@ -281,7 +281,8 @@ class ExternalMeasureService:
         geom = desc.get("geometry") or {}
         ctx = {"model": model, "filter_options": options, "filter_required": bool(options),
                "filter_locked": locked,
-               "chart": {"patch_count": geom.get("patch_count"), "n_strips": geom.get("total_strips")},
+               "chart": {"patch_count": geom.get("patch_count"), "n_strips": geom.get("total_strips"),
+                         "map": strip_map(desc)},
                "engine": engine, "lock_scope": self.lock_scope()}
         self._ctx_cache[chart_id] = (now, ctx)
         return ctx
@@ -683,6 +684,52 @@ def session_publishable(s: Session) -> bool:
             and fgk.trusted_build(eng.get("sha256")))
 
 
+def uv_filter_record(s: Session) -> Optional[dict]:
+    """The unit's UV filter for the record (models whose driver prints it), from the runs of
+    the session whose device identity was confirmed: ``present`` / ``absent`` when every run
+    that printed the line said the same (Yes / No), else ``unknown`` with the reason
+    (not_reported, unrecognised, inconsistent). ``white_calibration``: a white calibration
+    completed in one of those runs; the driver checks the white reading against the filter it
+    reports (i1pro_imp.c, i1pro_check_white_reference1), so a calibration that went through
+    corroborates the line. Never an ISO 13655 condition."""
+    if not mi.INSTRUMENT_MODELS[s.model].uv_filter_line:
+        return None
+    runs = [r for r in s.data["runs"] if r.get("identity") == "confirmed"]
+    reported = [r["uv_filter_line"] for r in runs if r.get("uv_filter_line") is not None]
+    states = {mi.UV_FILTER_VALUES.get(v) for v in reported}
+    if not reported:
+        state, reason = mi.UV_FILTER_UNKNOWN, "not_reported"
+    elif None in states:
+        state, reason = mi.UV_FILTER_UNKNOWN, "unrecognised"
+    elif len(states) > 1:
+        state, reason = mi.UV_FILTER_UNKNOWN, "inconsistent"
+    else:
+        state, reason = states.pop(), None
+    return {"state": state, "reason": reason, "source": mi.UV_FILTER_SOURCE, "line": mi.UV_FILTER_LINE,
+            "reported": sorted(set(reported)), "runs_reporting": len(reported), "runs": len(runs),
+            "white_calibration": any(r.get("white_calibration") for r in runs)}
+
+
+def strip_map(desc: dict) -> Optional[dict]:
+    """Where each strip lies on the printed chart (the generator's own figures, mm from the
+    chart's top-left), for the interface to show the strip chartread asks for: its column
+    when pages stand side by side across the roll. None for a chart that records none."""
+    geom, comp = desc.get("geometry") or {}, desc.get("composition") or {}
+    strips = desc.get("strips") or []
+    if not strips or not geom.get("tiff_w_mm") or not geom.get("tiff_h_mm"):
+        return None
+    try:
+        return {"w_mm": float(geom["tiff_w_mm"]), "h_mm": float(geom["tiff_h_mm"]),
+                "columns": int(comp.get("columns") or 1),
+                "column_list": [{k: c.get(k) for k in ("column", "row", "strip_labels", "x_mm", "w_mm")}
+                                for c in comp.get("column_list") or []],
+                "strips": [{"label": str(s["label"]), "column": int(s.get("column") or 1),
+                            "x_mm": [float(v) for v in s["x_mm"]], "y_mm": [float(v) for v in s["y_mm"]]}
+                           for s in strips]}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def build_record(s: Session, v) -> dict:
     """The measurement record of a session, from what the backend recorded itself. The
     serial number never leaves the session: only a fingerprint does."""
@@ -691,10 +738,14 @@ def build_record(s: Session, v) -> dict:
     argv[0] = os.path.basename(argv[0])
     eng = s.data["engine"]
     serial = s.data["instrument"].get("serial")
+    instrument = {"model": s.model, "serial": None,
+                  "unit_fingerprint": hashlib.sha256(serial.encode()).hexdigest()[:16] if serial else None}
+    uv = uv_filter_record(s)
+    if uv is not None:
+        instrument["uv_filter"] = uv
     return {
         "method": "external",
-        "instrument": {"model": s.model, "serial": None,
-                       "unit_fingerprint": hashlib.sha256(serial.encode()).hexdigest()[:16] if serial else None},
+        "instrument": instrument,
         "acquisition": {
             "tool": "chartread", "argv": argv, "measured_at": runs[0]["started_at"],
             "software": {"argyllcms": eng.get("argyll_version"),

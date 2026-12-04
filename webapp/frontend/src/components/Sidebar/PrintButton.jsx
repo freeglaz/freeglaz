@@ -1,48 +1,60 @@
-import { AlertTriangle } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { UIState, isPrintable } from '../../lib/state-machine.js';
 import { fmtPct } from '../../lib/format.js';
+import { stepKey, formatElapsed } from '../../lib/printProgress.js';
+
+/** Seconds since `startedAt`, ticking while `active`. */
+function useElapsed(startedAt, active) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active, startedAt]);
+  return startedAt ? (now - startedAt) / 1000 : 0;
+}
 
 /**
  * Primary button + variants:
- *   - F_mismatch → orange banner above
- *   - E_printing → label + progress + Cancel button
+ *   - F_mismatch → printable; the profile difference is said once, by the preview's
+ *     warning (note 198), and its state is on the paper card
+ *   - E_printing → the step + its measured percentage, or the elapsed time when the step
+ *     measures nothing (note 198) + Cancel button
  *   - C_oversized → disabled, label "Print · image too large"
+ *   - C_blocked → disabled, label "Cannot print" (the reasons are on the preview)
  *   - otherwise → solid HP Blue button or disabled neutral gray
  */
-export default function PrintButton({ state, progress = 0, geomStale = false, onPrint, onCancel }) {
+export default function PrintButton({ state, printJob = null, geomStale = false, onPrint, onCancel }) {
   const { t } = useTranslation();
   const printing = state === UIState.E_PRINTING;
+  const fraction = printJob?.fraction ?? null;
+  const elapsed = useElapsed(printJob?.startedAt ?? null, printing);
   // geomStale = the geometry/overflow guard has not been re-evaluated for the
   // current paper+orientation yet (e.g. just after a paper change). Safe by
   // default: no print on unrevalidated geometry (Bug A) — the button re-enables
   // as soon as the fresh preview arrives.
   const printable = isPrintable(state) && !geomStale;
-  const pctNum = Math.round(progress * 100);
 
   return (
     <div className="px-5 pt-3.5 pb-4 border-t border-border-soft">
-      {state === UIState.F_MISMATCH && (
-        // The detail (file vs paper profile name) is in the ICC badge's
-        // tooltip + in mono under the badge in PaperCard. No separate
-        // "Details" button, to avoid an inert handler.
-        <div className="flex items-start gap-2 mb-2.5 p-2.5 bg-warn/10 border border-warn/30 rounded-md">
-          <AlertTriangle size={13} className="text-warn mt-0.5 flex-shrink-0"/>
-          <div className="flex-1 text-xs2 leading-snug">
-            <span className="font-semibold text-text-strong">{t('print.mismatch_banner_title')}</span>{' '}
-            <span className="text-text-muted">{t('print.mismatch_banner_body')}</span>
-          </div>
-        </div>
-      )}
-
       {printing ? (
         <>
-          <div className="flex justify-between mb-2 text-xs">
-            <span className="text-text-strong font-medium">{t('print.sending_to_z9')}</span>
-            <span className="text-text-muted font-mono tabular-nums">{fmtPct(pctNum)}</span>
+          <div className="flex justify-between mb-2 text-xs" data-testid="print-progress"
+               data-step={printJob?.step || 'init'} data-measured={fraction != null ? 'yes' : 'no'}>
+            <span className="text-text-strong font-medium">{t(stepKey(printJob?.step))}</span>
+            <span className="text-text-muted font-mono tabular-nums">
+              {fraction != null ? fmtPct(fraction * 100) : formatElapsed(elapsed)}
+            </span>
           </div>
           <div className="h-1.5 bg-sunken rounded-full overflow-hidden">
-            <div className="h-full bg-accent rounded-full transition-[width] duration-300" style={{ width: `${pctNum}%` }}/>
+            {fraction != null ? (
+              <div key="measured" className="h-full bg-accent rounded-full transition-[width] duration-300" style={{ width: `${fraction * 100}%` }}/>
+            ) : (
+              // Nothing measured in this step: an activity bar, never a made-up amount.
+              <div key="activity" className="h-full w-full bg-accent opacity-60 rounded-full animate-pulse"/>
+            )}
           </div>
           <button
             type="button"
@@ -60,7 +72,9 @@ export default function PrintButton({ state, progress = 0, geomStale = false, on
             ${printable
               ? 'bg-accent hover:bg-accent-press text-on-accent shadow-sm cursor-pointer'
               : 'bg-sunken-deep text-text-faint cursor-not-allowed'}`}>
-          {state === UIState.C_OVERSIZED ? t('print.action_print_oversized') : t('print.action_print')}
+          {state === UIState.C_OVERSIZED ? t('print.action_print_oversized')
+            : state === UIState.C_BLOCKED ? t('print.action_print_blocked')
+            : t('print.action_print')}
         </button>
       )}
     </div>

@@ -13,6 +13,7 @@ import { useTheme } from './hooks/useTheme.js';
 import { useQueue } from './hooks/useQueue.js';
 import { useRoute } from './hooks/useRoute.js';
 import { useShowConvertTab } from './hooks/useShowConvertTab.js';
+import { usePcl3guiZ9Pro } from './hooks/usePcl3guiZ9Pro.js';
 import { takeDroppedFile } from './lib/fileIO.js';
 import TopNav from './components/TopNav/TopNav.jsx';
 import PapersPage from './components/Papers/PapersPage.jsx';
@@ -29,8 +30,15 @@ import { deriveUIState, isWorkerActive, UIState } from './lib/state-machine.js';
 import { postPrint, postPrintCancel, wakeZ9, disableDemo } from './api/client.js';
 import { uiGEToBackend } from './api/mappings.js';
 import { rollCenterX, isCenteredX, horizontalLocked } from './lib/placement.js';
+import { backendQuantization, DEFAULT_QUANTIZATION } from './lib/quantization.js';
+import { backendMaxDetail, backendExtraPasses } from './lib/pcl3guiParams.js';
+import { nextOrientation } from './lib/orientation.js';
+import { glossState, mergeParams } from './lib/glossPolicy.js';
+import { messageText } from './lib/previewMessages.js';
 
-const DEFAULT_PARAMS = { gloss: 'image', quality: 'HIGH', copies: 1 };
+// `gloss`: the user's explicit Gloss Enhancer choice, null until they make one; the value
+// shown and sent follows the paper and the file's conversion (lib/glossPolicy.js).
+const DEFAULT_PARAMS = { gloss: null, quality: 'HIGH', copies: 1 };
 // `positionX` / `positionY` are **absolute positions in mm from the
 // top-left corner of the sheet**, consistent with native PJL Z9 and the
 // graphics standards (Affinity, InDesign, Photoshop). `null` = auto-centered
@@ -48,6 +56,16 @@ const DEFAULT_ADVANCED = {
   // never takes over again (otherwise it would re-rotate the image on recompute).
   orientation: 0,
   orientationTouched: false,
+  // Page description language: PDF (default) or PCL3GUI (experimental raster path,
+  // Z9 base model, sheet or roll). Back to PDF on every launch.
+  pdl: 'PDF',
+  // 16 -> 8-bit reduction of the PCL3GUI path: 'round' (default, historical behaviour),
+  // 'bluenoise', 'ostromoukhov' or 'bluenoise_tri'. Back to 'round' on every launch;
+  // never sent with the PDF path, which keeps 16 bits.
+  quantization: DEFAULT_QUANTIZATION,
+  // PCL3GUI extra passes (PJL EXTRAPASSES), offered where the paper declares them; never
+  // sent with the PDF path.
+  extraPasses: false,
 };
 
 /** Auto center (mm) — null if paper / image dims unavailable. */
@@ -72,7 +90,7 @@ function suggestOrientation(sheet_w, sheet_h, image_w, image_h) {
 // absolute position → delta conversion uses the effective dimensions passed as
 // arguments — the Pydantic backend always expects a delta from the
 // default centering (PrintParams.offset_x_mm), webapp API unchanged.
-function toBackendParams(params, advanced, autoX, autoY) {
+function toBackendParams(params, advanced, autoX, autoY, pcl3guiZ9Pro = false) {
   const effX = advanced.positionX ?? autoX;
   const effY = advanced.positionY ?? autoY;
   return {
@@ -82,34 +100,40 @@ function toBackendParams(params, advanced, autoX, autoY) {
     offset_x_mm:    effX - autoX,  // delta for the backend
     offset_y_mm:    effY - autoY,
     orientation:    advanced.orientation,
-    max_detail:     advanced.maxDetail ? 'ON' : 'OFF',
+    max_detail:     backendMaxDetail(advanced),
     drytime:        advanced.dryTime === 'Étendu' ? 'EXTENDED' : 'NORMAL',
     rendermode:     advanced.renderMode === 'Niveaux de gris' ? 'GRAYSCALE' : 'COLOR',
+    pdl:            advanced.pdl === 'PCL3GUI' ? 'PCL3GUI' : 'PDF',
+    quantization:   backendQuantization(advanced),
+    extra_passes:   backendExtraPasses(advanced),
+    // Experimental opt-in (Settings): PCL3GUI on a Z9 Pro; ignored by the backend elsewhere.
+    pcl3gui_z9pro:  Boolean(pcl3guiZ9Pro),
   };
 }
 
 export default function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   useTheme(); // applies the .dark class on <html>
 
   const { path, navigate } = useRoute();
   // Convert is experimental → its tab is hidden by default, opt-in in Settings.
   // Single source of truth here; passed to TopNav (gate) and Settings (control).
   const { showConvertTab, setShowConvertTab } = useShowConvertTab();
+  const { pcl3guiZ9Pro, setPcl3guiZ9Pro } = usePcl3guiZ9Pro();
   const { status, stale, reconnect } = useStatus();
   const { file, error, load, loadFromId, loadDropped, clear, updatePreview, loading: fileLoading } = useFileLoader();
   const loadRef = useRef(load);   // stable handle for the Dock-drop listener (registered once, below)
   loadRef.current = load;
 
-  // Convert → Print hand-off: the Convert tab produced a device TIFF (already in
-  // the resident's device space). Upload it as a normal printable file and switch
-  // to the Print tab, where the user sets geometry and confirms. Device passthrough
-  // (source == resident) is handled by the unchanged Print path; NO auto-print.
-  const sendConvertedToPrint = useCallback(async (blob, filename) => {
-    const f = new File([blob], filename, { type: 'image/tiff' });
-    await load(f);
+  // Convert → Print hand-off: the server already stored the converted TIFF as a file of
+  // its own, under the original document's name, with its provenance (note 198, P8).
+  // Load it by its id — nothing goes through the browser's memory — and switch to the
+  // Print tab, where the user sets geometry and confirms. Either print path takes it;
+  // NO auto-print.
+  const sendConvertedToPrint = useCallback(async (result) => {
+    await loadFromId(result.file_id, result.name);
     navigate('/print');
-  }, [load, navigate]);
+  }, [loadFromId, navigate]);
   const queue                  = useQueue();
   const [queueOpen, setQueueOpen] = useState(false);
   const queueTriggerRef           = useRef(null);
@@ -228,7 +252,9 @@ export default function App() {
   const [params,   setParams]   = useState(DEFAULT_PARAMS);
   const [advanced, setAdvanced] = useState(DEFAULT_ADVANCED);
   const [jobId,    setJobId]    = useState(null);
-  const { progress, state: jobState, error: jobError } = usePrintJob(jobId);
+  const { progress, state: jobState, error: jobError, errorCode: jobErrorCode, errorParams: jobErrorParams,
+    step: jobStep, fraction: jobFraction,
+    startedAt: jobStartedAt } = usePrintJob(jobId);
   // Confirmation modal for Cancel
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [confirmingPrint, setConfirmingPrint]   = useState(false);
@@ -282,6 +308,17 @@ export default function App() {
     () => (xLocked && advanced.positionX != null ? { ...advanced, positionX: null } : advanced),
     [xLocked, advanced],
   );
+  // Gloss Enhancer shown and sent: the same rules as the Convert tab (lib/glossPolicy.js).
+  // The explicit choice is kept as it is (a paper without the Gloss Enhancer sends OFF
+  // without erasing it); a converted file brings its conversion's setting.
+  const gloss = glossState({
+    paper: status?.paper, choice: params.gloss, provenance: file?.info?.provenance ?? null,
+  });
+  const paramsEff = useMemo(() => ({ ...params, gloss: gloss.value }), [params, gloss.value]);
+  const handleParamsChange = useCallback(
+    (next) => setParams((p) => mergeParams(p, next, gloss.value)), [gloss.value]);
+  // « Use the conversion's setting »: the explicit choice goes, the file's conversion applies.
+  const takeConversionGloss = useCallback(() => setParams((p) => ({ ...p, gloss: null })), []);
   // "Stale geometry": the current preview was computed for an orientation
   // AND/OR a paper DIFFERENT from the current selection. The paper change is
   // not instantaneous (re-fetch), and rotation transposes the footprint on the
@@ -348,24 +385,16 @@ export default function App() {
   useEffect(() => {
     if (!fileId) return;
     const handle = setTimeout(() => {
-      updatePreview(toBackendParams(params, advancedEff, autoX, autoY), fileId);
+      updatePreview(toBackendParams(paramsEff, advancedEff, autoX, autoY, pcl3guiZ9Pro), fileId);
     }, 300);
     return () => clearTimeout(handle);
     // paperKey: re-fetch on a paper change (Bug A). Stable string, not the object.
-  }, [fileId, params, advancedEff, autoX, autoY, updatePreview, paperKey]);
+  }, [fileId, paramsEff, advancedEff, autoX, autoY, updatePreview, paperKey, pcl3guiZ9Pro]);
 
-  // GE state hygiene (O1): a paper the firmware reports as NOT
-  // gloss-enhancer-capable must not keep a residual gloss='image' inherited
-  // from a previous (capable) paper. The control is also disabled in the UI,
-  // but the state itself is forced back to 'off' so the sent job is coherent.
-  useEffect(() => {
-    // Default-False: a paper not explicitly GE-capable (False OR unknown) must
-    // not keep gloss='image'. Only an explicitly capable paper keeps the choice.
-    if (status?.paper && status.paper.gloss_enhancer_supported !== true
-        && params.gloss !== 'off') {
-      setParams((p) => ({ ...p, gloss: 'off' }));
-    }
-  }, [status?.paper, status?.paper?.gloss_enhancer_supported, params.gloss]);
+  // GE state hygiene (O1): a paper the firmware does not report as gloss-enhancer-
+  // capable (False OR unknown) is sent OFF, the control disabled — now derived in
+  // glossState (above) instead of forced into the state, so the user's choice comes back
+  // with a capable paper.
 
   // Auto-fit orientation — on LOADING a new image. SHEET
   // only (the ROLL is ambiguous → orientation 0, manual only). Also resets
@@ -404,7 +433,13 @@ export default function App() {
     // FAILED: surface the reason (backend message/code) in a persistent
     // notice — never a silent reset. The user keeps their file to retry.
     if (jobState === 'failed') {
-      setErrNotice(jobError || t('print.toast_error_generic'));
+      // A coded refusal (e.g. the Gloss Enhancer not confirmed) is translated like the
+      // preview's messages; otherwise the backend's reason, as before.
+      setErrNotice(jobErrorCode
+        ? messageText(t, (k) => i18n.exists(k),
+          { code: jobErrorCode, level: 'error', text: jobError, params: jobErrorParams || {} },
+          i18n.language)
+        : (jobError || t('print.toast_error_generic')));
       setJobId(null);
       return;
     }
@@ -432,7 +467,7 @@ export default function App() {
       printedFileIdRef.current = null;
     }, 2500);
     return () => clearTimeout(timer);
-  }, [jobState, jobError, clear]);
+  }, [jobState, jobError, jobErrorCode, jobErrorParams, clear, t, i18n]);
 
   const workerActive = isWorkerActive(jobId, jobState);
   const state = deriveUIState({ status, file, workerActive });
@@ -450,7 +485,7 @@ export default function App() {
     if (!file) return;
     const { job_id } = await postPrint({
       file_id: file.info.id,
-      params: toBackendParams(params, advancedEff, autoX, autoY),
+      params: toBackendParams(paramsEff, advancedEff, autoX, autoY, pcl3guiZ9Pro),
     });
     setJobId(job_id);
   }
@@ -465,10 +500,10 @@ export default function App() {
     setConfirmingCancel(false);
     if (!jobId) return;
     const result = await postPrintCancel(jobId);
-    if (result.code === 'post_send_no_remote_cancel') {
-      // Backend returns 409 — the print has gone through on the Z9, nothing left to
-      // cancel remotely. Displays a clear message, keeps jobId so as not to
-      // break the UI while the Z9 is still printing.
+    if (result.code === 'post_send_no_remote_cancel' || result.code === 'transmission_in_progress') {
+      // Backend returns 409 — the job is being sent (it is never interrupted or
+      // resent) or the Z9 already has it: freeglaz can no longer cancel it locally.
+      // Displays the message, keeps jobId so the UI keeps following the job.
       setCancelNotice(result.message);
       return;
     }
@@ -508,7 +543,7 @@ export default function App() {
   function handleRotate90() {
     setAdvanced((a) => ({
       ...a,
-      orientation: (a.orientation + 90) % 360,
+      orientation: nextOrientation(a.orientation),
       orientationTouched: true,
       positionX: null, positionY: null,
     }));
@@ -613,12 +648,15 @@ export default function App() {
         {(isConvertRoute && showConvertTab) ? (
           <ConvertPage
             paper={status?.paper}
+            printGlossChoice={params.gloss}
             offline={(status?.alerts || []).some((a) => a.code === 'Z9_UNREACHABLE')}
             onSendToPrint={sendConvertedToPrint}/>
         ) : isSettingsRoute ? (
           <SettingsPage
             showConvertTab={showConvertTab}
-            onShowConvertTabChange={setShowConvertTab}/>
+            onShowConvertTabChange={setShowConvertTab}
+            pcl3guiZ9Pro={pcl3guiZ9Pro}
+            onPcl3guiZ9ProChange={setPcl3guiZ9Pro}/>
         ) : isLogsRoute ? (
           <LogsPage/>
         ) : isProfilsRoute ? (
@@ -644,6 +682,7 @@ export default function App() {
               autoX={autoX}
               autoY={autoY}
               centered={centeredIndicator}
+              convertTab={showConvertTab}
               onFileDrop={load}
               onPositionCommit={handlePositionCommit}
               onPositionReset={handlePositionReset}/>
@@ -651,14 +690,15 @@ export default function App() {
               state={state}
               paper={status?.paper}
               file={file}
-              params={params}     onParamsChange={setParams}
+              params={paramsEff}  onParamsChange={handleParamsChange}
+              gloss={gloss}       onTakeConversionGloss={takeConversionGloss}
               advanced={advancedEff} onAdvancedChange={setAdvanced}
               xLocked={xLocked}
               autoX={autoX}       autoY={autoY}
               onPositionReset={handlePositionReset}
               centerDisabled={centerDisabled}
               onRotate90={handleRotate90}
-              progress={progress}
+              printJob={{ step: jobStep, fraction: jobFraction, startedAt: jobStartedAt }}
               geomStale={geomStale}
               onPrint={requestPrint}
               onCancel={requestCancel}/>
@@ -672,7 +712,7 @@ export default function App() {
         paper={status?.paper}
         inks={status?.inks}
         job={status?.current_job}
-        progress={progress}
+        printJob={{ step: jobStep, fraction: jobFraction }}
         z9Activity={status?.z9_activity}
         queueSnapshot={queue.snapshot}
         queueOpen={queueOpen}

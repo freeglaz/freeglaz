@@ -156,6 +156,24 @@ def test_finalize_creates_mapping_and_thumb(tmp_path):
     assert thumb_path.exists()
 
 
+def test_finalize_keeps_the_document_name_for_the_queue(tmp_path, monkeypatch):
+    """The queue shows the document's name as uploaded; the PJL only carries its safe form
+    (note 198, P9). Kept for an upload, nothing for a source that is not one."""
+    from webapp.backend.services import file_storage, job_statistics
+    monkeypatch.setattr("webapp.backend.services.file_storage.ROOT", tmp_path / "storage")
+    job_statistics.reset()
+    fid, d = file_storage.new_storage()
+    file_storage.save_original_name(d, "Portrait été.tif")
+    src = d / "source.tif"
+    _make_tiff(src)
+    prn = tmp_path / "source.prn"
+    _make_prn_with_jobacct5(prn, "A1B2C3D4-E5F6-4789-ABCD-EF1234567891")
+    _jobacct5, fw = job_lifecycle.finalize_submitted_job(
+        _z9_with_jobs(["FW-OLD", "FW-NAMED"]), src, prn, before_uuids={"FW-OLD"})
+    assert fw == "FW-NAMED" and job_statistics.display_name_for(fw) == "Portrait été.tif"
+    job_statistics.reset()
+
+
 def test_finalize_skips_when_no_jobacct5(tmp_path):
     src = tmp_path / "source.tif"
     _make_tiff(src)

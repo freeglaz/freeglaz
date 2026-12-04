@@ -440,3 +440,52 @@ def _parse_soap_medium(elem):
             paper["printmodes_contone"].append(_localname(pm.tag))
 
     return paper
+
+
+# ─── getSupportedPrintmodes (SOAP 8085, read only) ───────────────────────────
+
+_PRINTMODE_INT_ATTRS = ("HorizResolution", "VertResolution", "Passes", "Speed", "Bpp")
+
+
+def parse_supported_printmodes(xml_text):
+    """
+    Parse a GET-SUPPORTED-PRINTMODES-RESPONSE (``SOAPClient.get_supported_printmodes``).
+
+    :return: dict {
+        "outcome": str, "version": str (MEDIUM_LIST_VERSION_...), "media_id": str,
+        "contone": [mode, ...], "halftone": [mode, ...],
+      } where mode = {"attributes": {...}, "selectors": {key: value}}; the numeric
+      attributes (resolutions, passes, speed, Bpp) are ints, the others strings.
+    :raises ValueError: no such response in the XML
+    """
+    root = ET.fromstring(xml_text)
+    resp = next((e for e in root.iter() if _localname(e.tag) == "GET-SUPPORTED-PRINTMODES-RESPONSE"),
+                None)
+    if resp is None:
+        raise ValueError("no GET-SUPPORTED-PRINTMODES-RESPONSE in the answer")
+    out = {"outcome": resp.get("outcome", ""), "version": resp.get("version", ""),
+           "media_id": None, "contone": [], "halftone": []}
+    for elem in resp.iter():
+        name = _localname(elem.tag)
+        if name == "mediumPmodes" and out["media_id"] is None:
+            out["media_id"] = elem.get("id")
+        path = {"supportedPrintmodesContonePath": "contone",
+                "supportedPrintmodesHalftonePath": "halftone"}.get(name)
+        if path is None:
+            continue
+        for pm in elem:
+            if _localname(pm.tag) != "printmode":
+                continue
+            attrs = {}
+            for k, v in pm.attrib.items():
+                if k in _PRINTMODE_INT_ATTRS:
+                    try:
+                        attrs[k] = int(v)
+                    except ValueError:
+                        attrs[k] = v
+                else:
+                    attrs[k] = v
+            selectors = {s.get("key"): s.get("value") for s in pm.iter()
+                         if _localname(s.tag) == "Selector" and s.get("key")}
+            out[path].append({"attributes": attrs, "selectors": selectors})
+    return out

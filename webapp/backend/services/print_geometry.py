@@ -53,7 +53,14 @@ ROLL_ECON_MARGIN_MM = 5.0
 
 
 class GeometryRefusal(ValueError):
-    """``compute_geometry`` refuses the request: no print path may go on."""
+    """``compute_geometry`` refuses the request: no print path may go on.
+
+    ``code`` and ``params`` name the refusal for the interface (preview_messages)."""
+
+    def __init__(self, message: str, code: str = "geometry_refused", **params):
+        super().__init__(message)
+        self.code = code
+        self.params = params
 
 
 class UnsupportedMediaSource(GeometryRefusal):
@@ -98,7 +105,8 @@ def _resolve_media_source_api(loaded: LoadedPaper, override: Optional[str]) -> s
     a job to another source than the paper's."""
     issue = print_source_issue(loaded)
     if issue:
-        raise UnsupportedMediaSource(issue)
+        raise UnsupportedMediaSource(issue, "paper_source_unsupported",
+                                     source=loaded.media_source or None)
     if override and override != "AUTO":
         return "MANUAL_FEED" if override == "MANUALFEED" else override
     return (loaded.media_source or "").upper()
@@ -261,22 +269,33 @@ def _check_z9pro_roll(loaded: LoadedPaper, params: PrintParams) -> None:
     economical roll's, or a page that is not the measured roll."""
     if not loaded.roll_width_mm or loaded.roll_width_mm <= 0:
         raise UnsupportedPlacement(
-            "Z9 Pro on a roll: the roll width is unknown, the image cannot be placed")
+            "Z9 Pro on a roll: the roll width is unknown, the image cannot be placed",
+            "z9pro_roll_width_unknown")
     if params.sheet_width_mm_override is not None:
         raise UnsupportedPlacement(
-            "Z9 Pro on a roll: the page is the measured roll width (no width override)")
+            "Z9 Pro on a roll: the page is the measured roll width (no width override)",
+            "z9pro_roll_no_width_override")
     if params.sheet_height_mm_override is not None:
         raise UnsupportedPlacement(
-            "Z9 Pro on a roll: the virtual document mode is not available (economical roll only)")
+            "Z9 Pro on a roll: the virtual document mode is not available (economical roll only)",
+            "z9pro_roll_no_virtual_document")
     if params.offset_x_mm != 0.0:
         raise UnsupportedPlacement(
-            "Z9 Pro on a roll: the printer sets the horizontal position, it cannot be moved")
+            "Z9 Pro on a roll: the printer sets the horizontal position, it cannot be moved",
+            "z9pro_roll_position_fixed")
 
 
 def detect_geometry_issues(
     geometry: GeometryResult, media_source_api: str,
 ) -> Tuple[list[str], list[str]]:
-    """Return (blocking_issues, warnings).
+    """Return (blocking_issues, warnings): the English texts of ``geometry_messages``."""
+    from webapp.backend.services import preview_messages as pm
+    messages = geometry_messages(geometry)
+    return pm.texts(messages, "error"), pm.texts(messages, "warning")
+
+
+def geometry_messages(geometry: GeometryResult) -> list:
+    """Why the image does not fit the printable area, as preview messages.
 
     Distinguishes 3 causes per axis for an actionable diagnosis (B13
     follow-up):
@@ -293,58 +312,64 @@ def detect_geometry_issues(
 
     Tolerance 0.01 mm to avoid false positives on float rounding.
     """
-    blocking: list[str] = []
-    warnings: list[str] = []
+    from webapp.backend.services import preview_messages as pm
+    out: list = []
 
     # ─── X axis ───────────────────────────────────────────────────
     too_wide = geometry.image_width_mm > geometry.printable_w_mm + 0.01
     if too_wide:
-        blocking.append(
+        out.append(pm.msg(
+            "image_too_wide",
             f"Image too wide for the printable area: "
             f"{geometry.image_width_mm:.0f} mm > {geometry.printable_w_mm:.0f} mm "
-            f"(usable width = sheet − mechanical margins)"
-        )
+            f"(usable width = sheet − mechanical margins)",
+            image_mm=geometry.image_width_mm, printable_mm=geometry.printable_w_mm))
     else:
         if geometry.image_x_mm < geometry.printable_x_mm - 0.01:
-            blocking.append(
+            out.append(pm.msg(
+                "position_x_below_margin",
                 f"Position X ({geometry.image_x_mm:.1f} mm) below the "
-                f"left margin ({geometry.printable_x_mm:.0f} mm)"
-            )
+                f"left margin ({geometry.printable_x_mm:.0f} mm)",
+                position_mm=geometry.image_x_mm, margin_mm=geometry.printable_x_mm))
         max_x = (
             geometry.printable_x_mm + geometry.printable_w_mm
             - geometry.image_width_mm
         )
         if geometry.image_x_mm > max_x + 0.01:
-            blocking.append(
+            out.append(pm.msg(
+                "overflow_right",
                 f"Image overflows on the right: Position X max = {max_x:.1f} mm "
-                f"(current {geometry.image_x_mm:.1f} mm)"
-            )
+                f"(current {geometry.image_x_mm:.1f} mm)",
+                max_mm=max_x, position_mm=geometry.image_x_mm))
 
     # ─── Y axis ───────────────────────────────────────────────────
     too_tall = geometry.image_height_mm > geometry.printable_h_mm + 0.01
     if too_tall:
-        blocking.append(
+        out.append(pm.msg(
+            "image_too_tall",
             f"Image too tall for the printable area: "
             f"{geometry.image_height_mm:.0f} mm > {geometry.printable_h_mm:.0f} mm "
-            f"(usable height = sheet − mechanical margins)"
-        )
+            f"(usable height = sheet − mechanical margins)",
+            image_mm=geometry.image_height_mm, printable_mm=geometry.printable_h_mm))
     else:
         if geometry.image_y_mm < geometry.printable_y_mm - 0.01:
-            blocking.append(
+            out.append(pm.msg(
+                "position_y_below_margin",
                 f"Position Y ({geometry.image_y_mm:.1f} mm) below the "
-                f"top margin ({geometry.printable_y_mm:.0f} mm)"
-            )
+                f"top margin ({geometry.printable_y_mm:.0f} mm)",
+                position_mm=geometry.image_y_mm, margin_mm=geometry.printable_y_mm))
         max_y = (
             geometry.printable_y_mm + geometry.printable_h_mm
             - geometry.image_height_mm
         )
         if geometry.image_y_mm > max_y + 0.01:
-            blocking.append(
+            out.append(pm.msg(
+                "overflow_bottom",
                 f"Image overflows at the bottom: Position Y max = {max_y:.1f} mm "
-                f"(current {geometry.image_y_mm:.1f} mm)"
-            )
+                f"(current {geometry.image_y_mm:.1f} mm)",
+                max_mm=max_y, position_mm=geometry.image_y_mm))
 
-    return blocking, warnings
+    return out
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -516,3 +541,25 @@ def icc_match_status(
     if not paper_icc_color_hash and not paper_icc_name:
         return "unknown", "Paper ICC profile not resolved (Z9 unavailable?)"
     return "unknown", "Insufficient data to compare the ICC profiles"
+
+
+def copies_paper_estimate(geometry, copies: int) -> dict:
+    """The copies asked for and the paper they would take, from the page of one copy.
+
+    One job, copied by the printer: the PRN, its size, the disk and the preparation time are
+    those of one copy and are not multiplied. The paper is an estimate: on the roll, N times
+    the page cut for one copy (whether the printer cuts between copies, and how much paper a
+    short page really takes, are not established); on sheets, N sheets. ``geometry`` may be
+    None (no paper loaded): the request alone is returned.
+    """
+    out = {"requested": copies, "estimate": True}
+    if geometry is None or geometry.sheet_width_mm <= 0 or geometry.sheet_height_mm <= 0:
+        return out
+    if geometry.media_source == "ROLL":
+        per = round(geometry.sheet_height_mm, 1)
+        out.update(kind="roll", per_copy_mm=per, total_mm=round(per * copies, 1),
+                   width_mm=round(geometry.sheet_width_mm, 1))
+    else:
+        out.update(kind="sheets", sheets=copies,
+                   sheet_mm=[round(geometry.sheet_width_mm, 1), round(geometry.sheet_height_mm, 1)])
+    return out

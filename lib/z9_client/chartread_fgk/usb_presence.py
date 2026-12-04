@@ -72,10 +72,12 @@ ARGYLL_USB_IDS: dict[tuple[int, int], str] = {
 
 # freeglaz instrument models → their USB identifiers, from the models themselves
 # (measurement_identity.INSTRUMENT_MODELS):
-#  - colormunki: 0971:2007, seen on the real instrument (B1). The ColorMunki i1Studio
-#    (0765:6008) uses the same Argyll driver but is another product: "other", not this one;
-#  - i1pro3plus: 0765:6009 is any i1Pro 3, Plus or not: it only identifies the family
-#    (``family_only``). The model is checked when chartread opens the device (run.py).
+#  - colormunki: 0971:2007, seen on the real instrument (B1); i1studio: 0765:6008. Same Argyll
+#    driver, same "Instrument Type" line: the USB id is what tells them apart, so each is "other"
+#    for the other's chart;
+#  - i1pro3plus, i1pro3: 0765:6009 is any i1Pro 3, Plus or not; i1pro2, i1pro: 0971:2000 is any
+#    i1Pro or i1Pro 2. These ids only identify the family (``family_only``): the model is checked
+#    when chartread opens the device (run.py).
 MODEL_USB_IDS: dict[str, tuple[tuple[int, int], ...]] = {
     k: m.usb_ids for k, m in mi.INSTRUMENT_MODELS.items() if m.usb_ids}
 FAMILY_ONLY = frozenset(k for k, m in mi.INSTRUMENT_MODELS.items() if m.usb_family_only)

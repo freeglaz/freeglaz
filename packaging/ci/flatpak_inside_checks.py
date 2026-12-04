@@ -78,6 +78,36 @@ check("ArgyllCMS licence and source note", Path("/app/argyll/License.txt").is_fi
       and Path("/app/argyll/ARGYLL_SOURCE.txt").is_file())
 check("ArgyllCMS udev rules shipped", Path("/app/argyll/usb/55-Argyll.rules").is_file())
 
+# PCL3GUI quantisation (lib/z9_client/quantize.py, when this version has it): the native
+# error-diffusion kernel is bundled and every method gives the recorded bytes here.
+if Path("/app/share/freeglaz/lib/z9_client/quantize.py").is_file():
+    from lib.z9_client import quantize
+    st = quantize.selftest(full=True)
+    inst = quantize.installation()
+    out["quantization"] = {"selftest": st, "installation": inst}
+    check("quantisation: every method available, self-test and the 6 reference images identical",
+          all(v["available"] and v["ok"] for v in st.values()),
+          {m: (v["ok"], v["reason"], v.get("reference")) for m, v in st.items()})
+    check("quantisation kernel bundled in /app (built at packaging time), loaded",
+          inst["native_loaded"] and inst["native_library"].startswith("/app/"), inst)
+    check("blue-noise mask and its provenance bundled in /app",
+          inst["mask"].startswith("/app/") and inst["provenance_exists"], inst)
+
+
+# PCL3GUI raster path (lib/z9_client/pcl3gui.py, when this version has the self-test): one
+# small PRN per combination a Z9 printed besides 600 ppi, and one roll job of the Z9 base
+# model (generated, not qualified: lot 186), built, decoded and checked here.
+if Path("/app/share/freeglaz/lib/z9_client/pcl3gui.py").is_file():
+    from lib.z9_client import pcl3gui
+    if hasattr(pcl3gui, "selftest"):
+        rs = pcl3gui.selftest()
+        out["pcl3gui_raster"] = rs
+        check("PCL3GUI raster self-test: 300 HIGH, 600 HIGH Max Detail, 1200 HIGH Max Detail on the "
+              "sheet, 600 HIGH Max Detail on the roll: header, paper source, margins, page and its "
+              "length (roll), raster configuration, decoded raster and PRN bytes identical",
+              rs["ok"] and set(rs["combinations"]) == {"300", "600", "1200", "roll-600"},
+              {k: (v["checks"], v["error"], v.get("prn_sha256")) for k, v in rs["combinations"].items()})
+
 
 def names(p):
     try:

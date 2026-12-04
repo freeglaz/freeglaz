@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getFilePreviewUrl } from '../../api/client.js';
+import { previewRotation } from '../../lib/orientation.js';
 
 /**
  * Geometric preview of the paper + image inside it.
@@ -46,7 +47,10 @@ import { getFilePreviewUrl } from '../../api/client.js';
  *   printable_x_mm?: number, printable_y_mm?: number,
  *   printable_w_mm?: number, printable_h_mm?: number,
  *   overflow_mm?: { left: number, top: number, right: number, bottom: number },
- *   blocking_issues?: string[],
+ *   errors?: {code: string, text: string}[],
+ *   warnings?: {code: string, text: string}[],
+ *   infos?: {code: string, text: string}[],
+ *   sourceBits?: number|null,
  *   centered?: boolean,
  *   oversize?: boolean,
  *   position_x_mm?: number, position_y_mm?: number,
@@ -61,14 +65,28 @@ import { getFilePreviewUrl } from '../../api/client.js';
  * axes; `'x'` (roll) locks Y and commits X only — App keeps Y on auto, so the
  * free-length roll never freezes a meaningless vertical position.
  */
+/** The file's resolution for the info strip: both axes when they differ (lot 187), the
+ * rounded mean otherwise, as before. Informative only. */
+function dpiLabel(dpi, xdpi, ydpi) {
+  if (xdpi > 0 && ydpi > 0 && Math.abs(xdpi - ydpi) >= 0.5) {
+    return `${Math.round(xdpi)} × ${Math.round(ydpi)}`;
+  }
+  return dpi;
+}
+
 export default function PaperPreview({
-  paperW_mm, paperH_mm, imgW_mm, imgH_mm, orientation = 0, dpi, filename, file_id,
+  paperW_mm, paperH_mm, imgW_mm, imgH_mm, orientation = 0, dpi, xdpi, ydpi, filename, file_id,
+  converted = null,
   image_x_mm, image_y_mm,
   printable_x_mm, printable_y_mm, printable_w_mm, printable_h_mm,
   overflow_mm,
-  blocking_issues = [],
+  errors = [],
+  warnings = [],
+  infos = [],
+  sourceBits = null,
   centered = false,
   oversize = false,
+  blocked = oversize,
   position_x_mm = 0, position_y_mm = 0,
   draggable = false,
   dragAxis = 'xy',
@@ -248,8 +266,16 @@ export default function PaperPreview({
       <div className="absolute inset-0 viewer-dots pointer-events-none"/>
 
       {filename && (
-        <div className="absolute top-3.5 left-3.5 z-[3] bg-black/35 backdrop-blur px-2.5 py-1 rounded text-white/80 text-xs2 font-mono tracking-tight border border-white/10">
+        <div className="absolute top-3.5 left-3.5 z-[3] bg-black/35 backdrop-blur px-2.5 py-1 rounded text-white/80 text-xs2 font-mono tracking-tight border border-white/10"
+             data-testid="preview-filename">
           {filename}
+          {/* A file freeglaz converted keeps its document's name; the conversion is said
+              beside it (note 198, P8). */}
+          {converted && (
+            <span className="text-white/55" data-testid="preview-converted">
+              {' · '}{t('print.converted_badge', { intent: converted })}
+            </span>
+          )}
         </div>
       )}
 
@@ -262,32 +288,50 @@ export default function PaperPreview({
         </div>
       )}
 
-      {oversize && (
-        <div className="absolute top-3.5 right-3.5 z-[3] bg-danger text-white px-3 py-2 rounded flex items-start gap-2 text-xs font-medium shadow-lg max-w-[340px]">
+      {(blocked || warnings.length > 0) && (
+      <div className="absolute top-3.5 right-3.5 z-[3] flex flex-col gap-2 max-w-[340px]">
+      {blocked && (
+        <div data-preview-blocking={oversize ? 'oversize' : 'blocked'}
+             className="bg-danger text-white px-3 py-2 rounded flex items-start gap-2 text-xs font-medium shadow-lg">
           <AlertCircle size={13} strokeWidth={2} className="flex-shrink-0 mt-0.5"/>
           <div className="flex-1 min-w-0">
-            {blocking_issues.length > 0 ? (
-              // Precise backend messages (B13.1: 3 distinct cases per axis).
-              // We show ALL the messages — typically 1-2, sometimes 4
-              // (image too wide + too tall for example).
-              blocking_issues.map((msg, i) => (
-                <div key={i} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>
-                  {msg}
+            {errors.length > 0 ? (
+              // Precise backend messages, translated by code (B13.1: 3 distinct cases per
+              // axis). We show ALL of them — typically 1-2, sometimes 4 (image too wide +
+              // too tall for example).
+              errors.map((m, i) => (
+                <div key={i} data-code={m.code} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>
+                  {m.text}
                 </div>
               ))
             ) : (
               // Fallback if the backend did not return any messages
               // (theoretically never, but defensive for mocks
               // or an old backend).
-              <div>{t('print.preview_oversize_fallback')}</div>
+              <div>{oversize ? t('print.preview_oversize_fallback') : t('print.preview_blocked_fallback')}</div>
             )}
-            {overflowParts.length > 0 && (
+            {oversize && overflowParts.length > 0 && (
               <div className="font-mono text-[10.5px] opacity-75 mt-1">
                 {overflowParts.join(' · ')}
               </div>
             )}
           </div>
         </div>
+      )}
+      {warnings.length > 0 && (
+        // Real risks for the print only (note 198), kept apart from the blocking reasons.
+        <div data-preview-warnings={warnings.length}
+             className="bg-surface text-text-strong border border-warn px-3 py-2 rounded flex items-start gap-2 text-xs shadow-lg">
+          <AlertTriangle size={13} strokeWidth={2} className="flex-shrink-0 mt-0.5 text-warn"/>
+          <div className="flex-1 min-w-0">
+            <div className="font-medium mb-0.5">{t('print.preview_warnings_title', { count: warnings.length })}</div>
+            {warnings.map((m, i) => (
+              <div key={i} data-code={m.code} className={i > 0 ? 'mt-1 leading-snug' : 'leading-snug'}>{m.text}</div>
+            ))}
+          </div>
+        </div>
+      )}
+      </div>
       )}
 
       {/* Paper frame */}
@@ -345,7 +389,8 @@ export default function PaperPreview({
                 // would shrink it so rotate() no longer fills the container (grey gap).
                 maxWidth: 'none',
                 left: (iw - imgNativeW) / 2, top: (ih - imgNativeH) / 2,
-                transform: `rotate(${orientation}deg)`,
+                // the turn the print makes (counter-clockwise, lib/orientation.js)
+                transform: previewRotation(orientation),
                 transformOrigin: 'center center',
                 objectFit: 'cover',
                 filter: oversize ? 'grayscale(1)' : 'none',
@@ -406,7 +451,15 @@ export default function PaperPreview({
       <div className="my-4 flex items-center gap-3.5 z-[2] font-mono tabular-nums">
         <span className="text-white/95 text-[13px] tracking-wide">{Math.round(imgW_mm)} × {Math.round(imgH_mm)} mm</span>
         <span className="text-white/30">·</span>
-        <span className="text-white/60 text-[13px]">{dpi} {t('print.preview_dpi_unit')}</span>
+        <span className="text-white/60 text-[13px]" data-testid="preview-dpi">{dpiLabel(dpi, xdpi, ydpi)} {t('print.preview_dpi_unit')}</span>
+        {/* The source depth, both paths (note 198): with the size and the resolution, what
+            the photographer knows of the file at a glance. */}
+        {sourceBits ? (
+          <>
+            <span className="text-white/30">·</span>
+            <span className="text-white/60 text-[13px]" data-testid="preview-bits">{t('print.preview_bits', { bits: sourceBits })}</span>
+          </>
+        ) : null}
         <span className="text-white/30">·</span>
         <span className={`text-[13px] ${oversize ? 'text-[#ff8a82]' : 'text-white/60'}`}>
           {oversize
@@ -416,6 +469,14 @@ export default function PaperPreview({
               : t('print.preview_info_margins', { x: Math.round(display_x_mm), y: Math.round(display_y_mm) })}
         </span>
       </div>
+      {/* Facts useful to the photographer (info messages): said discreetly, never as a
+          warning (note 198). */}
+      {infos.length > 0 && (
+        <div data-preview-infos={infos.length}
+             className="-mt-2 mb-3 z-[2] max-w-[80%] text-center text-[12px] leading-snug text-white/60">
+          {infos.map((m, i) => <div key={i} data-code={m.code}>{m.text}</div>)}
+        </div>
+      )}
     </div>
   );
 }

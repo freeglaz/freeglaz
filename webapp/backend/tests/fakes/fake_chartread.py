@@ -245,6 +245,8 @@ def measure(cfg):
         out(f"Instrument Type:   {cfg.get('type_name', 'ColorMunki')}\n")
     if cfg.get("serial"):
         out(f"Serial Number:     {cfg['serial']}\n")
+    if cfg.get("uv_filter") is not None:                 # the i1pro driver's line (i1pro_imp.c:1437)
+        out(f"U.V. filter ?:     {cfg['uv_filter']}\n")
     if not (nocal and cfg.get("calibration_valid", True)):
         out("\n")
         if key_prompt("calibration", {"instruction": cfg.get("instruction",

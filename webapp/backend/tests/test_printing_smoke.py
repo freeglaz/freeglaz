@@ -312,7 +312,11 @@ def test_preview_roll1_with_roll2_loaded_prints_on_roll1(client, tmp_path):
     data = client.post("/api/print/preview", json={"file_id": fid, "params": {}}).json()
     assert data["can_print"] is True
     assert data["geometry"]["media_source"] == "ROLL"
-    assert any("ROLL2" in w for w in data["warnings"])
+    # paper also on ROLL2: a fact said discreetly (info), not a warning
+    other = [m for m in data["messages"] if m["code"] == "other_sources_loaded"]
+    assert len(other) == 1 and other[0]["level"] == "info" and "ROLL2" in other[0]["text"]
+    assert other[0]["params"] == {"source": "ROLL", "sources": "ROLL2"}
+    assert not any("ROLL2" in w for w in data["warnings"])
 
 
 def test_preview_unknown_file_id_returns_404(client):

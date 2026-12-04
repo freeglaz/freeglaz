@@ -5,6 +5,7 @@
 
 import * as mocks from './mocks.js';
 import i18n from '../i18n';
+import { hasOverflow } from '../lib/previewIssues.js';
 
 // Mocks are OPT-IN: active ONLY if VITE_USE_MOCKS==='true' (explicit dev).
 // Default (prod, fresh clone without .env) = REAL backend → the mock cannot leak
@@ -86,6 +87,8 @@ function mapPaper(lp) {
     // the print-screen GE control reads it to disable itself on a paper the
     // firmware reports as not gloss-enhancer-capable (O1).
     gloss_enhancer_supported: lp.gloss_enhancer_supported,
+    // supported | unsupported | unknown (capability not read: no proof of an incompatibility)
+    gloss_enhancer_capability: lp.gloss_enhancer_capability,
     icc_profile: null,  // filled from preview.paper_icc_name later
   };
 }
@@ -124,6 +127,8 @@ function mapPreview(raw) {
   const fits = raw.can_print;
   return {
     fits,
+    // Blocked because the image leaves the printable area (vs any other blocking reason).
+    oversize: !fits && hasOverflow(g),
     overflow_mm: fits ? undefined : {
       left:   g.overflow_left_mm   ?? 0,
       top:    g.overflow_top_mm    ?? 0,
@@ -138,12 +143,22 @@ function mapPreview(raw) {
     file_icc_md5:      raw.file_icc_md5,
     paper_icc_name:    raw.paper_icc_name,
     paper_icc_md5:     raw.paper_icc_md5,
-    // Precise backend messages (cf. B13.1: 3 distinct cases per axis —
-    // image too large / position < margin / position > max). The
-    // frontend must display these messages as-is, not a generic
-    // hardcoded text (bug B13.2 fixed here).
+    // Every message of the preview with its code, level and parameters (note 198): the
+    // interface translates them (lib/previewMessages.js). blocking_issues / warnings are
+    // their English texts, kept for the logs.
+    messages:          raw.messages || [],
     blocking_issues:   raw.blocking_issues || [],
     warnings:          raw.warnings || [],
+    icc_match_reason_code: raw.icc_match_reason_code || null,
+    // The source file as read (bits, resolution of each axis, TIFF unit): both paths.
+    source:            raw.source || null,
+    // PCL3GUI path only: the raster as it will be sent and the status of the combination.
+    pcl3gui:           raw.pcl3gui || null,
+    // PDF path only, from a TIFF: what building the PDF needs (estimates) and what the
+    // computer has now; the technical details show them, the messages say what warns.
+    pdf:               raw.pdf || null,
+    // Copies asked for and the paper they would take: an estimate (both paths).
+    copies:            raw.copies || null,
   };
 }
 
@@ -154,8 +169,12 @@ function mapFileInfo(raw) {
     width_mm:    raw.width_mm,
     height_mm:   raw.height_mm,
     dpi:         raw.dpi,
+    xdpi:        raw.xdpi ?? null,
+    ydpi:        raw.ydpi ?? null,
     icc_profile: raw.icc_name,
     icc_status:  'none',  // merged after preview in useFileLoader
+    // Where freeglaz made this file from, for a converted file (intent, paper, profile).
+    provenance:  raw.provenance || null,
   };
 }
 
@@ -256,6 +275,39 @@ export async function postConvert(body) {
   const cd = r.headers.get('Content-Disposition') || '';
   const m = /filename="?([^";]+)"?/.exec(cd);
   return { blob, filename: m ? m[1] : `converted_${body.gamut_intent || 'relative'}.tif` };
+}
+
+// The same conversion as a job (note 198, P7): start, follow, cancel, fetch the file.
+// GET /api/convert/jobs/{id} gives { status, steps, step, fraction, elapsed_s, error, result };
+// `fraction` is set only while collink fills the link table (the one measured step).
+function _convertBody(body) {
+  return {
+    file_id: body.file_id, gamut_intent: body.gamut_intent, tau: body.tau,
+    quality: body.quality, gloss_enhancer: body.gloss_enhancer,
+    image_aware: body.image_aware, dest_viewcond: body.dest_viewcond,
+  };
+}
+export const startConvertJob = (body) =>
+  USE_MOCKS ? mocks.startConvertJob(body)
+            : http('/api/convert/jobs', { method: 'POST', body: JSON.stringify(_convertBody(body)) });
+export const getConvertJob = (jobId) =>
+  USE_MOCKS ? mocks.getConvertJob(jobId)
+            : http(`/api/convert/jobs/${encodeURIComponent(jobId)}`);
+export const cancelConvertJob = (jobId) =>
+  USE_MOCKS ? mocks.cancelConvertJob(jobId)
+            : http(`/api/convert/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+/** The converted TIFF of a finished job, as { blob, filename } (to save it on disk). */
+export async function fetchConvertJobFile(jobId) {
+  if (USE_MOCKS) return mocks.fetchConvertJobFile(jobId);
+  const r = await fetch(BASE + `/api/convert/jobs/${encodeURIComponent(jobId)}/file`);
+  if (!r.ok) {
+    const err = new Error(`HTTP ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
+  const cd = r.headers.get('Content-Disposition') || '';
+  const m = /filename="?([^";]+)"?/.exec(cd);
+  return { blob: await r.blob(), filename: m ? m[1] : 'converted.tif' };
 }
 
 // ─── Known printers (IP configuration) ──────────────────────────────────────
@@ -1212,6 +1264,7 @@ function _normalizeWorkerEvent(payload) {
     state:    WORKER_STAGE_TO_STATE[payload.stage] || payload.stage,
     progress: (payload.progress ?? 0) / 100,  // backend 0-100 → frontend 0-1
     message:  payload.message,
+    // data.step names the worker's step; data.done / data.total measure it, when known.
     data:     payload.data,
   };
 }

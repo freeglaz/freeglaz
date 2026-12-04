@@ -17,6 +17,7 @@
 """Endpoints /api/files — upload + info + preview."""
 import io
 import logging
+import errno
 import shutil
 from pathlib import Path
 
@@ -25,6 +26,7 @@ import pyvips
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
+from lib.z9_client import tiff_codecs
 from webapp.backend.models import FileInfo
 from webapp.backend.services import file_storage
 from webapp.backend.services.file_inspector import to_file_info
@@ -36,6 +38,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/files", tags=["files"])
 
 PREVIEW_MAX_SIDE = 1024
+# Free space kept beyond the upload itself when copying it into the upload folder.
+UPLOAD_MARGIN_BYTES = 64 * 1024 * 1024
 
 
 def _resolve_source(file_id: str) -> Path:
@@ -43,6 +47,45 @@ def _resolve_source(file_id: str) -> Path:
     if src is None:
         raise HTTPException(status_code=404, detail="unknown file_id")
     return src
+
+
+class UploadSpaceGuard:
+    """ASGI middleware: refuse ``POST /api/files`` with 507 when its declared size cannot
+    fit twice in the working storage (the multipart spool, then the copy into the upload
+    folder), before the body is read. Uploads without Content-Length go through and are
+    checked by the route."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == "/api/files":
+            length = next((int(v) for k, v in scope.get("headers", [])
+                           if k == b"content-length" and v.isdigit()), None)
+            if length is not None:
+                from webapp.backend.services import work_storage
+                target = work_storage.tmp_dir() if work_storage.tmp_dir().exists() else file_storage.ROOT.parent
+                try:
+                    free = shutil.disk_usage(target).free
+                except OSError:
+                    free = None
+                if free is not None and free < 2 * length + UPLOAD_MARGIN_BYTES:
+                    from fastapi.responses import JSONResponse
+                    body = {"code": "insufficient_storage",
+                            "message": (f"Not enough disk space in {target.parent}: receiving this "
+                                        f"{length / 1e9:.2f} GB file needs about "
+                                        f"{(2 * length + UPLOAD_MARGIN_BYTES) / 1e9:.2f} GB, "
+                                        f"{free / 1e9:.2f} GB free.")}
+                    await JSONResponse(status_code=507, content={"detail": body})(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
+def _no_space(size, free) -> dict:
+    need = f"{size / 1e9:.2f} GB to store" if size is not None else "the file does not fit"
+    have = f", {free / 1e9:.2f} GB free" if free is not None else ""
+    return {"code": "insufficient_storage",
+            "message": f"Not enough disk space in {file_storage.ROOT.parent}: {need}{have}."}
 
 
 @router.post("")
@@ -56,9 +99,22 @@ async def upload(file: UploadFile = File(...)) -> dict:
     ext = Path(name).suffix.lower()
     file_id, dir_path = file_storage.new_storage()
     dest = dir_path / f"source{ext or '.tif'}"
+    # The HTTP server has already received the upload into its multipart spool, a
+    # tempfile in the working storage on disk (work_storage). Copying it needs as much
+    # space again: refuse cleanly when it is not there.
+    free = shutil.disk_usage(dir_path).free
+    if file.size is not None and free < file.size + UPLOAD_MARGIN_BYTES:
+        shutil.rmtree(dir_path, ignore_errors=True)
+        raise HTTPException(507, detail=_no_space(file.size, free))
     # Streaming in 1 MB chunks to avoid loading a large TIFF into RAM
-    with open(dest, "wb") as out:
-        shutil.copyfileobj(file.file, out, length=1024 * 1024)
+    try:
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(file.file, out, length=1024 * 1024)
+    except OSError as e:
+        shutil.rmtree(dir_path, ignore_errors=True)
+        if e.errno == errno.ENOSPC:
+            raise HTTPException(507, detail=_no_space(file.size, None)) from e
+        raise
 
     try:
         validate_tiff_upload(dest)
@@ -102,19 +158,12 @@ def _render_tiff_preview(path: Path) -> bytes:
     we fall back to the previous strip-all behaviour (raw pixels, untagged —
     dull but never broken).
 
-    A TIFF stored as a single very large strip (e.g. cctiff device outputs, or an
-    externally-made single-strip file) trips libvips' DoS memory ceiling on decode
-    ("unable to copy to memory") — the ``thumbnail`` shrink-on-load cannot random-
-    access such a file. The upload gate already validated the pixels, so on that
-    failure we retry once with the ``[unlimited]`` loader option (memory ceiling
-    removed for this one decode).
+    A compressed TIFF stored as a single very large strip (e.g. cctiff's LZW output) cannot
+    be read under libvips' cap on libtiff's memory: ``tiff_codecs.vips_loadpath`` opens it
+    ``[unlimited]``, the same decision as the print paths, once its strips are found inside
+    the file (a damaged one is refused, ``TiffStructureError``).
     """
-    try:
-        return _tiff_thumbnail_png(str(path))
-    except pyvips.Error as e:
-        logger.info("Preview: %s tripped the libvips memory limit — retrying "
-                    "[unlimited] (%s).", path.name, str(e).splitlines()[0])
-        return _tiff_thumbnail_png(str(path) + "[unlimited]")
+    return _tiff_thumbnail_png(tiff_codecs.vips_loadpath(path))
 
 
 def _tiff_thumbnail_png(loadpath: str) -> bytes:

@@ -62,9 +62,10 @@ The app asks for access to **USB devices only** (`--device=usb`). That needs:
 
 - **Flatpak 1.15.11 or later** (`flatpak --version`). Older versions have not
   been tested: they may not give the instrument to the app.
-- **udev rules** on your system that let your user open the instrument. Fedora
-  already covers some instruments (the ColorMunki), not the i1Pro 3. ArgyllCMS's
-  rules cover both; the Flatpak ships them. To install them, once:
+- **udev rules** on your system that let your user open the instrument. Fedora's
+  own rules (colord) cover the ColorMunki, the i1Pro and the i1Pro 2, not the
+  i1Studio nor the i1Pro 3. ArgyllCMS's rules cover every instrument freeglaz
+  offers; the Flatpak ships them. To install them, once:
 
   ```bash
   flatpak run --command=cat io.github.freeglaz.freeglaz /app/argyll/usb/55-Argyll.rules \

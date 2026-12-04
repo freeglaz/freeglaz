@@ -439,6 +439,24 @@ class SOAPClient:
         body_xml = f'<PM:GET-MEDIUM-LIST-REQUEST language="{language}"/>'
         return self.call_paper_mgmt(action="getMediumList", body_xml=body_xml)
 
+    def get_supported_printmodes(self, media_key):
+        """
+        Fetch the print modes the firmware declares for one paper (read only).
+
+        Same request as the read-only observation of 2026-12-01 (freeglaz note 194
+        §9.2, E0): ``GET-SUPPORTED-PRINTMODES-REQUEST`` with the paper's MediaKey. The
+        answer lists, per print path (contone, halftone), each mode's attributes
+        (rendering resolution, passes, direction, speed, PrintQuality...) and the
+        selectors that lead to it (Quality, MaximumDetail, ExtraPasses...). Parse it
+        with ``parsers.parse_supported_printmodes``.
+
+        :param media_key: MediumId of the paper (e.g. "2070", or the 32-hex key of a custom paper)
+        :return: raw XML str of the response
+        """
+        body_xml = (f'<PM:GET-SUPPORTED-PRINTMODES-REQUEST '
+                    f'MediaKey="{_xml_escape_attr(media_key)}"/>')
+        return self.call_paper_mgmt(action="getSupportedPrintmodes", body_xml=body_xml)
+
     def get_service_version(self):
         """
         Fetch the version of the PaperManagement service.

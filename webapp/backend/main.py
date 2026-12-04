@@ -15,12 +15,20 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """FastAPI backend for the freeglaz Print webapp."""
+import asyncio
 import logging
 import logging.handlers
 import os
-from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Optional
+
+# libvips worker threads, read once when pyvips loads (routes import it): the backend
+# only thumbnails and streams TIFFs, where one thread per core (16 here) mostly
+# multiplies the strip buffers — a 60 x 90 cm 16-bit thumbnail took 465 MB with the
+# default, 186 MB with 2, no slower (note 185). VIPS_CONCURRENCY still overrides.
+os.environ.setdefault("VIPS_CONCURRENCY", "2")
+
+from contextlib import asynccontextmanager  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import Optional  # noqa: E402
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
@@ -47,7 +55,7 @@ from webapp.backend.routes import argyll as argyll_routes
 from webapp.backend.routes import settings as settings_routes
 from webapp.backend.routes import status as status_routes
 from webapp.backend.routes import wake as wake_routes
-from webapp.backend.services import file_storage
+from webapp.backend.services import file_storage, work_storage
 from webapp.backend.services.print_jobs import JobStore
 from webapp.backend.services.z9_jobs_subscriber import Z9JobsSubscriber
 from webapp.backend.services.z9_status_subscriber import Z9StatusPollSubscriber
@@ -131,7 +139,10 @@ async def start_z9_subscribers(app: FastAPI) -> None:
         app.state.z9_status_subscriber = None
 
     if app.state.z9 is not None:
-        jobs_sub = Z9JobsSubscriber(app.state.z9)
+        from webapp.backend.services import job_statistics
+        watcher = job_statistics.watcher_for(app.state.z9)
+        jobs_sub = Z9JobsSubscriber(app.state.z9,
+                                    on_snapshot=watcher.on_snapshot if watcher else None)
         try:
             await jobs_sub.start()
             app.state.z9_jobs_subscriber = jobs_sub
@@ -156,6 +167,9 @@ async def stop_z9_subscribers(app: FastAPI) -> None:
 async def lifespan(app: FastAPI):
     """Create the shared Z9Client, the capabilities cache, and manage upload storage."""
     logger.info("Starting freeglaz backend")
+    # Large transient files on disk, never in /tmp (RAM, 3 GB in the Flatpak): uploads,
+    # print job files, and tempfile's directory, which the HTTP multipart spool uses.
+    app.state.work_storage_previous = work_storage.setup()
     # Event-loop watchdog FIRST: if a sync call/deadlock freezes the loop
     # (grey freeze of 10/06 with no trace), it dumps the stacks of all threads.
     app.state.loop_watchdog = LoopWatchdog(_LOG_DIR / "freeglaz_stall.log")
@@ -196,6 +210,7 @@ async def lifespan(app: FastAPI):
         logger.info("Argyll CMS available — bin=%s ref=%s",
                     _argyll["bin_dir"], _argyll["ref_dir"])
     app.state.capabilities_cache = {}
+    app.state.printmodes_cache = {}
     app.state.paper_icc_cache = {}
     app.state.job_store = JobStore()
     app.state.demo = False  # flipped by POST /api/printers/demo (offline demo)
@@ -247,7 +262,13 @@ async def lifespan(app: FastAPI):
     # We cancel the running jobs BEFORE cleaning up files: the real worker
     # (5b) reads the sources at send time, so the order matters.
     await app.state.job_store.cancel_all()
+    # Conversions too: their tools are stopped (process groups) and their partial files
+    # removed before the uploads they read and write are cleaned up.
+    from webapp.backend.services import convert_jobs
+    await asyncio.to_thread(convert_jobs.store().cancel_all)
     file_storage.cleanup_all()
+    work_storage.cleanup_jobs()
+    work_storage.restore(getattr(app.state, "work_storage_previous", None))
     # Robustness 25/05/2026: cleanly close the keep-alive HTTP sessions
     # (REST + SOAP). Avoids zombie sessions that would retain state
     # (stale queue UUID, TLS cache, cookies) between 2 successive
@@ -264,6 +285,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="freeglaz Print", version=__version__, lifespan=lifespan)
+# Refuse an upload that cannot fit BEFORE the HTTP server spools its body (else the
+# multipart parser fails on a full disk with a bare 400).
+app.add_middleware(files_routes.UploadSpaceGuard)
 app.include_router(status_routes.router)
 app.include_router(files_routes.router)
 app.include_router(printing_routes.router)

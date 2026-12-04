@@ -1243,3 +1243,55 @@ def test_profile_custom_name_too_long_refused(client):
     cid = _create_a3(client)
     r = client.post(f"/api/charts/{cid}/profile", json={"name": "x" * 70})
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("caps,code", [(Z9Error("getMediumList failed"), "gloss_unverified"),
+                                       ({"supports_gloss_enhancer": False}, "gloss_unsupported"),
+                                       ({}, "gloss_unverified")])
+def test_print_chart_ge_on_not_confirmed_is_refused(client, monkeypatch, caps, code):
+    """A GE ON chart is characterised with the Gloss Enhancer on: never printed with it off
+    (note 198 §14). Not confirmed capable → refused (409, coded) before the resident is read
+    or anything is sent; nothing recorded as printed."""
+    fake = _fake_z9()
+    app.dependency_overrides[charts_routes.get_chart_z9] = lambda: fake
+    r = client.post("/api/charts", json={
+        "media_key": "a3", "columns": 10, "paper_mediaid": MID, "gloss_enhancer": "FULLPAGE",
+        "ti1_text": _ti1_text(60), "paper_name": "Baryta test"})
+    cid = r.json()["chart_id"]
+    if isinstance(caps, Exception):
+        fake.paper.capabilities.side_effect = caps
+    else:
+        fake.paper.capabilities.return_value = caps
+    fake.soap.get_profile.reset_mock()
+    sent = []
+    monkeypatch.setattr("lib.z9_client.printing.PrintOps.send", lambda self, job, **kw: sent.append(job))
+    r = client.post(f"/api/charts/{cid}/print", json={"quality": "HIGH"})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == code, r.text
+    assert sent == [] and not fake.soap.get_profile.called
+    assert not any(c["chart_id"] == cid and c["printed"]
+                   for c in client.get(f"/api/charts?paper={MID}&printed=true").json()["charts"])
+
+
+def test_print_chart_ge_on_confirmed_keeps_it(client, monkeypatch):
+    fake = _fake_z9()
+    app.dependency_overrides[charts_routes.get_chart_z9] = lambda: fake
+    r = client.post("/api/charts", json={
+        "media_key": "a3", "columns": 10, "paper_mediaid": MID, "gloss_enhancer": "FULLPAGE",
+        "ti1_text": _ti1_text(60), "paper_name": "Baryta test"})
+    cid = r.json()["chart_id"]
+    fake.paper.capabilities.return_value = {"supports_gloss_enhancer": True}
+    sent = {}
+
+    def _send(self, job, **kw):
+        n = fake.paper.capabilities.call_count
+        self._apply_gloss_guard(job, None)           # the lib's guard: not asked again
+        sent.update(gloss=job.gloss, confirmed=job.gloss_confirmed_for, icc=job.icc_override,
+                    asked_again=fake.paper.capabilities.call_count - n)
+        return SimpleNamespace(duration_seconds=1.0, prn_size_bytes=1000)
+    monkeypatch.setattr("lib.z9_client.printing.PrintOps.send", _send)
+    r = client.post(f"/api/charts/{cid}/print", json={"quality": "HIGH"})
+    assert r.status_code == 200 and r.json()["gloss"] == "FULLPAGE", r.text
+    assert sent["gloss"] == "FULLPAGE" and sent["confirmed"] == MID
+    assert sent["asked_again"] == 0 and sent["icc"] == _RESIDENT.read_bytes()
+    fake.soap.get_profile.assert_called_with(medium_id=MID, gloss_enhancer="FULLPAGE",
+                                             color_space="PRINTER_RGB")

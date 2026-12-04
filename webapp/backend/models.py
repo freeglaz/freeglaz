@@ -19,7 +19,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Alert(BaseModel):
@@ -57,8 +57,19 @@ class LoadedPaper(BaseModel):
     other_loaded_sources: list[str] = []
 
     gloss_enhancer_supported: bool = False  # default-False: unknown ⇒ GE not offered
+    # What the printer said: "supported" / "unsupported", or "unknown" when the capability
+    # could not be read (a failed SOAP read is no proof that the paper cannot take it).
+    # Not given: derived from gloss_enhancer_supported (constructions predating it).
+    gloss_enhancer_capability: Optional[Literal["supported", "unsupported", "unknown"]] = None
     max_detail_supported: bool = True
     profilable: bool = True
+
+    @model_validator(mode="after")
+    def _gloss_capability_given(self):
+        if self.gloss_enhancer_capability is None:
+            self.gloss_enhancer_capability = (
+                "supported" if self.gloss_enhancer_supported else "unsupported")
+        return self
 
 
 class Z9Activity(BaseModel):
@@ -156,6 +167,21 @@ class PrintParams(BaseModel):
     max_detail: Literal["ON", "OFF"] = "OFF"
     drytime: Literal["NORMAL", "EXTENDED"] = "NORMAL"
     rendermode: Literal["COLOR", "GRAYSCALE"] = "COLOR"
+    # Page description language. PDF/X-4 is the default and validated path; PCL3GUI is
+    # an experimental 8-bit raster path, Z9 base model, manual feed and roll (see
+    # lib/z9_client/pcl3gui.py). Never chosen automatically.
+    pdl: Literal["PDF", "PCL3GUI"] = "PDF"
+    # 16 -> 8-bit reduction of the PCL3GUI path (lib/z9_client/quantize.py). "round" keeps
+    # the historical behaviour and is the default; ignored by the PDF path (16 bits sent).
+    quantization: Literal["round", "bluenoise", "ostromoukhov", "bluenoise_tri"] = "round"
+    # PJL EXTRAPASSES of the PCL3GUI path, offered only where the paper declares it; ignored
+    # by the PDF path.
+    extra_passes: Literal["ON", "OFF"] = "OFF"
+    # EXPERIMENTAL, opt-in (Settings, off by default): lets the PCL3GUI path run on a
+    # printer identified as a Z9 Pro, on the roll and with the Gloss Enhancer OFF only
+    # (freeglaz note 200). Never printed on a Z9 Pro. Ignored on every other printer and
+    # by the PDF path.
+    pcl3gui_z9pro: bool = False
 
     media_source_override: Optional[Literal["AUTO", "MANUALFEED", "ROLL"]] = None
     sheet_width_mm_override: Optional[float] = None
@@ -240,6 +266,21 @@ class GeometryResult(BaseModel):
     overflow_bottom_mm: float = 0.0
 
 
+class PreviewMessage(BaseModel):
+    """One message of the print preview (services/preview_messages): ``code`` and
+    ``params`` for the interface, which translates them; ``category`` says what it is
+    (incompatible, risk, info, not_qualified, experience_limit, developer) and ``level``,
+    derived from it, where it goes (error, warning, info, technical). ``text`` is the
+    English sentence, for the logs."""
+
+    code: str
+    category: Literal["incompatible", "risk", "info", "not_qualified", "experience_limit",
+                      "developer"]
+    level: Literal["error", "warning", "info", "technical"]
+    params: dict = Field(default_factory=dict)
+    text: str
+
+
 class PreviewRequest(BaseModel):
     """Body of POST /api/print/preview: file reference + parameters."""
 
@@ -254,8 +295,16 @@ class PrintPreview(BaseModel):
 
     geometry: GeometryResult
     can_print: bool
+    # English texts of the errors and of the warnings of ``messages`` (logs, API clients).
     blocking_issues: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    # Every message, both print paths, with its code, level and parameters: what the
+    # interface shows (errors and warnings in the preview, infos discreetly, technical
+    # ones in the technical details only).
+    messages: list[PreviewMessage] = Field(default_factory=list)
+    # The source file as read, both print paths: bits per channel, resolution of each axis
+    # and its TIFF unit (1 none, 2 inch, 3 centimetre).
+    source: Optional[dict] = None
 
     file_icc_name: Optional[str] = None
     file_icc_md5: Optional[str] = None
@@ -272,6 +321,19 @@ class PrintPreview(BaseModel):
     # Human-readable reason for the icc_match decision. Serves the UI tooltip and debug.
     # E.g. "Byte-identical profiles (MD5)", "File without embedded ICC profile".
     icc_match_reason: Optional[str] = None
+    # The same reason as a code the interface translates (preview_messages.ICC_REASON_CODES).
+    icc_match_reason_code: Optional[str] = None
+    # PCL3GUI path only (None otherwise): the raster as it will be sent and the status of
+    # the combination (print_worker.pcl3gui_preview_issues). Facts for the interface;
+    # what blocks and what warns is in ``messages``.
+    pcl3gui: Optional[dict] = None
+    # PDF path only, from a TIFF (None otherwise): what building the PDF needs, estimated from
+    # the TIFF's header (lib pdf_resources: sizes, memory, disk, times), and what the computer
+    # has now. Facts for the technical details; what warns or blocks is in ``messages``.
+    pdf: Optional[dict] = None
+    # Copies asked for and the paper they would take, estimated from the page of one copy
+    # (print_geometry.copies_paper_estimate). Both print paths. An estimate, never a measure.
+    copies: Optional[dict] = None
 
 
 class JobStage(str, Enum):
@@ -350,7 +412,13 @@ class FileInfo(BaseModel):
     height_mm: float
 
     dpi: Optional[int] = None
+    # Exact resolution of each axis (pixels per inch), TIFF only; ``dpi`` is their rounded
+    # mean, kept for compatibility.
+    xdpi: Optional[float] = None
+    ydpi: Optional[float] = None
     bits_per_sample: Optional[int] = None
+    # TIFF ResolutionUnit (1 none, 2 inch, 3 centimetre); None for a PDF.
+    resolution_unit: Optional[int] = None
 
     has_icc: bool
     icc_name: Optional[str] = None
@@ -366,6 +434,11 @@ class FileInfo(BaseModel):
     is_printable: bool
     blocking_issues: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    # The same, with codes and parameters, plus the technical facts (preview_messages).
+    messages: list[PreviewMessage] = Field(default_factory=list)
+    # For a file freeglaz made (a conversion): its source document, intent, parameters,
+    # paper and destination profile (file_storage.get_provenance). None otherwise.
+    provenance: Optional[dict] = None
 
 
 # ─── ICC profiling ────────────────────────────────────────

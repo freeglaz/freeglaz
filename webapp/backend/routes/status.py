@@ -17,6 +17,7 @@
 """Endpoint /api/status — machine + paper + inks + alerts."""
 import asyncio
 import logging
+import time
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Request
@@ -119,6 +120,17 @@ def _bool_default(value: Optional[bool], default: bool = True) -> bool:
     return default if value is None else bool(value)
 
 
+# A capability read that failed is not an answer from the printer: it is never kept as the
+# paper's capability, only as "unknown" for a short while, then read again (getMediumList is
+# an expensive SOAP call, the status is rebuilt often).
+CAPS_RETRY_AFTER_S = 30.0
+
+
+def gloss_capability(value: Optional[bool]) -> str:
+    """The printer's answer about the Gloss Enhancer: supported / unsupported / unknown."""
+    return "unknown" if value is None else ("supported" if value else "unsupported")
+
+
 def build_loaded_paper(
     z9: Z9Client, dashboard: dict, caps_cache: dict[str, dict]
 ) -> Optional[LoadedPaper]:
@@ -138,12 +150,14 @@ def build_loaded_paper(
 
     # capabilities() is expensive (SOAP getMediumList) — we cache per paper_id
     caps = caps_cache.get(loaded_id)
-    if caps is None:
+    failed_at = (caps or {}).get("_read_failed_at")
+    if caps is None or (failed_at is not None
+                        and time.monotonic() - failed_at >= CAPS_RETRY_AFTER_S):
         try:
             caps = z9.paper.capabilities(loaded_id) or {}
         except Z9Error as e:
-            logger.info("capabilities(%s) failed: %s", loaded_id, e)
-            caps = {}
+            logger.warning("capabilities(%s) failed, capability unknown: %s", loaded_id, e)
+            caps = {"_read_failed_at": time.monotonic()}
         caps_cache[loaded_id] = caps
 
     return LoadedPaper(
@@ -161,6 +175,7 @@ def build_loaded_paper(
         # the pipeline guard). max_detail/profiling keep the permissive default.
         gloss_enhancer_supported=_bool_default(
             caps.get("supports_gloss_enhancer"), default=False),
+        gloss_enhancer_capability=gloss_capability(caps.get("supports_gloss_enhancer")),
         max_detail_supported=_bool_default(caps.get("supports_max_detail")),
         profilable=_bool_default(caps.get("supports_profiling")),
     )

@@ -42,17 +42,19 @@ pytest tests: we assign ``app.state.mock_timing = MockTiming(0.01, ...)``
 before ``TestClient(app)`` so that the SSE tests stay sub-second.
 """
 import asyncio
+import errno
 import logging
 import os
+import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from lib.z9_client import Z9Client, Z9Error
-from lib.z9_client.exceptions import Z9PrintError
+from lib.z9_client.exceptions import Z9PrintCancelled, Z9PrintError
 from lib.z9_client.printing import PrintJob as LibPrintJob
-from lib.z9_client.printing import fetch_resident_icc
+from lib.z9_client.printing import PrintControl, PrintOps, fetch_resident_icc
 
 from webapp.backend.models import JobEvent, JobStage, PrintParams
 
@@ -97,16 +99,18 @@ async def run_mock_job(
     error path — not exposed via HTTP).
     """
     t = timing or MockTiming()
+    # The steps of a PDF job, as the real worker names them (``data.step``); no measured
+    # amount: a simulation has nothing to measure, so the interface shows no percentage.
     stages = [
-        (JobStage.PREPARING, 5,  "Preparing the job",       t.preparing_s),
-        (JobStage.PREFLIGHT, 15, "Validating the file",     t.preflight_s),
-        (JobStage.RENDERING, 35, "Generating the PRN",      t.rendering_s),
-        (JobStage.SENDING,   50, "Sending to the Z9...",    t.sending_half_s),
-        (JobStage.SENDING,   75, "Sending to the Z9... 50 %", t.sending_quarter_s),
-        (JobStage.SENDING,   95, "Sending to the Z9... 90 %", 0.2),
+        (JobStage.PREPARING, 5,  "Preparing the job",       "validate",  t.preparing_s),
+        (JobStage.PREFLIGHT, 15, "Validating the file",     "preflight", t.preflight_s),
+        (JobStage.RENDERING, 35, "Generating the PRN",      "prn",       t.rendering_s),
+        (JobStage.SENDING,   50, "Sending to the Z9...",    "send",      t.sending_half_s),
+        (JobStage.SENDING,   75, "Sending to the Z9...",    "send",      t.sending_quarter_s),
+        (JobStage.SENDING,   95, "Sending to the Z9...",    "send",      0.2),
     ]
-    for stage, progress, message, delay in stages:
-        sink(_evt(stage, progress, message))
+    for stage, progress, message, step, delay in stages:
+        sink(_evt(stage, progress, message, data={"step": step}))
         await asyncio.sleep(delay)
         if fail_at == stage:
             sink(_evt(JobStage.ERROR, progress, fail_message,
@@ -127,7 +131,257 @@ _LIB_STAGE_MAP: dict[str, tuple[JobStage, int, str]] = {
     "prn":       (JobStage.RENDERING, 60,  "Generating the PRN"),
     "send":      (JobStage.SENDING,   85,  "Sending to the Z9"),
     "done":      (JobStage.DONE,      100, "Print sent"),
+    # Experimental PCL3GUI path (raster streamed to disk, then decoded back).
+    "raster":       (JobStage.RENDERING, 20, "Encoding the PCL3GUI raster"),
+    "raster_check": (JobStage.PREFLIGHT, 70, "Checking the PCL3GUI raster"),
+    "sending":      (JobStage.SENDING,   85, "Sending to the Z9"),
 }
+
+# Stages that report ``done`` / ``total``: progress moves inside [start, end]. Every event
+# also carries the lib stage as ``data.step`` (and ``done`` / ``total`` when measured): the
+# interface names the step, and shows a percentage only where the work is measured; the
+# fixed numbers of the other stages are never shown as an amount of work done.
+_LIB_STAGE_SPAN: dict[str, tuple[int, int]] = {
+    "raster":       (20, 69),
+    "raster_check": (70, 84),
+    "sending":      (85, 99),
+}
+
+def pcl3gui_model_issues(family: Optional[str], params: PrintParams,
+                         media_source: Optional[str]) -> list:
+    """``(code, text)`` refusals of the PCL3GUI path for this printer, the same in the
+    preview and at print time.
+
+    The Z9 (base model) takes it. A printer identified as a Z9 Pro takes it only when the
+    experimental opt-in ``pcl3gui_z9pro`` is set, on the roll and with the Gloss Enhancer
+    OFF (freeglaz note 200); every other printer is refused. ``media_source`` is the
+    geometry's source, None when unknown (the print computes it, then checks again).
+    """
+    from lib.z9_client import printer_model
+    if family == printer_model.FAMILY_Z9:
+        return []
+    if family != printer_model.FAMILY_Z9_PRO or not params.pcl3gui_z9pro:
+        return [("pcl3gui_model_unsupported",
+                 "PCL3GUI is validated on the Z9 (base model) only")]
+    out = []
+    if media_source is not None and media_source != "ROLL":
+        out.append(("pcl3gui_z9pro_roll_only",
+                    "PCL3GUI on the Z9 Pro (experimental): roll only"))
+    if params.gloss_enhancer != "OFF":
+        out.append(("pcl3gui_z9pro_gloss_off",
+                    "PCL3GUI on the Z9 Pro (experimental): Gloss Enhancer OFF only"))
+    return out
+
+
+def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
+                           family: Optional[str], *, paper_name: Optional[str] = None,
+                           modes: Optional[dict] = None) -> tuple[list, dict]:
+    """Messages and facts of the PCL3GUI path, for the print preview.
+
+    Same checks as at print time (``pcl3gui.static_issues`` / ``raster_issues``), so the
+    Print button is disabled with the reason instead of failing at launch; each becomes an
+    error message with its code (``preview_messages``). Whether the combination was
+    printed on a Z9 (qualified) or not, the reserves and the declared mode are technical
+    messages: the technical details show them, the preview does not warn about them. The
+    second value describes the raster for the interface (``PrintPreview.pcl3gui``).
+    ``modes`` are the modes the printer declares for the loaded paper
+    (``printer_modes.get_modes``), None when they could not be read.
+    """
+    from types import SimpleNamespace
+    from lib.z9_client import pcl3gui, printer_model
+    from webapp.backend.services import preview_messages as pm
+
+    messages: list = []
+    info: dict = {"status": None, "raster_ppi": None, "source_ppi": None, "source_unit": None,
+                  "source_bits": None,
+                  "requested": {"quality": params.quality, "max_detail": params.max_detail,
+                                "extra_passes": getattr(params, "extra_passes", "OFF")},
+                  "qualification": None, "same_media": None,
+                  "declared_rendering_ppi": None, "cost": None, "declared_mode": None,
+                  "printer_modes": {"read": modes is not None,
+                                    "choices": pcl3gui.declared_choices(modes,
+                                                                        params.rendermode)},
+                  "raster_px": None, "row_bytes_estimate": None, "page_length_mm": None,
+                  "reserves": [], "qualified_on_sheet": None}
+    model_issues = pcl3gui_model_issues(family, params,
+                                        geometry.media_source if geometry else None)
+    messages += [pm.msg(code, text) for code, text in model_issues]
+    if family == printer_model.FAMILY_Z9_PRO and geometry is not None and not model_issues:
+        messages.append(pm.msg(
+            "pcl3gui_z9pro_experimental",
+            "PCL3GUI on the Z9 Pro is experimental: never printed on a Z9 Pro, the printer "
+            "may refuse the job or print it wrongly, and it sets the horizontal position"))
+    if geometry is None:
+        return messages, info
+    is_tiff = source.suffix.lower() in (".tif", ".tiff")
+    job = SimpleNamespace(
+        tiff_path=source if is_tiff else None,
+        media_source=("MANUALFEED" if geometry.media_source == "MANUAL_FEED"
+                      else geometry.media_source),
+        page_layout=geometry.page_layout, max_detail=params.max_detail,
+        quality=params.quality, rendermode=params.rendermode, copies=params.copies,
+        orientation=params.orientation, quantization=params.quantization,
+        extra_passes=getattr(params, "extra_passes", "OFF"),
+        image_w_mm=geometry.image_width_mm, image_h_mm=geometry.image_height_mm,
+        offset_x_mm=geometry.pjl_left_margin_mm, offset_y_mm=geometry.pjl_top_margin_mm,
+    )
+    messages += [pm.pcl3gui_issue(t) for t in pcl3gui.static_issues(job)]
+    try:
+        from lib.z9_client.printing import pjl_geometry
+        page_length = pjl_geometry(job)["paperlength"]
+        info["page_length_mm"] = round(page_length / 720 * 25.4, 1)
+    except KeyError:                  # a source without PJL margins: refused above
+        page_length = None
+    if is_tiff:
+        try:
+            with pcl3gui.TiffRaster(source) as raster:
+                ri = raster.info
+                info.update(source_ppi=[ri.xppi, ri.yppi], source_unit=ri.unit,
+                            source_bits=ri.bits)
+                r_issues = pcl3gui.raster_issues(job, ri)
+                messages += [pm.pcl3gui_issue(t) for t in r_issues]
+                messages += [pm.quantizer_issue(t, pcl3gui.job_quantization(job))
+                             for t in pcl3gui.quantization_issues(job, ri)]
+                ppi, _ = pcl3gui.raster_resolution(ri)
+                if ppi is not None and not r_issues:
+                    declared = pcl3gui.declared_mode(modes, params.quality, params.max_detail,
+                                                     job.extra_passes, params.rendermode,
+                                                     params.gloss_enhancer)
+                    info["declared_mode"] = declared
+                    cost = pcl3gui.job_cost(ri, params.orientation, params.quantization)
+                    disk_messages, free = _disk_check(cost["temp_disk_bytes"])
+                    messages += disk_messages
+                    notes = pcl3gui.cost_notes(cost)
+                    info["cost"] = {**cost, "disk_free_bytes": free, "notes": notes}
+                    if "long_preparation" in notes:
+                        messages.append(pm.msg(
+                            "long_preparation",
+                            f"Long preparation: about {cost['prepare_s']:.0f} s before sending",
+                            seconds=cost["prepare_s"]))
+                    if "long_transmission" in notes:
+                        messages.append(pm.msg(
+                            "long_transmission",
+                            f"Long transmission: up to about {cost['send_max_s']:.0f} s",
+                            seconds=cost["send_max_s"]))
+                    W, H = pcl3gui.oriented_size(ri.width, ri.height, params.orientation)
+                    runs = pcl3gui.qualifications(family, ppi, params.quality,
+                                                  params.max_detail, job.extra_passes,
+                                                  media_source=job.media_source,
+                                                  rendermode=params.rendermode)
+                    reserves = pcl3gui.raster_reserves(job, runs, W, H, page_length=page_length)
+                    run, notice = pcl3gui.qualification_notice(job, family, ppi, modes=modes,
+                                                               reserves=reserves)
+                    info.update(raster_px=[W, H], row_bytes_estimate=pcl3gui.row_bytes_estimate(W),
+                                reserves=reserves)
+                    if run is None and job.media_source != "MANUALFEED":
+                        # The same selectors printed on the manual feed, if any: said as
+                        # such, never taken for a print on this source.
+                        sheet = pcl3gui.qualification(family, ppi, params.quality,
+                                                      params.max_detail, job.extra_passes,
+                                                      media_source="MANUALFEED",
+                                                      rendermode=params.rendermode)
+                        info["qualified_on_sheet"] = sheet.as_dict() if sheet else None
+                    rendering = (declared["horiz_ppi"] if declared else
+                                 pcl3gui.declared_rendering_ppi(params.quality,
+                                                                params.max_detail))
+                    info.update(
+                        status="qualified" if run is not None else "not_qualified",
+                        raster_ppi=ppi,
+                        qualification=run.as_dict() if run is not None else None,
+                        same_media=(pcl3gui.same_paper(run, paper_name) if run is not None
+                                    else None),
+                        declared_rendering_ppi=rendering,
+                    )
+                    messages += _qualification_messages(
+                        notice, run, info, ppi, rendering,
+                        undeclared=bool(modes) and declared is None,
+                        grayscale=params.rendermode == "GRAYSCALE", reserves=reserves)
+                else:
+                    info["status"] = "incompatible"
+        except Z9PrintError as e:
+            messages.append(pm.msg("pcl3gui_raster_unreadable", str(e), detail=str(e)))
+            info["status"] = "incompatible"
+    return messages, info
+
+
+def _qualification_messages(notice: str, run, info: dict, ppi: int, rendering: int, *,
+                            undeclared: bool, grayscale: bool, reserves) -> list:
+    """The qualification of a PCL3GUI job as technical messages: printed on a Z9 or not,
+    the requested mode against what the paper declares, the greyscale rendering, and how
+    far the prints so far reach (reserves). The notice keeps its laboratory references for
+    the logs; the parameters carry none."""
+    from webapp.backend.services import preview_messages as pm
+    out = []
+    if run is not None:
+        r = run.as_dict()
+        out.append(pm.msg("pcl3gui_qualified", notice, printer=r.get("printer"),
+                          media=r.get("media"), date=r.get("date"),
+                          firmware=r.get("firmware"), recorded_mode=r.get("recorded_mode"),
+                          passes=r.get("passes"), media_source=r.get("media_source"),
+                          same_media=info.get("same_media")))
+    else:
+        out.append(pm.msg("pcl3gui_not_qualified", notice,
+                          on_sheet=info.get("qualified_on_sheet") is not None))
+    if undeclared:
+        out.append(pm.msg("pcl3gui_mode_not_declared",
+                          "The printer declares no such mode for this paper"))
+    elif ppi > rendering:
+        out.append(pm.msg("pcl3gui_finer_than_rendering",
+                          "The raster is finer than the rendering the printer declares for "
+                          "this mode: the result is unknown", ppi=ppi, rendering_ppi=rendering))
+    if grayscale:
+        out.append(pm.msg("pcl3gui_grayscale_rendering",
+                          "Greyscale is the printer's rendering (RENDERMODE GRAYSCALE): the RGB "
+                          "values are sent unchanged"))
+    for r in reserves:
+        code = f"pcl3gui_reserve_{r['code']}"
+        if code in pm.CODES:
+            out.append(pm.msg(code, r["text"],
+                              **{k: v for k, v in r.items() if k not in ("code", "text")}))
+    return out
+
+
+def _free_bytes(path: Path) -> Optional[int]:
+    """Free space of the file system holding ``path`` (or its nearest existing parent)."""
+    p = Path(path)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    try:
+        return shutil.disk_usage(p).free
+    except OSError:
+        return None
+
+
+def _disk_check(need: int) -> tuple[list, Optional[int]]:
+    """A job needing more than the free space of the working storage is refused (it could
+    not be written); more than half of it gets a warning; a large job alone gets neither."""
+    from lib.z9_client import pcl3gui
+    from webapp.backend.services import preview_messages as pm
+    from webapp.backend.services import work_storage
+    root = work_storage.root()
+    free = _free_bytes(root)
+    if free is None:
+        return [], None
+    if need > free:
+        return [pm.msg("disk_insufficient",
+                       f"Not enough free space in {root}: {free / 1e9:.2f} GB free, about "
+                       f"{need / 1e9:.2f} GB needed for this PCL3GUI job",
+                       need_bytes=need, free_bytes=free, folder=str(root))], free
+    if need > pcl3gui.WARN_DISK_FRACTION * free:
+        return [pm.msg("disk_over_half",
+                       f"This PCL3GUI job needs about {need / 1e9:.2f} GB of temporary disk "
+                       f"space, more than half of the {free / 1e9:.2f} GB free in {root}",
+                       need_bytes=need, free_bytes=free)], free
+    return [], free
+
+
+def _stage_progress(stage: str, data: dict, default: int) -> int:
+    span = _LIB_STAGE_SPAN.get(stage)
+    total = data.get("total") if span else None
+    if not total:
+        return default
+    lo, hi = span
+    return lo + int((hi - lo) * min(1.0, max(0.0, data.get("done", 0) / total)))
 
 
 def _serialize_progress_data(data: dict[str, Any]) -> dict[str, Any]:
@@ -193,6 +447,9 @@ def _build_lib_job(
         drytime=params.drytime,
         cutter="ON",
         copies=params.copies,
+        pdl=params.pdl,
+        quantization=params.quantization,
+        extra_passes=params.extra_passes,
         # Orientation: the geometry (image_w/h_mm, sheet_h) already
         # reflects the transposed dims; the lib rotates the pixel buffer
         # accordingly.
@@ -209,13 +466,21 @@ async def run_real_job(
     *,
     z9: Z9Client,
     capabilities_cache: dict,
+    control: Optional[PrintControl] = None,
 ) -> None:
     """Real print pipeline via ``PrintOps.send``.
 
     All Z9 exceptions (``Z9PrintError`` and family) are caught and turned
     into a ``JobStage.ERROR`` event rather than propagated: we never crash
     the server, we let the UI show the error via SSE.
+
+    ``control`` is the job's ``PrintControl``, held by the job store so that the
+    cancel route can stop the job before transmission (both print paths). A job
+    stopped that way ends with a ``CANCELLED`` event once the worker thread has
+    actually stopped, and nothing was sent.
     """
+    if control is None:
+        control = PrintControl()
     # Lazy import to avoid a services↔routes cycle at initial load.
     from webapp.backend.routes.status import build_loaded_paper
     from lib.z9_client import printer_model
@@ -223,7 +488,7 @@ async def run_real_job(
     from webapp.backend.services.file_inspector import to_file_info
 
     # Initial event: the UI shows something as soon as the 202
-    sink(_evt(JobStage.PREPARING, 2, "Initializing"))
+    sink(_evt(JobStage.PREPARING, 2, "Initializing", data={"step": "init"}))
 
     try:
         # ─── Setup (event loop, fast sync) ──────────────────────────
@@ -269,6 +534,24 @@ async def run_real_job(
 
         job = _build_lib_job(source, params, loaded, geometry, original_filename=original_name)
 
+        if job.pdl == "PCL3GUI":
+            # Experimental path: Z9 base model, manual feed and roll (notes 181-184, 196);
+            # Z9 Pro on the roll, GE OFF, only when opted in (note 200). Refused with the
+            # reasons spelled out, before anything is built.
+            from lib.z9_client import pcl3gui
+            issues = [text for _, text in pcl3gui_model_issues(family, params,
+                                                               geometry.media_source)]
+            issues += pcl3gui.static_issues(job)
+            if issues:
+                raise Z9PrintError("PCL3GUI: " + "; ".join(issues))
+
+        # ─── Gloss Enhancer, resolved once BEFORE the resident is read ────
+        # GE ON only on a paper the printer confirms capable, asked fresh at the print go;
+        # otherwise the job is refused here (Z9GlossEnhancerError), nothing built or sent.
+        # Never replaced by OFF: the paper, the GE, the resident read below and the PJL
+        # value stay one context (the lib's guard in send does not ask again).
+        PrintOps(z9).confirm_gloss_enhancer(job)
+
         # ─── Embed the live RESIDENT profile, read FRESH at the print go ──
         # freeglaz never converts values: it embeds the resident of the loaded
         # (paper, GE) so source == what the firmware decodes with → the user's
@@ -295,8 +578,9 @@ async def run_real_job(
                 logger.debug("Unknown PrintOps stage, ignored: %s", stage)
                 return
             target_stage, progress, message = mapping
-            payload = _serialize_progress_data(data)
-            evt = _evt(target_stage, progress, message, data=payload or None)
+            progress = _stage_progress(stage, data, progress)
+            payload = {**_serialize_progress_data(data), "step": stage}
+            evt = _evt(target_stage, progress, message, data=payload)
             # Thread-safe dispatch to the event loop (sink touches the asyncio queues)
             loop.call_soon_threadsafe(sink, evt)
 
@@ -307,9 +591,28 @@ async def run_real_job(
             job_lifecycle.snapshot_current_uuids, z9,
         )
 
-        await asyncio.to_thread(
-            z9.print.send, job, on_progress=on_progress,
-        )
+        # One folder per job in the disk-backed working storage (never /tmp, never the
+        # upload folder): PDF, PRN and temporary rasters, removed when the job ends.
+        from webapp.backend.services import work_storage
+        work_storage.purge_older_than(work_storage.jobs_dir())
+        spool_dir = work_storage.new_job_dir()
+        send_kwargs: dict[str, Any] = {"control": control, "work_dir": spool_dir}
+
+        try:
+            await asyncio.to_thread(
+                z9.print.send, job, on_progress=on_progress, **send_kwargs,
+            )
+        except asyncio.CancelledError:
+            # Task cancelled (server shutdown): the worker thread keeps running, so tell
+            # it to stop. Refused once transmission has begun: it then completes.
+            control.cancel()
+            raise
+        except BaseException:
+            # Nothing sent: no trace kept. Once transmission has begun, the PRN stays for
+            # diagnosis (purged after a day).
+            if captured_prn_path["path"] is None:
+                shutil.rmtree(spool_dir, ignore_errors=True)
+            raise
 
         # ─── Post-submit: thumb + mapping (best-effort, non-blocking) ──
         # If any step fails (PRN not found, polling timeout, etc.),
@@ -333,7 +636,11 @@ async def run_real_job(
                     "image_x_mm":   geometry.image_x_mm,
                     "image_y_mm":   geometry.image_y_mm,
                     "media_source": geometry.media_source,
-                    "gloss_enhancer": params.gloss_enhancer == "image",
+                    # GE of the job as sent: the guard never changes it, it refuses
+                    # (FULLPAGE / OFF; the API never sends "image").
+                    "gloss_enhancer": job.gloss == "FULLPAGE",
+                    # the dimensions above are oriented: the source is turned likewise
+                    "orientation": params.orientation,
                 }
                 await job_lifecycle.finalize_submitted_job_async(
                     z9, source, prn, before_uuids,
@@ -343,13 +650,34 @@ async def run_real_job(
                 logger.exception(
                     "Post-submit thumb+mapping failed — job already sent OK"
                 )
+        # The PRN was only needed for JobAcct5 (read above).
+        shutil.rmtree(spool_dir, ignore_errors=True)
 
+    except Z9PrintCancelled as e:
+        sink(_evt(JobStage.CANCELLED, 0, str(e), data={"code": "Z9PrintCancelled"}))
     except Z9PrintError as e:
-        sink(_evt(JobStage.ERROR, 0, str(e),
-                  data={"code": type(e).__name__}))
+        # A coded refusal (Gloss Enhancer, resources: Z9GlossEnhancerError, Z9ResourceError)
+        # is translated by the interface with its preview message code and its figures;
+        # nothing was sent.
+        data = {"code": type(e).__name__}
+        if getattr(e, "code", None):
+            data["message_code"] = e.code
+        if getattr(e, "params", None):
+            data["message_params"] = e.params
+        sink(_evt(JobStage.ERROR, 0, str(e), data=data))
     except Z9Error as e:
         sink(_evt(JobStage.ERROR, 0, str(e),
                   data={"code": type(e).__name__}))
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            logger.exception("run_real_job : erreur inattendue")
+            sink(_evt(JobStage.ERROR, 0, str(e), data={"code": "INTERNAL"}))
+        else:
+            from webapp.backend.services import work_storage
+            sink(_evt(JobStage.ERROR, 0,
+                      f"Not enough disk space in {work_storage.root()} to prepare the job: "
+                      "nothing was sent, its files were removed.",
+                      data={"code": "ENOSPC"}))
     except Exception as e:  # noqa: BLE001 — we turn EVERYTHING into an ERROR event
         logger.exception("run_real_job : erreur inattendue")
         sink(_evt(JobStage.ERROR, 0, str(e),

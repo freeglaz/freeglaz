@@ -102,6 +102,13 @@ desktop window. (For browser-only use, `uv sync` alone is enough.)
 > app (§6): a plain `uv sync` / `uv run` removes the desktop piece; the extra on
 > the run command keeps it.
 
+> **Optional — PCL3GUI error diffusion.** The "Error diffusion — Ostromoukhov"
+> reduction of the experimental PCL3GUI path uses a small native kernel. Build it
+> once, with the system C compiler (Xcode Command Line Tools, §2.1):
+> `python3 lib/z9_client/native/build.py`. Without it, that method is reported
+> unavailable (the print is refused with the reason, never done with another
+> method); the other methods and the PDF path do not need it.
+
 ---
 
 ## 5. Check the color engine

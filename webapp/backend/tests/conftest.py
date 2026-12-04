@@ -4,13 +4,19 @@ Also installs the NETWORK GUARD (tests/netguard.py) for the whole session, befor
 test module is imported: no test may reach a non-local address, in-process or in a
 Python subprocess. A test that attempts it fails, even if the error was swallowed."""
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
-import pytest
-from PIL import Image, ImageCms
+# ── working storage: a throwaway folder for the whole session, set BEFORE any webapp
+# module is imported (file_storage computes its ROOT at import). Never the user's cache.
+_WORK_DIR = tempfile.mkdtemp(prefix="freeglaz-test-work-")
+os.environ["FREEGLAZ_WORK_DIR"] = _WORK_DIR
 
-from webapp.backend.tests import netguard
+import pytest  # noqa: E402
+from PIL import Image, ImageCms  # noqa: E402
+
+from webapp.backend.tests import netguard  # noqa: E402
 
 # ── network guard: installed at import (conftest loads before the test modules) ──
 netguard.install()
@@ -27,6 +33,7 @@ def pytest_unconfigure(config):
         os.unlink(_NETGUARD_LOG)
     except OSError:
         pass
+    shutil.rmtree(_WORK_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

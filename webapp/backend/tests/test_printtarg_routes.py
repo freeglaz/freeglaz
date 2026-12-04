@@ -127,7 +127,9 @@ def test_create_with_real_targen_and_printtarg(client, monkeypatch):
     # what the UI shows before printing: roll consumed and printed orientation (generator values)
     assert body["media_key"] == "roll24" and body["roll_length_mm"] > body["tiff_h_mm"]
     assert body["composition"] == {"rotation": "cw", "strips_cross_the_roll": True,
-                                   "strip_order": "top_to_bottom", "patch_1_side": "right"}
+                                   "strip_order": "top_to_bottom", "patch_1_side": "right",
+                                   "columns": 1, "column_list": [{"column": 1, "row": 1, "page": 1,
+                                                                  "strip_labels": ["A", "D"]}]}
     pm = json.loads((Path(body["chart_dir"]) / "chart.json").read_text())["patch_map"]
     expected = ([{"code": "patches_not_located", "count": pm["patch_count"] - pm["located"]}]
                 if pm["located"] < pm["patch_count"] else [])
@@ -290,3 +292,33 @@ def test_estimate_route(client, tmp_path):
         r = client.post("/api/charts/printtarg-estimate", json=body)
         assert r.status_code == 422 and r.json()["detail"]["code"] == code, r.text
     assert _charts_on_disk() == []                     # an estimate writes no chart
+
+
+@pytest.mark.skipif(not (find_argyll_binary("printtarg") and find_argyll_binary("targen")),
+                    reason="printtarg/targen (Argyll) not installed")
+def test_pages_side_by_side_through_the_api(client, monkeypatch):
+    """The i1Pro family on the 24" roll: two columns by default, one on request; asking for
+    columns where they are not offered is refused before targen or the printer."""
+    monkeypatch.setattr(charts_routes._ptc, "orchestrate_printtarg_chart",
+                        functools.partial(P.orchestrate_printtarg_chart, dpi=100))
+    app.dependency_overrides[charts_routes.get_chart_z9] = lambda: _fake_z9()
+    for side, cols in ((None, 2), (False, 1)):
+        body = _body(ti1_text=None, targen_flags="-d2 -G -f 300", instrument="i1pro2", paper_name="Baryta")
+        if side is not None:
+            body["side_by_side"] = side
+        r = client.post("/api/charts", json=body)
+        assert r.status_code == 200, r.text
+        comp = r.json()["composition"]
+        assert comp["columns"] == cols and [c["column"] for c in comp["column_list"]] == list(range(1, cols + 1))
+        assert abs(r.json()["tiff_w_mm"] - 265 * cols) < 0.6
+    before = _charts_on_disk()
+    r = client.post("/api/charts", json=_body(ti1_text=None, targen_flags="-d2 -G -f 120",
+                                              instrument="colormunki", side_by_side=True))
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "side_by_side_unsupported"
+    r = client.post("/api/charts/printtarg-estimate", json={"instrument": "i1pro2", "media_key": "roll24",
+                                                            "n_patches": 536, "side_by_side": False})
+    assert r.status_code == 200 and r.json()["columns"] == 1
+    r = client.post("/api/charts/printtarg-estimate", json={"instrument": "i1pro2", "media_key": "roll24",
+                                                            "n_patches": 536})
+    assert r.status_code == 200 and (r.json()["columns"], r.json()["n_pages"]) == (2, 2)
+    assert _charts_on_disk() == before

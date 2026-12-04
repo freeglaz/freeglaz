@@ -33,6 +33,7 @@ from webapp.backend.models import (
 )
 from webapp.backend.routes.status import build_loaded_paper, get_z9
 from webapp.backend.services import file_storage, print_geometry
+from webapp.backend.services import preview_messages as pm
 from webapp.backend.services.file_inspector import to_file_info
 from webapp.backend.services.print_jobs import JobStore
 from webapp.backend.services.print_worker import run_mock_job, run_real_job
@@ -85,26 +86,28 @@ def print_preview(
         raise HTTPException(404, detail="unknown file_id")
     file_info = to_file_info(body.file_id, src.name, src)
 
-    blocking: list[str] = []
-    warnings: list[str] = list(file_info.warnings)
+    # Every message of the preview, both print paths (services/preview_messages): the
+    # file's blockers come last, as before (they hold even when the Z9 is down).
+    messages: list = []
+    file_messages = list(file_info.messages)
 
     # Z9 + loaded paper
     loaded = None
     if z9 is None:
-        blocking.append("Z9 not configured")
+        messages.append(pm.msg("z9_not_configured", "Z9 not configured"))
     else:
         dashboard = None
         try:
             dashboard = z9.device.status()
         except (Z9ConnectionError, Z9Error) as e:
             logger.warning("Z9 unreachable during preview: %s", e)
-            blocking.append(f"Z9 unreachable ({e})")
+            messages.append(pm.msg("z9_unreachable", f"Z9 unreachable ({e})"))
         if dashboard is not None:
             loaded = build_loaded_paper(
                 z9, dashboard, request.app.state.capabilities_cache,
             )
             if loaded is None:
-                blocking.append("No paper loaded in the Z9")
+                messages.append(pm.msg("no_paper", "No paper loaded in the Z9"))
 
     # Geometry — dims transposed upstream if the image is oriented 90/270
     # (compute_geometry stays orientation-agnostic).
@@ -112,10 +115,15 @@ def print_preview(
         params.orientation, file_info.width_mm, file_info.height_mm,
     )
     geometry = None
+    family = None
     if loaded is not None:
         other = print_geometry.other_sources_warning(loaded)
         if other:
-            warnings.append(other)
+            messages.append(pm.msg(
+                "other_sources_loaded", other, source=loaded.media_source,
+                sources=", ".join(s for s in loaded.other_loaded_sources
+                                  if (s or "").upper() not in
+                                  print_geometry.PRINTABLE_MEDIA_SOURCES)))
         # Same identification the status bar classifies (device.status()).
         family = printer_model.classify((dashboard or {}).get("identification"))
         try:
@@ -123,13 +131,34 @@ def print_preview(
                 loaded, params, eff_w_mm, eff_h_mm, family=family,
             )
         except print_geometry.GeometryRefusal as e:
-            blocking.append(str(e))
+            messages.append(pm.msg(e.code, str(e), **e.params))
         else:
-            g_blocking, g_warnings = print_geometry.detect_geometry_issues(
-                geometry, geometry.media_source,
-            )
-            blocking.extend(g_blocking)
-            warnings.extend(g_warnings)
+            messages += print_geometry.geometry_messages(geometry)
+    copies_info = print_geometry.copies_paper_estimate(geometry, params.copies)
+    pcl3gui_info = None
+    if params.pdl == "PCL3GUI":
+        from webapp.backend.services import printer_modes
+        from webapp.backend.services.print_worker import pcl3gui_preview_issues
+        modes = None
+        if loaded is not None and family == printer_model.FAMILY_Z9:
+            cache = getattr(request.app.state, "printmodes_cache", None)
+            if cache is None:
+                cache = request.app.state.printmodes_cache = {}
+            modes = printer_modes.get_modes(z9, loaded.id, cache)
+        p_messages, pcl3gui_info = pcl3gui_preview_issues(
+            src, params, geometry, family, paper_name=loaded.name if loaded is not None else None,
+            modes=modes)
+        messages += p_messages
+        # The 8 -> 16-bit promotion is a fact of the PDF path: PCL3GUI sends 8 bits.
+        file_messages = [m for m in file_messages if m.code != "pdf_promoted_16bit"]
+    pdf_info = None
+    if params.pdl != "PCL3GUI" and file_info.kind == "tiff" and not pm.has_errors(file_messages):
+        lib_job = None
+        if loaded is not None and geometry is not None:
+            from webapp.backend.services.print_worker import _build_lib_job
+            lib_job = _build_lib_job(src, params, loaded, geometry)
+        p_messages, pdf_info = pdf_resources_preview(src, lib_job)
+        messages += p_messages
     if geometry is None:
         geometry = _empty_geometry(eff_w_mm, eff_h_mm)
 
@@ -151,30 +180,63 @@ def print_preview(
         paper_icc_color_hash=paper_icc.color_hash,
     )
     if icc_match == "mismatch":
-        # Defensive display: a None name becomes "—" for the textual warning,
-        # but the user also sees the exact names in the sidebar.
-        warnings.append(
-            f"File ICC profile ({file_info.icc_name or '—'}) differs from the "
-            f"paper ({paper_icc.name or '—'}). The rendering may differ. For a "
-            "faithful result, re-export the file with the paper profile beforehand."
-        )
+        # The same message whatever the print path: both embed the paper's profile and
+        # send the file's values unconverted. The exact names are also on the paper card.
+        messages.append(pm.icc_mismatch(file_info.icc_name, paper_icc.name))
 
     # Inherit file blockers last (they can be independent
     # of the paper — e.g. missing DPI — and stay true even if the Z9 is down)
-    blocking.extend(file_info.blocking_issues)
+    messages += file_messages
 
     return PrintPreview(
         geometry=geometry,
-        can_print=(not blocking),
-        blocking_issues=blocking,
-        warnings=warnings,
+        can_print=not pm.has_errors(messages),
+        blocking_issues=pm.texts(messages, "error"),
+        warnings=pm.texts(messages, "warning"),
+        messages=messages,
+        source={"bits": file_info.bits_per_sample, "xppi": file_info.xdpi,
+                "yppi": file_info.ydpi, "unit": file_info.resolution_unit,
+                "kind": file_info.kind},
         file_icc_name=file_info.icc_name,
         file_icc_md5=file_info.icc_md5,
         paper_icc_name=paper_icc.name,
         paper_icc_md5=paper_icc.md5,
         icc_match=icc_match,
         icc_match_reason=icc_reason,
+        icc_match_reason_code=pm.icc_reason_code(icc_reason),
+        pcl3gui=pcl3gui_info,
+        pdf=pdf_info,
+        copies=copies_info,
     )
+
+
+def pdf_resources_preview(source, job=None) -> tuple[list, Optional[dict]]:
+    """Messages and facts of the PDF path's resources for a TIFF, before any print: the
+    estimate from the header (lib ``pdf_resources``) against what this computer has now, for
+    a job built in the working storage. The print does the same assessment again, at the go.
+    With the lib ``job`` (printer and geometry known), the PDF page beyond 200 inches; and the
+    image stream's estimate beyond 2^31 − 1: unverified on the Z9, technical details only."""
+    from lib.z9_client import host_resources, pdf_resources
+    from lib.z9_client.printing import PJL_PER_MM, pdf_page_mm, pjl_geometry
+    from webapp.backend.services import work_storage
+    try:
+        cost = pdf_resources.estimate(source)
+        folder = work_storage.jobs_dir()
+        mem, free = host_resources.memory(), host_resources.free_space(folder)
+        in_memory = host_resources.ram_backed(folder)
+        found = pdf_resources.assess(cost, folder, memory=mem, free=free, in_memory=in_memory)
+        facts = pdf_resources.resources_facts(cost, folder, memory=mem, free=free,
+                                              in_memory=in_memory)
+        if job is not None:
+            found.append(pdf_resources.page_finding(
+                *pdf_page_mm(job), pjl_length_mm=pjl_geometry(job)["paperlength"] / PJL_PER_MM))
+        found.append(pdf_resources.stream_finding(cost.stream_estimate_bytes,
+                                                  cost.pdf_pixel_bytes, measured=False))
+        found = [f for f in found if f is not None]
+    except Exception as e:  # noqa: BLE001 — an estimate never breaks the preview
+        logger.info("PDF resources not estimated for %s (%s: %s)", source, type(e).__name__, e)
+        return [], None
+    return [pm.msg(f.code, f.text, **f.params) for f in found], facts
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -182,6 +244,35 @@ def print_preview(
 # GET  /api/print/{job_id} — full state (for polling as an SSE alternative)
 # GET  /api/print/{job_id}/events — SSE stream of events
 # ═════════════════════════════════════════════════════════════════════════
+
+
+@router.get("/quantization")
+def quantization_methods(full: bool = False) -> dict:
+    """PCL3GUI 16 -> 8-bit methods: availability in this installation and self-test.
+
+    Read-only (about a millisecond). Declared before ``/{job_id}`` so it is not taken for a
+    job id. Used by the packaging checks to prove the native kernel is bundled and gives the
+    recorded bytes on the platform.
+    """
+    from lib.z9_client import quantize
+    out = {"default": quantize.DEFAULT_METHOD, "methods": quantize.selftest(full=full)}
+    if full:
+        out["installation"] = quantize.installation()
+    return out
+
+
+@router.get("/raster-selftest")
+def raster_selftest() -> dict:
+    """PCL3GUI raster path self-test: one small PRN per combination a Z9 printed besides
+    600 ppi (300 ppi; 600 and 1200 ppi with Max Detail), and one roll job of the Z9 base
+    model (600 ppi with Max Detail, generated, not qualified), built, decoded and checked
+    against the recorded bytes and page (``pcl3gui.selftest``). Read-only, offline, a few
+    milliseconds; declared before ``/{job_id}``. Used by the packaging checks.
+    """
+    from lib.z9_client import pcl3gui
+    from webapp.backend.services import work_storage
+    work = work_storage.tmp_dir()
+    return pcl3gui.selftest(work_dir=work if work.is_dir() else None)
 
 
 @router.post("", response_model=StartPrintResponse, status_code=202)
@@ -199,6 +290,11 @@ async def start_print(
     state = store.create(job_id, body.file_id, body.params)
     timing = getattr(request.app.state, "mock_timing", None)
     use_mock = getattr(request.app.state, "use_mock_print", False) or z9 is None
+    control = None
+    if not use_mock:
+        from lib.z9_client.printing import PrintControl
+        control = PrintControl()
+        store.attach_control(job_id, control)
 
     async def _runner() -> None:
         try:
@@ -214,6 +310,7 @@ async def start_print(
                     sink=lambda e: store.publish(job_id, e),
                     z9=z9,
                     capabilities_cache=request.app.state.capabilities_cache,
+                    control=control,
                 )
         except asyncio.CancelledError:
             current = store.get(job_id)
@@ -259,19 +356,25 @@ def cancel_print_job(
 ) -> dict:
     """Cancel a running job on the webapp worker side.
 
-    Three branches depending on the worker state and the Z9 activity:
+    Branches depending on the worker state and the Z9 activity:
 
-    1. **Non-terminal worker** (PREPARING / PREFLIGHT / RENDERING / SENDING):
-       ``Task.cancel()`` — the worker receives ``CancelledError`` and publishes
-       a CANCELLED ``JobEvent`` via its ``_runner`` handler. On the Z9 side:
-       if we are before the PRN is sent, nothing has left the machine. If we
-       are during the send, the ``nc 9100`` is interrupted and the Z9 may
-       show a partial job (rare case — the send takes a few seconds).
+    1. **Non-terminal real worker, before transmission**: the job's
+       ``PrintControl`` accepts the cancellation; the worker thread stops at its
+       next check, nothing reaches the printer, and the worker publishes
+       ``CANCELLED`` once it has actually stopped. 202 ``cancelling``.
+
+    1b. **Non-terminal real worker, transmission begun**: ``PrintControl``
+       refuses (the check and the start of transmission share one lock, so there is
+       no race). 409 ``transmission_in_progress``: the job is not interrupted, it
+       is never resent, and once the Z9 has it, it is cancelled from the job queue
+       or the front panel. Never reported as cancelled while it is being sent.
+
+    1c. **Mock worker** (no control): ``Task.cancel()`` as before.
 
     2. **Worker finished DONE** (PRN sent) **but Z9 active** (Processing
-       / Drying / etc.): no way to cancel remotely without investigating a
-       LEDM endpoint (cf. bug B6 in the roadmap). We respond 409 with a
-       clear UX message inviting the user to use the Z9 front panel.
+       / Drying / etc.): 409 ``post_send_no_remote_cancel``, inviting the user to
+       cancel it from the job queue (``/api/jobs/{uuid}/cancel``) or the front
+       panel.
 
     3. **Everything terminal and Z9 idle** (already cancelled / failed /
        done idle): silent 200, the UI can clean up its jobId.
@@ -298,10 +401,9 @@ def cancel_print_job(
                 detail={
                     "code": "post_send_no_remote_cancel",
                     "message": (
-                        "The print is in progress on the Z9. "
-                        "Cancel it from the printer front panel. "
-                        "(Remote cancel via LEDM is not yet "
-                        "implemented in freeglaz — cf. bug B6.)"
+                        "The Z9 has received the print and is working on it. "
+                        "Cancel it from the job queue or from the printer "
+                        "front panel."
                     ),
                     "z9_activity": activity,
                 },
@@ -309,8 +411,26 @@ def cancel_print_job(
         # Case 3 — everything is already quiet, silent OK
         return {"ok": True, "already_terminal": True, "status": state.status.value}
 
-    # Case 1 — non-terminal worker, we cancel the task. The CANCELLED event
-    # will be published asynchronously by the _runner handler.
+    control = store.get_control(job_id)
+    if control is not None:
+        if control.cancel():
+            # Case 1 — accepted before transmission: the worker publishes
+            # CANCELLED when its thread has stopped. Nothing is sent.
+            return {"ok": True, "status": "cancelling"}
+        # Case 1b — transmission has begun: refuse, never claim a cancellation.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "transmission_in_progress",
+                "message": (
+                    "The job is being sent to the Z9 and can no longer be cancelled "
+                    "from here. It will not be resent. Once the Z9 has received it, "
+                    "cancel it from the job queue or from the printer front panel."
+                ),
+            },
+        )
+    # Case 1c — mock worker: cancel the task. The CANCELLED event is published
+    # asynchronously by the _runner handler.
     cancelled = store.cancel_job(job_id)
     return {"ok": cancelled, "status": "cancelling"}
 

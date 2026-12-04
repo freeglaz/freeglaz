@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { RotateCcw, X, Trash2, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { jobDisplayName, jobPath } from '../../lib/queueJob.js';
 
 /**
  * A job row in the JobQueuePanel list (14 P1.D).
@@ -66,8 +67,12 @@ export default function JobItem({
       <div className="flex items-start gap-2">
         <div className="flex-1 min-w-0">
           <div className={`text-xs2 font-medium text-text-strong truncate ${job.status === 'Deleted' ? 'line-through' : ''}`}
-               title={job.name || ''}>
-            {job.name || <span className="italic text-text-faint">{t('queue.item_unnamed_dash')}</span>}
+               title={job.name || ''} data-testid="job-name">
+            {jobDisplayName(job) || <span className="italic text-text-faint">{t('queue.item_unnamed_dash')}</span>}
+            {/* the print path, said discreetly (both paths, from the printer's PDL) */}
+            {jobPath(job) && (
+              <span className="ml-1.5 font-mono text-tiny font-normal text-text-faint" data-testid="job-path">{jobPath(job)}</span>
+            )}
           </div>
           <div className="text-tiny text-text-muted leading-snug mt-0.5 flex items-center gap-1.5 flex-wrap">
             <StatusPill kind={meta.kind} label={meta.labelKey ? t(meta.labelKey) : meta.fallback}/>

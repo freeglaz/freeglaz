@@ -69,7 +69,7 @@ def test_argv_colormunki_preset_has_no_unlimited_strip():
 
 
 @pytest.mark.parametrize("kw, code", [
-    ({"instrument": "i1pro2"}, "unsupported_instrument"),
+    ({"instrument": "dtp20"}, "unsupported_instrument"),
     ({"base": "-v"}, "invalid_base_name"),
     ({"base": "a b"}, "invalid_base_name"),
     ({"dpi": 299.5}, "invalid_dpi"),
@@ -86,14 +86,17 @@ def test_argv_refusals(kw, code):
 
 
 def test_only_studied_instruments_are_offered():
-    assert set(P.INSTRUMENTS) == {"i1pro3plus", "colormunki"}
+    # the reflective USB spectrophotometers the engine drives in strip mode;
+    # nothing else, whatever ArgyllCMS also knows (DTP20, serial instruments, colorimeters)
+    assert set(P.INSTRUMENTS) == {"colormunki", "i1studio", "i1pro3plus", "i1pro3", "i1pro2", "i1pro"}
     # the interface offers the first one by default: the ColorMunki, the only one read for real
     assert list(P.INSTRUMENTS)[0] == "colormunki"
+    assert [k for k, s in P.INSTRUMENTS.items() if s.read_for_real] == ["colormunki"]
     assert [i["key"] for i in P.supported_options()["instruments"]] == list(P.INSTRUMENTS)
     assert {k[0] for k in P.PRESETS} == set(P.INSTRUMENTS)
     assert P.SUPPORTED_MEDIA == ("roll24", "a4")
-    # an A4 sheet for the ColorMunki only (test_printtarg_a4.py)
-    assert {k for k in P.PRESETS if k[1] == "a4"} == {("colormunki", "a4")}
+    # an A4 sheet for every instrument but the i1Pro 3 Plus (-P 500 mm strips; test_printtarg_a4.py)
+    assert {k[0] for k in P.PRESETS if k[1] == "a4"} == set(P.INSTRUMENTS) - {"i1pro3plus"}
 
 
 def test_strip_labels_default_pattern():
@@ -523,11 +526,18 @@ def _check_common(res, ti1, dpi=100):
     chart = tifffile.memmap(d / desc["files"]["tiff"], mode="r")
     assert chart.shape == (g["tiff_h_px"], g["tiff_w_px"], 3)
     k = {"cw": -1, "ccw": 1}.get(comp["rotation"], 0)
+    cols = comp.get("columns", 1)
     for blk in comp["blocks"]:
         page = tifffile.memmap(d / blk["file"], mode="r")
-        assert np.array_equal(chart[blk["y_px"]:blk["y_px"] + blk["h_px"]], np.rot90(page, k=k))
-    assert sum(b["h_px"] for b in comp["blocks"]) + comp["gap_px"] * (len(comp["blocks"]) - 1) \
-        == g["tiff_h_px"]
+        x0 = blk.get("x_px", 0)
+        assert np.array_equal(chart[blk["y_px"]:blk["y_px"] + blk["h_px"], x0:x0 + page.shape[0 if k else 1]],
+                              np.rot90(page, k=k))
+    # pages side by side: left to right in printtarg's order, then the next row of columns
+    assert [(b.get("column", 1), b.get("row", 1)) for b in comp["blocks"]] == \
+        [(i % cols + 1, i // cols + 1) for i in range(len(comp["blocks"]))]
+    rows = -(-len(comp["blocks"]) // cols)
+    assert sum(b["h_px"] for b in comp["blocks"][::cols]) + comp["gap_px"] * (rows - 1) == g["tiff_h_px"]
+    assert cols * comp["blocks"][0].get("w_px", g["tiff_w_px"]) == g["tiff_w_px"]
     assert g["tiff_w_mm"] <= desc["media"]["printable_width_mm"]
     with tifffile.TiffFile(d / desc["files"]["tiff"]) as t:
         tg = t.pages[0].tags
@@ -552,16 +562,22 @@ def _check_transverse(desc):
     g, comp, strips = desc["geometry"], desc["composition"], desc["strips"]
     assert desc["roll_layout"] == "transverse" and comp["rotation"] == "cw"
     assert "-M" in desc["printtarg"]["argv"] and comp["gap_px"] == 0
-    # strips cross the roll: in label order from the top, patch 1 on the right
+    # strips cross the roll: in label order from the top of each column, patch 1 on the right
+    cols = comp.get("columns", 1)
     assert [s["label"] for s in strips] == P.strip_labels(g["total_strips"])
-    tops = [s["y_mm"][0] for s in strips]
-    assert tops == sorted(tops) and tops[0] > 0
+    for b in comp["blocks"]:
+        mine = [s for s in strips if s["block"] == b["page"]]
+        assert [s["label"] for s in mine][0] == b["strip_labels"][0] and mine[-1]["label"] == b["strip_labels"][1]
+        tops = [s["y_mm"][0] for s in mine]
+        assert tops == sorted(tops) and tops[0] > b["y_mm"]
+        assert all(s["column"] == b["column"] for s in mine)
+        x0 = b.get("x_mm", 0.0)
+        assert all(x0 < s["x_mm"][0] < s["x_mm"][1] < x0 + b.get("w_mm", g["tiff_w_mm"]) for s in mine)
     assert all(s["patch_1_side"] == "right" for s in strips)
-    assert all(0 < s["x_mm"][0] < s["x_mm"][1] < g["tiff_w_mm"] for s in strips)
-    assert strips[-1]["y_mm"][1] < g["tiff_h_mm"]
-    # the composed width is the printtarg page height (margins included)
-    assert abs(g["tiff_w_mm"] - desc["printtarg"]["page_h_mm"]) < 0.3
-    assert abs(g["tiff_h_mm"] - sum(b["h_mm"] for b in comp["blocks"])) < 0.01
+    assert max(s["y_mm"][1] for s in strips) < g["tiff_h_mm"]
+    # the composed width: the printtarg page height (margins included) times the columns
+    assert abs(g["tiff_w_mm"] - cols * desc["printtarg"]["page_h_mm"]) < 0.3 * cols
+    assert abs(g["tiff_h_mm"] - sum(b["h_mm"] for b in comp["blocks"][::cols])) < 0.01
     # pagination chosen by probes, confirmed by the real run
     ls = desc["layout_search"]
     assert ls["pages"] == g["n_pages"] and ls["strips_total"] == g["total_strips"]

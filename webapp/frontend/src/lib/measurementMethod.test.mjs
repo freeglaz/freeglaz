@@ -6,6 +6,7 @@ import {
   METHOD_EXTERNAL, METHOD_INTEGRATED, chartBadge, chartMeasurement, defaultMethod, describeValue, estimateRequest,
   externalFormats, externalMediaCheck, externalPrintBlock, identityRefusal, layoutGeometry, layoutOptionsFor,
   methodAvailability, previewCompatibility, printtargSummary, resolveInstrument, resolveLayoutChoice, resolveMethod,
+  columnsOptionFor, resolveSideBySide,
   scanIdentityLine, untrackedSourceProfiles, validationIdentityNotice,
 } from './measurementMethod.js';
 import { classifyBuildError } from './buildPreview.js';
@@ -171,6 +172,9 @@ assert(scanIdentityLine({ historical: true, method: 'sol' }) === null, 'historic
 const ext = scanIdentityLine({ method: 'external', instrument: 'i1pro3plus', condition: 'M2', missing: [], has_record: true });
 assert(ext.instrument === 'i1pro3plus' && ext.condition === 'M2' && ext.hasRecord, 'external scan line');
 assert(scanIdentityLine({ error: { code: 'measurement_record_malformed' } }).error === 'measurement_record_malformed', 'record error shown');
+assert(ext.uvFilter === null, 'no UV filter recorded: none shown');
+assert(scanIdentityLine({ method: 'external', instrument: 'i1pro2', condition: 'fixed', missing: [], has_record: true,
+                          provenance: { uv_filter: 'absent' } }).uvFilter === 'absent', 'the i1Pro 2 unit\'s UV filter, as recorded');
 assert(validationIdentityNotice({ measurement_identity: { comparison: { status: 'same' }, warnings: [] } }) === null, 'same identity: no notice');
 const vn = validationIdentityNotice({ measurement_identity: {
   comparison: { status: 'differs', differences: [{ scan: 'x' }] }, warnings: [{ code: 'validation_identity_differs' }],
@@ -213,6 +217,30 @@ const psHd = printtargSummary({ ...created, patch_scale: 1, high_density: true, 
 assert(psHd.highDensity && psHd.patchScale === 1 && psHd.patchGeometry.measured.strip_stagger_mm === 7.25, 'summary carries the options');
 const psOld = printtargSummary(created);
 assert(psOld.patchScale === 1 && psOld.highDensity === false && psOld.patchGeometry === null, 'a chart made before the options: defaults, no patch row');
+
+console.log('Test 7b — pages side by side across the roll');
+{
+  const OPTS = { instruments: [
+    { key: 'i1pro2', presets: [{ media_key: 'roll24', side_by_side: true, columns: 2 }, { media_key: 'a4', side_by_side: false, columns: 1 }] },
+    { key: 'colormunki', presets: [{ media_key: 'roll24', side_by_side: false, columns: 1 }] },
+  ] };
+  assert(same(columnsOptionFor(OPTS, 'i1pro2', 'roll24'), { columns: 2 }), 'offered on the 24" roll: 2 columns (the backend\'s count)');
+  assert(columnsOptionFor(OPTS, 'i1pro2', 'a4') === null && columnsOptionFor(OPTS, 'colormunki', 'roll24') === null
+         && columnsOptionFor(null, 'i1pro2', 'roll24') === null, 'not offered: no option');
+  const co = { columns: 2 };
+  assert(resolveSideBySide({}, co) === true && resolveSideBySide({ sideBySide: false }, co) === false
+         && resolveSideBySide({ sideBySide: true }, null) === null, 'default side by side; one column on request; nothing sent where not offered');
+  const r2 = estimateRequest({ instrument: 'i1pro2', mediaKey: 'roll24', srcMode: 'targen', fCount: 536, ti1Text: '',
+                               choice: { patchScale: 1, highDensity: false, sideBySide: false } });
+  assert(r2.body.side_by_side === false, 'the estimate asks for what will be generated');
+  const r3 = estimateRequest({ instrument: 'colormunki', mediaKey: 'roll24', srcMode: 'targen', fCount: 536, ti1Text: '',
+                               choice: { patchScale: 1, highDensity: false, sideBySide: null } });
+  assert(!('side_by_side' in r3.body), 'not offered: not sent');
+  const ps2 = printtargSummary({ ...created, composition: { ...created.composition, columns: 2,
+    column_list: [{ column: 1, strip_labels: ['A', 'M'] }, { column: 2, strip_labels: ['N', 'Z'] }] } });
+  assert(ps2.columns === 2 && ps2.columnList.length === 2, 'the summary carries the columns');
+  assert(printtargSummary(created).columns === 1, 'a chart made before columns: one');
+}
 
 console.log('Test 8 — deep link to the library');
 assert(libraryHref('CHT-20261122-1600-AA') === '/mesures#chart=CHT-20261122-1600-AA', 'href');

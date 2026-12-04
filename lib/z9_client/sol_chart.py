@@ -42,6 +42,8 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
+import shutil
 import string
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -215,9 +217,63 @@ def check_feasibility(layout: G.Layout) -> Feasibility:
 def generate_chart_id(now: datetime | None = None) -> str:
     """CHT-<YYYYMMDD>-<HHMM>-<2 base36 chars> (readable, sortable, per-minute anti-collision)."""
     now = now or datetime.now()
-    n = (now.second * 1_000_000 + now.microsecond) % (36 * 36)
-    suffix = _B36[n // 36] + _B36[n % 36]
-    return f"CHT-{now:%Y%m%d}-{now:%H%M}-{suffix}"
+    return _format_chart_id(now, (now.second * 1_000_000 + now.microsecond) % (36 * 36))
+
+
+def _format_chart_id(stamp: datetime, n: int) -> str:
+    return f"CHT-{stamp:%Y%m%d}-{stamp:%H%M}-{_B36[n // 36]}{_B36[n % 36]}"
+
+
+# Only 36² suffixes per minute: two charts made in the same minute can draw the same id.
+# Its folder is therefore reserved atomically (mkdir without exist_ok): a name already
+# taken belongs to another chart and is never written into; another suffix of the same
+# minute is drawn instead, a bounded number of times.
+CHART_ID_ATTEMPTS = 16
+
+
+class ChartIdUnavailable(ValueError):
+    """No free chart id could be reserved: every one drawn was already taken. A
+    ValueError, like the module's other refusals to generate a chart."""
+
+
+def _draw_suffix(tried: set[int]) -> int:
+    """Another suffix for the same minute, at random among those not tried yet."""
+    return secrets.choice([n for n in range(36 * 36) if n not in tried])
+
+
+def reserve_chart_dir(root: str | Path, now: datetime | None = None,
+                      attempts: int = CHART_ID_ATTEMPTS) -> tuple[str, Path, datetime]:
+    """Draw a chart id and create its folder under ``root``, atomically. Returns
+    (chart_id, its folder, the instant the id is drawn from).
+
+    The first id is ``generate_chart_id`` (unchanged format). Only a name already taken
+    (``FileExistsError``) draws again; any other error (permissions, no space left)
+    propagates as it is. After ``attempts`` taken names: ``ChartIdUnavailable``, with
+    nothing created and nothing touched."""
+    stamp = now or datetime.now()
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    chart_id = generate_chart_id(stamp)
+    tried: set[int] = set()
+    taken: list[str] = []
+    for _ in range(attempts):
+        try:
+            (root / chart_id).mkdir()
+        except FileExistsError:
+            taken.append(chart_id)
+            tried.add(_B36.index(chart_id[-2]) * 36 + _B36.index(chart_id[-1]))
+            if len(tried) == 36 * 36:
+                break
+            chart_id = _format_chart_id(stamp, _draw_suffix(tried))
+            continue
+        if taken:
+            logger.info("Chart id %s already taken in %s: %s reserved instead",
+                        ", ".join(taken), root, chart_id)
+        return chart_id, root / chart_id, stamp
+    raise ChartIdUnavailable(
+        f"No free chart identifier in {root} for {stamp:%Y-%m-%d %H:%M}: the {len(taken)} "
+        f"drawn were all taken by other charts ({', '.join(taken)}). Nothing was created; "
+        f"try again in a minute.")
 
 
 # ─── VISUAL order of patches (FREE chart only) ──────────────────────────────
@@ -355,16 +411,31 @@ def orchestrate_free_chart(
         raise ValueError(f"Generation refused — {feas.reason}")
 
     # 4. library folder + chart_id + ID text (before render → footer)
-    chart_id = generate_chart_id(now)
-    created = (now or datetime.now()).isoformat(timespec="seconds")
     # per-serial WRITE: home = explicit charts_root OR charts/<serial> derived
     # from the serial carried by `paper` (set by the caller via store.get_serial(client)).
     if charts_root is not None:
         root = Path(charts_root)
     else:
         root = cache.charts_dir((paper or {}).get("serial") or "")
-    chart_dir = root / chart_id
-    chart_dir.mkdir(parents=True, exist_ok=True)
+    # The folder is reserved for this chart alone (never another chart's, see
+    # reserve_chart_dir); if anything fails below, this folder and only it is removed.
+    chart_id, chart_dir, stamp = reserve_chart_dir(root, now)
+    created = stamp.isoformat(timespec="seconds")
+    try:
+        return _fill_free_chart(
+            chart_id, chart_dir, created, ti1_path=ti1_path, media_key=media_key,
+            columns=columns, ref_icc=ref_icc, gloss_enhancer=gloss_enhancer,
+            tag_source=tag_source, source=source, paper=paper, dpi=dpi,
+            patches=patches, media=media, layout=layout, feas=feas)
+    except BaseException:
+        shutil.rmtree(chart_dir, ignore_errors=True)
+        raise
+
+
+def _fill_free_chart(chart_id, chart_dir, created, *, ti1_path, media_key, columns, ref_icc,
+                     gloss_enhancer, tag_source, source, paper, dpi, patches, media, layout,
+                     feas) -> FreeChartResult:
+    """Steps 4 to 8 of orchestrate_free_chart, in the folder reserved for ``chart_id``."""
     printed_text = _printed_id_text(chart_id, created, paper, len(patches),
                                     layout.cols, media_key)
 

@@ -76,17 +76,21 @@
           developed since 0.1.17-rc.3.
         </p>
         <ul>
-          <li>A second print path for the DesignJet Z9, PCL3GUI (experimental):
-          a TIFF is sent as an 8-bit raster at its own resolution, on the manual
-          feed or the first roll, with a choice of 16 to 8-bit reduction.</li>
+          <li>A second print path, PCL3GUI (experimental), chosen in Settings,
+          Printing: a TIFF is sent as an 8-bit raster at its own resolution, from
+          the Print tab and for charts measured with an external instrument. PDF
+          stays the default.</li>
           <li>Z9 Pro on a roll: the PDF page is laid out again as before
-          0.1.17-rc.1; with the wider page, a print on a 24-inch roll had lost
-          one side of the image. Checked without a printer, not yet printed on a
-          Z9 Pro.</li>
-          <li>PCL3GUI on the Z9 Pro: an opt-in in Settings, off by default,
-          first roll and Gloss Enhancer off only, never printed on a Z9 Pro.</li>
+          0.1.17-rc.1; with the wider page, a print on a 24-inch roll had lost one
+          side of the image. The same layout had already cut about 14 mm off one
+          side on a 50-inch roll: placement on the Z9 Pro is not resolved, and
+          this is not yet printed on a Z9 Pro.</li>
+          <li>PCL3GUI on the Z9 Pro: an experimental alternative, opt-in in
+          Settings, first roll and Gloss Enhancer off only, never printed on a Z9
+          Pro.</li>
           <li>PDF path: memory and disk estimated before a print, LZW and JPEG
-          TIFFs read, damaged pixels refused, effective cancellation, several
+          TIFFs read, a damaged LZW TIFF refused instead of printing black rows
+          (a damaged JPEG TIFF is still read), effective cancellation, several
           copies sent as job copies of one page.</li>
           <li>The Gloss Enhancer is never dropped silently: a print the paper is
           not confirmed to take it on is refused.</li>

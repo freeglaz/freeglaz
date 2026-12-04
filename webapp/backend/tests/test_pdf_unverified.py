@@ -95,15 +95,32 @@ def test_a_print_beyond_200_inches_goes_on_with_its_notice(tif, tmp_path):
         assert float(p.pages[0].obj.MediaBox[3]) == pytest.approx(6010.0 / 25.4 * 72)
 
 
-def test_the_real_stream_length_is_checked_once_compressed(tif, tmp_path, monkeypatch):
-    """The threshold lowered for the test: the measured length, not the raw volume."""
-    monkeypatch.setattr(pdf_resources, "PDF_ADVISED_MAX_INT", 10_000)
-    sink = _Sink()
-    res = _ops(sink).send(_job(tif), work_dir=tmp_path / "spool")
-    sink.thread.join(5)
-    notes = [w for w in res.warnings if "image stream is" in w]
+def test_the_real_stream_length_is_checked_once_compressed(tmp_path, monkeypatch):
+    """A flat image: its stream is far shorter than its pixels. With the threshold lowered
+    between the two, only the measured length decides, and it is the PDF's own."""
+    flat = write_tiff(tmp_path / "flat.tif", np.full((150, 120, 3), 30000, np.uint16), ppi=300)
+    raw = 150 * 120 * 6
+    seen = []
+    real = pdf_resources.stream_finding
+    monkeypatch.setattr(pdf_resources, "stream_finding",
+                        lambda *a, **k: seen.append((a, k)) or real(*a, **k))
+
+    def send(spool):
+        sink = _Sink()
+        res = _ops(sink).send(_job(flat), work_dir=tmp_path / spool)
+        sink.thread.join(5)
+        with pikepdf.open(res.pdf_path) as pdf:
+            img = next(iter(pdf.pages[0].obj.Resources.XObject.values()))
+            length = len(img.read_raw_bytes())
+        return res, length, [w for w in res.warnings if "image stream is" in w]
+
+    monkeypatch.setattr(pdf_resources, "PDF_ADVISED_MAX_INT", raw // 2)     # pixels beyond it
+    res, length, notes = send("a")
+    assert res.sent and length < raw // 100 and notes == []                # the stream is not
+    assert seen[-1] == ((length, raw), {"measured": True})
+    monkeypatch.setattr(pdf_resources, "PDF_ADVISED_MAX_INT", length - 1)
+    res, _, notes = send("b")
     assert res.sent and len(notes) == 1
-    assert "0.11 GB" not in notes[0]                               # 108 kB of pixels, not GB
 
 
 def test_the_preview_says_both_in_the_technical_details(tif, monkeypatch):

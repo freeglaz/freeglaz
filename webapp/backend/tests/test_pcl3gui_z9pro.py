@@ -76,9 +76,17 @@ _SAME_KEYS = ("can_print", "blocking_issues", "warnings", "messages", "geometry"
 def test_the_opt_in_changes_nothing_elsewhere(monkeypatch, tmp_path, model, roll, params):
     run = (lambda p: _roll_preview(monkeypatch, tmp_path, p, model=model)) if roll else \
           (lambda p: _preview(monkeypatch, tmp_path, p, model=model))
-    off, on = run(params), run({**params, "pcl3gui_z9pro": True})
+    off, on = _steady(run(params)), _steady(run({**params, "pcl3gui_z9pro": True}))
     for key in _SAME_KEYS:
         assert on.get(key) == off.get(key), key
+
+
+def _steady(data):
+    """The preview without the free disk space, measured anew at each call (CI writes meanwhile)."""
+    cost = (data.get("pcl3gui") or {}).get("cost")
+    if cost:
+        cost.pop("disk_free_bytes", None)
+    return data
 
 
 def _worker(monkeypatch, tmp_path, params, model=PRO):

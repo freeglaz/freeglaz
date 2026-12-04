@@ -270,7 +270,7 @@ def _check_z9pro_roll(loaded: LoadedPaper, params: PrintParams) -> None:
             "Z9 Pro on a roll: the virtual document mode is not available (economical roll only)")
     if params.offset_x_mm != 0.0:
         raise UnsupportedPlacement(
-            "Z9 Pro on a roll: the image is centred on the roll, the horizontal position cannot be moved")
+            "Z9 Pro on a roll: the printer sets the horizontal position, it cannot be moved")
 
 
 def detect_geometry_issues(

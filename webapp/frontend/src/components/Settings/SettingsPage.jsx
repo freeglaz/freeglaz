@@ -8,7 +8,6 @@ import ArgyllSettings from './ArgyllSettings.jsx';
 import PrintersModal from './PrintersModal.jsx';
 import AboutSettings from './AboutSettings.jsx';
 import ConvertTabSetting from './ConvertTabSetting.jsx';
-import Pcl3guiZ9ProSetting from './Pcl3guiZ9ProSetting.jsx';
 import PrintEngineSetting from './PrintEngineSetting.jsx';
 
 /**
@@ -16,7 +15,6 @@ import PrintEngineSetting from './PrintEngineSetting.jsx';
  * source of truth) so the Convert-tab toggle updates the nav live.
  */
 export default function SettingsPage({ showConvertTab = false, onShowConvertTabChange,
-                                       pcl3guiZ9Pro = false, onPcl3guiZ9ProChange,
                                        printEngine = 'PDF', onPrintEngineChange }) {
   const { t } = useTranslation();
   const [printersOpen, setPrintersOpen] = useState(false);
@@ -49,9 +47,6 @@ export default function SettingsPage({ showConvertTab = false, onShowConvertTabC
           <ConvertTabSetting
             value={showConvertTab}
             onChange={onShowConvertTabChange}/>
-          <Pcl3guiZ9ProSetting
-            value={pcl3guiZ9Pro}
-            onChange={onPcl3guiZ9ProChange}/>
         </div>
         <div className="bg-surface border border-border-soft rounded-xl p-5 max-w-2xl">
           <h2 className="text-xs2 font-semibold uppercase tracking-wider

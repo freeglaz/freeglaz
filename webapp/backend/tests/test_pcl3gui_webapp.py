@@ -126,7 +126,8 @@ def test_preview_pdf_default_unchanged(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("params,model,ppi,needle", [
-    ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ Pro 64in", 600, "Z9 (base model) only"),
+    ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ Pro 64in", 600, "roll only"),   # first roll only
+    ({"pdl": "PCL3GUI"}, "HP DesignJet T1700 44in", 600, "the Z9 (base model) and the Z9 Pro only"),
 ])
 def test_preview_pcl3gui_blocks(monkeypatch, tmp_path, params, model, ppi, needle):
     data = _preview(monkeypatch, tmp_path, params, model=model, ppi=ppi)
@@ -293,14 +294,14 @@ def test_worker_pdf_path_job_folder_and_control(monkeypatch, tmp_path):
     assert not Path(seen["kw"]["work_dir"]).exists()          # removed after the job
 
 
-def test_worker_pcl3gui_refused_on_z9pro(monkeypatch, tmp_path):
+def test_worker_pcl3gui_refused_on_the_z9pro_manual_feed(monkeypatch, tmp_path):
     def send(*a, **k):
         raise AssertionError("must not be called")
 
     _fid, events, coro = _run_worker(monkeypatch, tmp_path, send, model="HP DesignJet Z9+ Pro 64in")
     asyncio.run(coro)
     assert events[-1].stage.value == "error"
-    assert "Z9 (base model) only" in events[-1].message
+    assert "roll only" in events[-1].message
 
 
 def test_worker_task_cancel_cancels_the_control(monkeypatch, tmp_path):

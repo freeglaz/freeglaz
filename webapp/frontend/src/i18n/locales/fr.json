@@ -938,9 +938,6 @@
     "convert_tab_label": "Afficher l'onglet Convertir",
     "convert_tab_hint": "Votre choix est conservé dans ce navigateur.",
     "convert_tab_status": "Expérimental — recherche uniquement. Non validé pour la production.",
-    "pcl3gui_z9pro_label": "Voie PCL3GUI sur la Z9 Pro",
-    "pcl3gui_z9pro_hint": "Permet la voie PCL3GUI (onglet Imprimer, réglages avancés) sur une Z9 Pro, sur rouleau et Gloss Enhancer désactivé seulement. Sans effet sur les autres imprimantes. Votre choix est conservé dans ce navigateur.",
-    "pcl3gui_z9pro_status": "Expérimental — jamais imprimé sur une Z9 Pro. Un essai, un tirage à la fois.",
     "about": {
       "section_title": "À propos",
       "version_label": "Version de freeglaz"
@@ -1028,7 +1025,7 @@
     },
     "printing_section_title": "Impression",
     "print_engine_hint": "Utilisée par l'onglet Imprimer et par les chartes du profilage avec un instrument externe. Une charte lue par le spectrophotomètre intégré s'imprime en PDF ; la calibration et le profilage propres à l'imprimante, et les relances depuis la file, gardent leur propre voie. freeglaz le dit là où cela s'applique. Votre choix est conservé dans ce navigateur.",
-    "print_engine_pcl3gui_status": "Expérimental : raster 8 bits à la résolution du TIFF, fichiers TIFF seulement. Sur une Z9 Pro, il faut aussi l'activation dans Expérimental."
+    "print_engine_pcl3gui_status": "Expérimental : raster 8 bits à la résolution du TIFF, fichiers TIFF seulement. Sur une Z9 Pro : premier rouleau seulement, jamais imprimé à ce jour."
   },
   "inspector": {
     "title": "Inspecter le profil ICC",
@@ -1317,9 +1314,8 @@
     "gloss_unverified": "Impossible de vérifier la disponibilité du Gloss Enhancer pour ce papier : l'imprimante n'a pas répondu. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Relancez l'impression quand l'imprimante répond de nouveau.",
     "gloss_unsupported": "L'imprimante indique que ce papier ne supporte pas le Gloss Enhancer prévu pour cette charte. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Pour ce papier, créez une charte sans Gloss Enhancer.",
     "chart_engine_pdf_only": "Une charte lue par le spectrophotomètre intégré s'imprime en PDF seulement. Choisissez PDF dans Réglages → Impression pour l'imprimer.",
-    "pcl3gui_model_unsupported": "La voie PCL3GUI est disponible sur la Z9 (modèle de base), et sur une Z9 Pro avec son activation dans Réglages → Expérimental. Non imprimé.",
-    "pcl3gui_z9pro_roll_only": "PCL3GUI sur la Z9 Pro (expérimental) : rouleau seulement. Non imprimé.",
-    "pcl3gui_z9pro_gloss_off": "PCL3GUI sur la Z9 Pro (expérimental) : Gloss Enhancer désactivé seulement. Non imprimé."
+    "pcl3gui_model_unsupported": "La voie PCL3GUI est disponible sur la Z9 (modèle de base) et la Z9 Pro seulement. Non imprimé.",
+    "pcl3gui_z9pro_roll_only": "PCL3GUI sur la Z9 Pro (expérimental) : rouleau seulement. Non imprimé."
   },
   "modify_mechanical": {
     "title": "Propriétés mécaniques",
@@ -1742,7 +1738,9 @@
     "profile_done_local": "Profil construit (dans le dossier charte). Rangement par papier indisponible (imprimante non identifiée à la création).",
     "colprof_line": "Options colprof (génération du profil)",
     "colprof_help": "aide colprof",
-    "engine_imposed_pdf": "Voie d'impression : PDF, imposée pour une charte lue par le spectrophotomètre intégré (votre réglage : {{chosen}})."
+    "engine_imposed_pdf": "Voie d'impression : PDF, imposée pour une charte lue par le spectrophotomètre intégré (votre réglage : {{chosen}}).",
+    "z9pro_pdf_crop_risk": "Sur rouleau de Z9 Pro, la voie PDF peut couper un côté de la charte, comme vu sur un rouleau de 50 pouces (non résolu).",
+    "z9pro_pcl3gui_not_printed": "PCL3GUI n'a jamais été imprimé sur une Z9 Pro : l'imprimante peut refuser le travail ou l'imprimer mal."
   },
   "measure_qc": {
     "open": "Voir le détail",
@@ -2898,9 +2896,9 @@
     "z9pro_roll_no_width_override": "Z9 Pro sur rouleau : la page suit la largeur mesurée du rouleau.",
     "z9pro_roll_no_virtual_document": "Z9 Pro sur rouleau : le mode document virtuel n'est pas disponible.",
     "z9pro_roll_position_fixed": "Z9 Pro sur rouleau : l'imprimante décide de la position horizontale, elle ne peut pas être déplacée.",
-    "pcl3gui_model_unsupported": "La voie PCL3GUI est disponible sur la Z9 (modèle de base) seulement. Choisissez la voie PDF.",
-    "pcl3gui_z9pro_roll_only": "PCL3GUI sur la Z9 Pro (expérimental) : rouleau seulement. Choisissez la voie PDF.",
-    "pcl3gui_z9pro_gloss_off": "PCL3GUI sur la Z9 Pro (expérimental) : Gloss Enhancer désactivé seulement.",
+    "z9pro_pdf_crop_risk": "Voie PDF sur rouleau de Z9 Pro : un côté de l'image peut être coupé, comme vu sur un rouleau de 50 pouces (non résolu). PCL3GUI (Réglages → Impression) est l'alternative, jamais imprimée sur une Z9 Pro.",
+    "pcl3gui_model_unsupported": "La voie PCL3GUI est disponible sur la Z9 (modèle de base) et la Z9 Pro seulement. Choisissez PDF dans Réglages → Impression.",
+    "pcl3gui_z9pro_roll_only": "PCL3GUI sur la Z9 Pro (expérimental) : rouleau seulement. Choisissez PDF dans Réglages → Impression.",
     "pcl3gui_z9pro_experimental": "PCL3GUI sur la Z9 Pro est expérimental : jamais imprimé sur une Z9 Pro. L'imprimante peut refuser le travail ou l'imprimer mal, et elle décide de la position horizontale.",
     "pcl3gui_tiff_only": "La voie PCL3GUI imprime des fichiers TIFF seulement.",
     "pcl3gui_media_source": "La voie PCL3GUI imprime en alimentation manuelle ou sur rouleau, pas sur {{source}}.",

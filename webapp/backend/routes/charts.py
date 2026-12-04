@@ -1186,10 +1186,9 @@ class PrintChartBody(BaseModel):
     # check (resident or CLC changed since the first pass). Never overrides a blocking change.
     confirm_condition_warnings: bool = False
     # Print engine chosen in Settings and sent explicitly by the interface: never replaced
-    # here. PCL3GUI prints an external-instrument (printtarg) chart only; pcl3gui_z9pro is
-    # the Settings opt-in of that path on a Z9 Pro (roll, Gloss Enhancer OFF).
+    # here. PCL3GUI prints an external-instrument (printtarg) chart only. (An earlier
+    # ``pcl3gui_z9pro`` field is ignored, as every unknown field of this body.)
     pdl: Literal["PDF", "PCL3GUI"] = "PDF"
-    pcl3gui_z9pro: bool = False
 
 
 def _clc_state(z9, media_id: Optional[str]) -> Optional[dict]:
@@ -1348,7 +1347,7 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
     gloss = "FULLPAGE" if (cm.get("gloss_enhancer") == "FULLPAGE") else "OFF"
     params = PrintParams(gloss_enhancer=gloss, quality=body.quality, rendermode="COLOR",
                          offset_x_mm=body.offset_x_mm, offset_y_mm=body.offset_y_mm,
-                         pdl=body.pdl, pcl3gui_z9pro=body.pcl3gui_z9pro)
+                         pdl=body.pdl)
     family = printer_model.classify(dashboard.get("identification"))
     try:
         geometry = print_geometry.compute_geometry(loaded, params, info.width_mm, info.height_mm,
@@ -1361,7 +1360,7 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
 
     job = print_worker._build_lib_job(
         tiff, params, loaded, geometry, original_filename=f"freeglaz-chart-{chart_id}.tif")
-    # The engine's own refusals, the Print tab's (Z9 Pro opt-in included), before anything is
+    # The engine's own refusals, the Print tab's (printer model included), before anything is
     # read from the printer or built. The TIFF goes as it is: no conversion, no resampling.
     refused = print_worker.engine_issues(family, params, geometry.media_source, job)
     if refused:

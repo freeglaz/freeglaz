@@ -168,8 +168,9 @@ class PrintParams(BaseModel):
     drytime: Literal["NORMAL", "EXTENDED"] = "NORMAL"
     rendermode: Literal["COLOR", "GRAYSCALE"] = "COLOR"
     # Page description language. PDF/X-4 is the default and validated path; PCL3GUI is
-    # an experimental 8-bit raster path, Z9 base model, manual feed and roll (see
-    # lib/z9_client/pcl3gui.py). Never chosen automatically.
+    # an experimental 8-bit raster path: Z9 base model, manual feed and roll; Z9 Pro, first
+    # roll (see lib/z9_client/pcl3gui.py, print_worker.pcl3gui_model_issues). Never chosen
+    # automatically.
     pdl: Literal["PDF", "PCL3GUI"] = "PDF"
     # 16 -> 8-bit reduction of the PCL3GUI path (lib/z9_client/quantize.py). "round" keeps
     # the historical behaviour and is the default; ignored by the PDF path (16 bits sent).
@@ -177,15 +178,20 @@ class PrintParams(BaseModel):
     # PJL EXTRAPASSES of the PCL3GUI path, offered only where the paper declares it; ignored
     # by the PDF path.
     extra_passes: Literal["ON", "OFF"] = "OFF"
-    # EXPERIMENTAL, opt-in (Settings, off by default): lets the PCL3GUI path run on a
-    # printer identified as a Z9 Pro, on the roll and with the Gloss Enhancer OFF only
-    # (freeglaz note 200). Never printed on a Z9 Pro. Ignored on every other printer and
-    # by the PDF path.
-    pcl3gui_z9pro: bool = False
 
     media_source_override: Optional[Literal["AUTO", "MANUALFEED", "ROLL"]] = None
     sheet_width_mm_override: Optional[float] = None
     sheet_height_mm_override: Optional[float] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_removed_fields(cls, data):
+        # 0.1.17-rc.4 also sent ``pcl3gui_z9pro``, the Z9 Pro opt-in of the PCL3GUI path,
+        # removed since: the engine chosen in Settings is the only choice. Accepted and
+        # ignored, so that a page still running the earlier interface keeps printing.
+        if isinstance(data, dict) and "pcl3gui_z9pro" in data:
+            data = {k: v for k, v in data.items() if k != "pcl3gui_z9pro"}
+        return data
 
 
 class GeometryResult(BaseModel):

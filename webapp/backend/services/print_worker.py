@@ -152,25 +152,23 @@ def pcl3gui_model_issues(family: Optional[str], params: PrintParams,
     """``(code, text)`` refusals of the PCL3GUI path for this printer, the same in the
     preview and at print time.
 
-    The Z9 (base model) takes it. A printer identified as a Z9 Pro takes it only when the
-    experimental opt-in ``pcl3gui_z9pro`` is set, on the roll and with the Gloss Enhancer
-    OFF (freeglaz note 200); every other printer is refused. ``media_source`` is the
-    geometry's source, None when unknown (the print computes it, then checks again).
+    The Z9 (base model) takes it. A printer identified as a Z9 Pro takes it on the first
+    roll (freeglaz note 200): never printed on a Z9 Pro, which the preview says
+    (``pcl3gui_z9pro_experimental``). The Gloss Enhancer follows the policy of every path
+    (the paper's capability, its resident profile, never changed silently). Every other
+    printer is refused. ``media_source`` is the geometry's source, None when unknown (the
+    print computes it, then checks again).
     """
     from lib.z9_client import printer_model
     if family == printer_model.FAMILY_Z9:
         return []
-    if family != printer_model.FAMILY_Z9_PRO or not params.pcl3gui_z9pro:
+    if family != printer_model.FAMILY_Z9_PRO:
         return [("pcl3gui_model_unsupported",
-                 "PCL3GUI is validated on the Z9 (base model) only")]
-    out = []
+                 "PCL3GUI is available on the Z9 (base model) and the Z9 Pro only")]
     if media_source is not None and media_source != "ROLL":
-        out.append(("pcl3gui_z9pro_roll_only",
-                    "PCL3GUI on the Z9 Pro (experimental): roll only"))
-    if params.gloss_enhancer != "OFF":
-        out.append(("pcl3gui_z9pro_gloss_off",
-                    "PCL3GUI on the Z9 Pro (experimental): Gloss Enhancer OFF only"))
-    return out
+        return [("pcl3gui_z9pro_roll_only",
+                 "PCL3GUI on the Z9 Pro (experimental): roll only")]
+    return []
 
 
 def engine_issues(family: Optional[str], params: PrintParams, media_source: Optional[str],
@@ -178,8 +176,8 @@ def engine_issues(family: Optional[str], params: PrintParams, media_source: Opti
     """``(code, text)`` refusals of the print engine asked for ``job``, before anything is
     read from the printer or built: the same for every entry that prints (Print tab, charts).
 
-    PDF: none here. PCL3GUI: the printer model (``pcl3gui_model_issues``, Z9 Pro opt-in
-    included) and the job's parameters (``pcl3gui.static_issues``). The raster's own checks
+    PDF: none here. PCL3GUI: the printer model (``pcl3gui_model_issues``) and the job's
+    parameters (``pcl3gui.static_issues``). The raster's own checks
     run when its PRN is built (``pcl3gui.build_prn``). The engine asked is never replaced.
     """
     if job.pdl != "PCL3GUI":
@@ -554,8 +552,8 @@ async def run_real_job(
 
         if job.pdl == "PCL3GUI":
             # Experimental path: Z9 base model, manual feed and roll (notes 181-184, 196);
-            # Z9 Pro on the roll, GE OFF, only when opted in (note 200). Refused with the
-            # reasons spelled out, before anything is built.
+            # Z9 Pro on the first roll (note 200). Refused with the reasons spelled out,
+            # before anything is built.
             issues = [text for _, text in engine_issues(family, params,
                                                         geometry.media_source, job)]
             if issues:

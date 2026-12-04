@@ -938,9 +938,6 @@
     "convert_tab_label": "Show the Convert tab",
     "convert_tab_hint": "Your choice is stored in this browser.",
     "convert_tab_status": "Experimental — research only. Not validated for production.",
-    "pcl3gui_z9pro_label": "PCL3GUI path on the Z9 Pro",
-    "pcl3gui_z9pro_hint": "Lets the PCL3GUI path (Print tab, advanced settings) run on a Z9 Pro, on the roll and with the Gloss Enhancer OFF only. No effect on other printers. Your choice is stored in this browser.",
-    "pcl3gui_z9pro_status": "Experimental — never printed on a Z9 Pro. A test, one print at a time.",
     "about": {
       "section_title": "About",
       "version_label": "freeglaz version"
@@ -1028,7 +1025,7 @@
     },
     "printing_section_title": "Printing",
     "print_engine_hint": "Used by the Print tab and by the charts of profiling with an external instrument. A chart read by the built-in spectrophotometer prints through PDF; the printer's own calibration and profiling, and reprints from the queue, keep their own path. freeglaz says so where it applies. Your choice is stored in this browser.",
-    "print_engine_pcl3gui_status": "Experimental: an 8-bit raster at the TIFF's own resolution, TIFF files only. On a Z9 Pro it also needs the opt-in under Experimental."
+    "print_engine_pcl3gui_status": "Experimental: an 8-bit raster at the TIFF's own resolution, TIFF files only. On a Z9 Pro: first roll only, never printed there yet."
   },
   "inspector": {
     "title": "Inspect ICC profile",
@@ -1317,9 +1314,8 @@
     "gloss_unverified": "The Gloss Enhancer could not be verified for this paper: the printer did not answer. The chart was not printed, to keep the characterisation conditions recorded with it. Print it again once the printer answers.",
     "gloss_unsupported": "The printer reports that this paper does not support the Gloss Enhancer this chart was made for. The chart was not printed, to keep the characterisation conditions recorded with it. For this paper, create a chart without the Gloss Enhancer.",
     "chart_engine_pdf_only": "A chart read by the built-in spectrophotometer prints through PDF only. Choose PDF in Settings → Printing to print it.",
-    "pcl3gui_model_unsupported": "The PCL3GUI path is available on the Z9 (base model), and on a Z9 Pro with its opt-in under Settings → Experimental. Not printed.",
-    "pcl3gui_z9pro_roll_only": "PCL3GUI on the Z9 Pro (experimental): roll only. Not printed.",
-    "pcl3gui_z9pro_gloss_off": "PCL3GUI on the Z9 Pro (experimental): Gloss Enhancer OFF only. Not printed."
+    "pcl3gui_model_unsupported": "The PCL3GUI path is available on the Z9 (base model) and the Z9 Pro only. Not printed.",
+    "pcl3gui_z9pro_roll_only": "PCL3GUI on the Z9 Pro (experimental): roll only. Not printed."
   },
   "modify_mechanical": {
     "title": "Mechanical Properties",
@@ -1742,7 +1738,9 @@
     "profile_done_local": "Profile built (in the chart folder). Filing by paper unavailable (printer not identified at creation).",
     "colprof_line": "colprof options (profile generation)",
     "colprof_help": "colprof help",
-    "engine_imposed_pdf": "Print path: PDF, imposed for a chart read by the built-in spectrophotometer (your setting: {{chosen}})."
+    "engine_imposed_pdf": "Print path: PDF, imposed for a chart read by the built-in spectrophotometer (your setting: {{chosen}}).",
+    "z9pro_pdf_crop_risk": "On a Z9 Pro roll, the PDF path may cut off one side of the chart, as seen on a 50-inch roll (not resolved).",
+    "z9pro_pcl3gui_not_printed": "PCL3GUI has never been printed on a Z9 Pro: the printer may refuse the job or print it wrongly."
   },
   "measure_qc": {
     "open": "See details",
@@ -2898,9 +2896,9 @@
     "z9pro_roll_no_width_override": "Z9 Pro on a roll: the page is the measured roll width.",
     "z9pro_roll_no_virtual_document": "Z9 Pro on a roll: the virtual document mode is not available.",
     "z9pro_roll_position_fixed": "Z9 Pro on a roll: the printer sets the horizontal position, it cannot be moved.",
-    "pcl3gui_model_unsupported": "The PCL3GUI path is available on the Z9 (base model) only. Choose the PDF path.",
-    "pcl3gui_z9pro_roll_only": "PCL3GUI on the Z9 Pro (experimental): roll only. Choose the PDF path.",
-    "pcl3gui_z9pro_gloss_off": "PCL3GUI on the Z9 Pro (experimental): Gloss Enhancer OFF only.",
+    "z9pro_pdf_crop_risk": "PDF path on a Z9 Pro roll: one side of the image may be cut off, as seen on a 50-inch roll (not resolved). PCL3GUI (Settings → Printing) is the alternative, never printed on a Z9 Pro.",
+    "pcl3gui_model_unsupported": "The PCL3GUI path is available on the Z9 (base model) and the Z9 Pro only. Choose PDF in Settings → Printing.",
+    "pcl3gui_z9pro_roll_only": "PCL3GUI on the Z9 Pro (experimental): roll only. Choose PDF in Settings → Printing.",
     "pcl3gui_z9pro_experimental": "PCL3GUI on the Z9 Pro is experimental: never printed on a Z9 Pro. The printer may refuse the job or print it wrongly, and it sets the horizontal position.",
     "pcl3gui_tiff_only": "The PCL3GUI path prints TIFF files only.",
     "pcl3gui_media_source": "The PCL3GUI path prints on the manual feed or the roll, not on {{source}}.",

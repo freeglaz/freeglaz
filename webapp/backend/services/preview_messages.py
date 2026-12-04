@@ -86,10 +86,10 @@ CODES: dict[str, str] = {
     "z9pro_roll_no_width_override": "incompatible",
     "z9pro_roll_no_virtual_document": "incompatible",
     "z9pro_roll_position_fixed": "incompatible",
+    "z9pro_pdf_crop_risk": "risk",
     # PCL3GUI path: what it cannot do
     "pcl3gui_model_unsupported": "incompatible",
     "pcl3gui_z9pro_roll_only": "incompatible",
-    "pcl3gui_z9pro_gloss_off": "incompatible",
     "pcl3gui_z9pro_experimental": "risk",
     "pcl3gui_tiff_only": "incompatible",
     "pcl3gui_media_source": "incompatible",

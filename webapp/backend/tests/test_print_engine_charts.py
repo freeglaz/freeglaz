@@ -5,9 +5,10 @@
 
 The interface sends the engine explicitly (PrintChartBody.pdl). PDF stays the default and
 behaves as before. PCL3GUI prints an external-instrument chart's TIFF as it is (the engine's
-reduction to 8 bits, nothing else), after the Print tab's own refusals (model, Z9 Pro opt-in);
-a chart read by the built-in spectrophotometer is refused, never switched to PDF. The engine and
-the reduction are recorded with the print; a later strategy pass must use the first one's
+reduction to 8 bits, nothing else), after the Print tab's own refusals (printer model, first
+roll on a Z9 Pro); a chart read by the built-in spectrophotometer is refused, never switched to
+PDF. On a Z9 Pro the chart keeps its Gloss Enhancer, under the policy of every path. The engine
+and the reduction are recorded with the print; a later strategy pass must use the first one's
 engine. Nothing reaches a printer.
 """
 from __future__ import annotations
@@ -25,16 +26,19 @@ from lib.z9_client.printing import pjl_geometry
 from webapp.backend.main import app
 from webapp.backend.routes import charts as charts_routes
 from webapp.backend.tests.test_charts_routes import _fake_z9
+from webapp.backend.tests.test_pcl3gui_roll import pjl
 from webapp.backend.tests.test_printtarg_routes import CID, _install_chart, client  # noqa: F401
 
 Z9 = "HP DesignJet Z9+ 24in"
 PRO = "HP DesignJet Z9 Pro 64in PS"
 
 
-def _printer(model=Z9, source="ROLL"):
+def _printer(model=Z9, source="ROLL", ge_capable=None):
     z9 = _fake_z9(model=model, source=source)
     z9.device.status.return_value["identification"] = {"SerialNumber": "CNXXXXXXXX",
                                                        "ModelName": model}
+    if ge_capable is not None:
+        z9.paper.capabilities.return_value = {"supports_gloss_enhancer": ge_capable}
     return z9
 
 
@@ -74,8 +78,9 @@ def sent(monkeypatch, tmp_path):
     return jobs
 
 
-def _print(client, body, model=Z9, source="ROLL"):  # noqa: F811
-    app.dependency_overrides[charts_routes.get_chart_z9] = lambda: _printer(model, source)
+def _print(client, body, model=Z9, source="ROLL", printer=None):  # noqa: F811
+    printer = printer or _printer(model, source)
+    app.dependency_overrides[charts_routes.get_chart_z9] = lambda: printer
     return client.post(f"/api/charts/{CID}/print", json={"quality": "HIGH", **body})
 
 
@@ -137,26 +142,39 @@ def test_a_chart_read_by_the_built_in_spectrophotometer_refuses_pcl3gui(client, 
     assert sent == [] and "printed_at" not in _desc(d)           # refused, never switched to PDF
 
 
-@pytest.mark.parametrize("body,ge,code", [
-    ({"pdl": "PCL3GUI"}, "OFF", "pcl3gui_model_unsupported"),
-    ({"pdl": "PCL3GUI", "pcl3gui_z9pro": True}, "FULLPAGE", "pcl3gui_z9pro_gloss_off"),
-])
-def test_the_z9pro_refusals_of_the_print_tab_apply(client, sent, body, ge, code):  # noqa: F811
-    d = _install_chart()
+def _chart_ge(d, ge):
     desc = _desc(d)
     desc["color_management"]["gloss_enhancer"] = ge
     (d / "chart.json").write_text(json.dumps(desc))
-    r = _print(client, body, model=PRO)
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"]["code"] == code and r.json()["detail"]["engine"] == "PCL3GUI"
-    assert sent == [] and "printed_at" not in _desc(d)
 
 
-def test_the_z9pro_opted_in_prints_the_chart_through_pcl3gui(client, sent):  # noqa: F811
-    _install_chart()
-    r = _print(client, {"pdl": "PCL3GUI", "pcl3gui_z9pro": True}, model=PRO)
+@pytest.mark.parametrize("ge", ["OFF", "FULLPAGE"])
+def test_the_z9pro_prints_the_chart_through_pcl3gui_with_its_gloss_enhancer(client, sent,  # noqa: F811
+                                                                            ge):
+    d = _install_chart()
+    _chart_ge(d, ge)
+    printer = _printer(PRO, ge_capable=True)
+    r = _print(client, {"pdl": "PCL3GUI"}, printer=printer)
     assert r.status_code == 200, r.text
-    assert (sent[0].pdl, sent[0].gloss, sent[0].page_layout) == ("PCL3GUI", "OFF", "paperwidth")
+    job = sent[0]
+    assert (job.pdl, job.gloss, job.page_layout) == ("PCL3GUI", ge, "paperwidth")
+    assert pjl(job._built.prn_path.read_bytes())["GLOSSENHANCER"] == ge
+    assert printer.soap.get_profile.call_args.kwargs["gloss_enhancer"] == ge   # its resident
+    pp = _desc(d)["print_params"]
+    assert (pp["pdl"], pp["gloss_enhancer"]) == ("PCL3GUI", ge)
+
+
+@pytest.mark.parametrize("capable,code", [(False, "gloss_unsupported"),
+                                          (None, "gloss_unverified")])
+def test_the_z9pro_refuses_a_gloss_enhancer_the_paper_does_not_take(client, sent,  # noqa: F811
+                                                                    capable, code):
+    d = _install_chart()
+    _chart_ge(d, "FULLPAGE")
+    printer = _printer(PRO, ge_capable=capable)
+    r = _print(client, {"pdl": "PCL3GUI"}, printer=printer)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == code, r.text
+    assert sent == [] and "printed_at" not in _desc(d)          # never printed without it
+    assert not printer.soap.get_profile.called
 
 
 def test_another_designjet_is_refused_and_nothing_falls_back_to_pdf(client, sent):  # noqa: F811

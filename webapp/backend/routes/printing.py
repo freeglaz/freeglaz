@@ -134,6 +134,15 @@ def print_preview(
             messages.append(pm.msg(e.code, str(e), **e.params))
         else:
             messages += print_geometry.geometry_messages(geometry)
+            # A known, unresolved risk of the PDF path on a Z9 Pro roll (freeglaz note 200):
+            # the page laid out as on every other printer lost about 14 mm on one side on a
+            # 50-inch roll. Said, never refused; PCL3GUI says its own (never printed there).
+            if (family == printer_model.FAMILY_Z9_PRO and geometry.media_source == "ROLL"
+                    and params.pdl != "PCL3GUI"):
+                messages.append(pm.msg(
+                    "z9pro_pdf_crop_risk",
+                    "PDF path on a Z9 Pro roll: one side of the image may be cut off (seen "
+                    "on a 50-inch roll, not resolved)"))
     copies_info = print_geometry.copies_paper_estimate(geometry, params.copies)
     pcl3gui_info = None
     if params.pdl == "PCL3GUI":

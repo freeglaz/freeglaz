@@ -39,7 +39,6 @@ import StrategyRunPanel from './StrategyRunPanel.jsx';
 import StrategyBadge from './StrategyBadge.jsx';
 import OnePassCompose from './OnePassCompose.jsx';
 import { getStoredPrintEngine } from '../../hooks/usePrintEngine.js';
-import { getStoredPcl3guiZ9Pro } from '../../hooks/usePcl3guiZ9Pro.js';
 import { usePrinttargEstimate } from '../../hooks/usePrinttargEstimate.js';
 import {
   STRATEGY_TWO_PASS, activeRuns, currentPatches, formFromParams, offersQuasiRandomFallback,
@@ -120,11 +119,15 @@ export function chartEngine(chart, chosen = getStoredPrintEngine()) {
   return { engine: external ? chosen : 'PDF', chosen, imposed: !external && chosen !== 'PDF' };
 }
 
-function chartEngineText(t, chart) {
+function chartEngineText(t, chart, family = null) {
   const { engine, chosen, imposed } = chartEngine(chart);
   const label = (e) => t(e === 'PCL3GUI' ? 'print.advanced_pdl_pcl3gui' : 'print.advanced_pdl_pdf');
-  return imposed ? t('chart_create.engine_imposed_pdf', { chosen: label(chosen) })
-                 : t('print.engine_used', { engine: label(engine) });
+  const text = imposed ? t('chart_create.engine_imposed_pdf', { chosen: label(chosen) })
+                       : t('print.engine_used', { engine: label(engine) });
+  // Z9 Pro: what is known of each path there (freeglaz note 200), said before any paper is used.
+  if (family !== 'z9pro') return text;
+  if (engine === 'PCL3GUI') return text + ' ' + t('chart_create.z9pro_pcl3gui_not_printed');
+  return chart?.media_source === 'sheet' ? text : text + ' ' + t('chart_create.z9pro_pdf_crop_risk');
 }
 
 export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: modeProp = 'print', onDone, profile, initialChart = null,
@@ -708,7 +711,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
       // spectrophotometer is printed through PDF, as its confirmation said (chartEngine).
       const info = await api.printChart(result.chart_id, {
         quality: 'HIGH', confirm_condition_warnings: confirmWarnings,
-        pdl: chartEngine(result).engine, pcl3gui_z9pro: getStoredPcl3guiZ9Pro() });
+        pdl: chartEngine(result).engine });
       setSelected(result); setPrintInfo(info); setPhase('printed');
     } catch (e) {
       // later pass of a two-pass profiling: conditions checked BEFORE any paper is used
@@ -1337,7 +1340,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
               : t('measurement.print_confirm', { paper: paperName, instrument: instrumentLabel(t, result?.instrument),
                                                 ge: _geLabel(geStr), mm: Math.round(result?.roll_length_mm ?? result?.tiff_h_mm ?? 0) }))
             : t('chart_create.print_confirm', { paper: paperName, format: (result?.media_key || mediaKey).toUpperCase(), ge: _geLabel(geStr) }))
-            + '\n\n' + chartEngineText(t, result)}
+            + '\n\n' + chartEngineText(t, result, printerFamily)}
           confirmLabel={t('chart_create.print_confirm_btn')}
           cancelLabel={t('common.cancel')}
           confirmKind="primary"

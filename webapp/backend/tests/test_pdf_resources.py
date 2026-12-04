@@ -228,11 +228,53 @@ def test_the_disk_is_checked_once_compressed_and_before_writing(noise, tmp_path,
     assert e.value.code == "disk_insufficient"
     assert e.value.params["need_bytes"] > e.value.params["free_bytes"] == state["free"]
     assert sink.connections == 0 and list((tmp_path / "spool").iterdir()) == []
-    # the PRN alone is checked before it is written
+    # the PRN alone is checked before it is written, the PDF being already there
     state["free"] = 1000
-    with pytest.raises(Z9ResourceError, match="the PRN"):
+    with pytest.raises(Z9ResourceError, match="the PRN") as e:
         ops.build_prn(_job(noise), tmp_path / "alone.pdf", tmp_path / "o.prn")
+    assert "The PDF was written, not the PRN" in str(e.value)
     assert not (tmp_path / "o.prn").exists()
+
+
+def test_a_previous_print_s_files_count_as_freed(noise, tmp_path, monkeypatch):
+    """The CLI writes the PDF and the PRN beside the TIFF: printing it again replaces them.
+    The new PDF is written beside the old one (pikepdf renames it at the end); the PRN replaces
+    the old one in place."""
+    import hashlib
+    spool = tmp_path / "spool"
+    sink = _Sink()
+    first = _ops(sink).send(_job(noise), work_dir=spool)
+    sink.thread.join(5)
+    pdf, prn = first.pdf_path, first.prn_path
+    pdf_bytes = pdf.stat().st_size
+    state = {}
+    monkeypatch.setattr(host_resources, "free_space", lambda p: state["free"])
+    # room for the new PDF beside the old one, not for both new files: the old ones go first
+    state["free"] = pdf_bytes + 300_000
+    sink = _Sink()
+    again = _ops(sink).send(_job(noise), work_dir=spool)
+    sink.thread.join(5)
+    assert again.sent and again.pdf_path == pdf
+    # not even room for the new PDF beside the old one: refused, the old files untouched
+    digest = lambda: [hashlib.sha256(f.read_bytes()).digest() for f in (pdf, prn)]  # noqa: E731
+    kept = digest()
+    state["free"] = pdf_bytes // 2
+    sink = _Sink()
+    with pytest.raises(Z9ResourceError, match="the PDF"):
+        _ops(sink).send(_job(noise), work_dir=spool)
+    sink.srv.close()
+    assert sink.connections == 0 and digest() == kept
+
+
+def test_a_file_system_without_figures_is_unknown_space(monkeypatch, tmp_path):
+    """Some FUSE mounts report a size of 0 and 0 free: unknown, never "full"."""
+    import collections
+    import shutil
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(0, 0, 0))
+    assert host_resources.free_space(tmp_path) is None
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(100, 100, 0))
+    assert host_resources.free_space(tmp_path) == 0                  # a full disk is known
 
 
 def test_the_pdf_bytes_do_not_change(noise, tmp_path):

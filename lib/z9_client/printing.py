@@ -295,17 +295,30 @@ def pdf_page_mm(job: "PrintJob") -> tuple:
     return job.offset_x_mm + job.image_w_mm + right_margin_mm, job.sheet_h_mm
 
 
-def _require_space(folder: Path, need: int, what: str) -> None:
+def _file_bytes(path: Path) -> int:
+    """Size of an existing file, 0 when there is none."""
+    try:
+        return path.stat().st_size if path.is_file() else 0
+    except OSError:
+        return 0
+
+
+def _require_space(folder: Path, need: int, what: str, *, replaced: int = 0,
+                   written: str = "Nothing was written") -> None:
     """``Z9ResourceError`` (``disk_insufficient``) when ``folder``'s file system cannot hold
-    ``need`` more bytes: checked before writing, so nothing is written. An unknown free space
+    ``need`` more bytes: checked before writing. ``replaced``: bytes of existing files that the
+    writes free before they need the space (a previous print's files, the CLI writing beside
+    the TIFF). ``written``: what is on disk already when it is refused. An unknown free space
     lets the write go on (the system then reports a full disk itself)."""
     from . import host_resources
     free = host_resources.free_space(folder)
-    if free is not None and need > free:
+    if free is not None and need > free + replaced:
+        also = (f", {replaced / 1e9:.2f} GB more once the previous files are replaced"
+                if replaced else "")
         raise Z9ResourceError(
             "disk_insufficient",
             f"Not enough disk space to write {what}: {need / 1e9:.2f} GB needed, "
-            f"{free / 1e9:.2f} GB free in {folder}. Nothing was written, nothing sent.",
+            f"{free / 1e9:.2f} GB free in {folder}{also}. {written}, nothing sent.",
             need_bytes=need, free_bytes=free, folder=str(folder))
 
 
@@ -982,8 +995,11 @@ class PrintOps:
         footer = b"\r\n" + UEL + b"@PJL EOJ\r\n" + UEL
 
         from . import pdf_resources
+        # Opened "wb" below: a previous PRN is truncated before the new one is written.
         _require_space(output_prn.parent,
-                       pdf_path.stat().st_size + pdf_resources.PRN_HEADER_BYTES, "the PRN")
+                       pdf_path.stat().st_size + pdf_resources.PRN_HEADER_BYTES, "the PRN",
+                       replaced=_file_bytes(output_prn),
+                       written="The PDF was written, not the PRN")
 
         with open(pdf_path, "rb") as f:
             pdf_data = f.read()
@@ -1467,9 +1483,17 @@ class PrintOps:
         if report is not None:
             report.update(stream_bytes=len(compressed), raw_bytes=raw_bytes)
         pdf_need = len(compressed) + len(icc_data) + pdf_resources.PDF_OVERHEAD_BYTES
-        _require_space(Path(output_pdf).parent,
-                       pdf_need * 2 + pdf_resources.PRN_HEADER_BYTES if prn_follows else pdf_need,
-                       "the PDF and the PRN" if prn_follows else "the PDF")
+        # pikepdf writes over an existing PDF through a temporary file renamed at the end: the
+        # new PDF needs its whole size while the old one is still there. The PRN that send()
+        # writes next, beside it under the same name, is written in place: by then the old PDF
+        # and the old PRN are both gone.
+        folder = Path(output_pdf).parent
+        _require_space(folder, pdf_need, "the PDF")
+        if prn_follows:
+            _require_space(folder, 2 * pdf_need + pdf_resources.PRN_HEADER_BYTES,
+                           "the PDF and the PRN",
+                           replaced=_file_bytes(Path(output_pdf))
+                           + _file_bytes(Path(output_pdf).with_suffix(".prn")))
 
         pdf = pikepdf.Pdf.new()
 

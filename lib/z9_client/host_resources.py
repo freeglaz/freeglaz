@@ -57,11 +57,14 @@ def _existing(path) -> Path:
 
 
 def free_space(path) -> Optional[int]:
-    """Free bytes of the file system holding ``path`` (or its nearest existing parent)."""
+    """Free bytes of the file system holding ``path`` (or its nearest existing parent). None
+    when unknown: an error, or a file system that gives no figures at all (some FUSE mounts
+    report a size of 0 and 0 free)."""
     try:
-        return shutil.disk_usage(_existing(path)).free
+        usage = shutil.disk_usage(_existing(path))
     except OSError:
         return None
+    return None if usage.total == 0 else usage.free
 
 
 def ram_backed(path) -> Optional[bool]:

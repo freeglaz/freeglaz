@@ -1056,7 +1056,8 @@ class PrintOps:
 
         With ``job.pdl == "PCL3GUI"`` (experimental): validate -> raster PRN (streamed
         to disk) -> decoding check -> 9100, stages "validate", "raster", "raster_check",
-        "send", "sending", "done".
+        "send", "sending", "done". Both paths report the transmission the same way:
+        "send", then "sending" with ``done`` / ``total`` bytes of the PRN.
 
         ``control`` (a ``PrintControl``) makes the job cancellable until transmission,
         on both paths: a cancelled job raises ``Z9PrintCancelled`` at the next stage
@@ -1068,7 +1069,8 @@ class PrintOps:
         :param work_dir: directory for intermediate PDF/PRN. If None, uses
                          the directory of the source TIFF.
         :param on_progress: callback(stage, data) called before each step.
-                            stages: "validate", "pdf", "preflight", "prn", "send", "done"
+                            stages: "validate", "pdf", "preflight", "prn", "send",
+                            "sending" (bytes sent: ``done`` / ``total``), "done"
         :param skip_preflight: if True, skips the preflight (not recommended)
         :return: PrintResult with paths and metrics
         :raises Z9PrintError: any error in the chain
@@ -1143,15 +1145,38 @@ class PrintOps:
             prn_path.unlink(missing_ok=True)
             raise
 
-        # 4. Send
+        # 4. Send: bytes sent of the PRN, as on the PCL3GUI path (``_transmit``)
         progress("send", prn=prn_path, host=self._client.host)
-        rc = self.send_raw(prn_path)
+        rc = self._transmit(prn_path, result.prn_size_bytes, progress)
         result.nc_returncode = rc
         result.sent = (rc == 0)
 
         result.duration_seconds = time.time() - start
         progress("done", result=result)
         return result
+
+    def _transmit(self, prn_path: Path, total: int, progress) -> int:
+        """Send a built PRN, both print paths: ``sending`` progress in bytes sent of ``total``
+        (at most every ``pcl3gui.PROGRESS_INTERVAL_S``, and at the end), and an interrupted
+        transmission says how much left the machine. Never resent automatically."""
+        from . import pcl3gui
+        sent = {"n": 0}
+        tick = pcl3gui._Throttle(
+            lambda d, t: progress("sending", prn=prn_path, done=d, total=t), total)
+
+        def on_sent(n: int, _total: int) -> None:
+            sent["n"] = n
+            tick(n)
+
+        try:
+            return self.send_raw(prn_path, on_sent=on_sent)
+        except Z9SendError as e:
+            if sent["n"] == 0:
+                raise Z9SendError(f"{e}. No byte of the job was sent.") from e
+            raise Z9SendError(
+                f"Transmission interrupted after {sent['n']} of {total} bytes ({e}). The Z9 "
+                "may have received part of the job: check its front panel before printing "
+                "again. freeglaz never resends a job automatically.") from e
 
     def _send_pcl3gui(self, job: PrintJob, prn_path: Path, progress, result: PrintResult,
                       start: float, control: Optional[PrintControl]) -> PrintResult:
@@ -1213,23 +1238,7 @@ class PrintOps:
 
         # From here on the job leaves the machine: no cancellation, no automatic resend.
         progress("send", prn=prn_path, host=self._client.host)
-        sent = {"n": 0}
-        tick = pcl3gui._Throttle(
-            lambda d, t: progress("sending", prn=prn_path, done=d, total=t), build.size)
-
-        def on_sent(n: int, total: int) -> None:
-            sent["n"] = n
-            tick(n)
-
-        try:
-            rc = self.send_raw(prn_path, on_sent=on_sent)
-        except Z9SendError as e:
-            if sent["n"] == 0:
-                raise Z9SendError(f"{e}. No byte of the job was sent.") from e
-            raise Z9SendError(
-                f"Transmission interrupted after {sent['n']} of {build.size} bytes ({e}). The Z9 "
-                "may have received part of the job: check its front panel before printing "
-                "again. freeglaz never resends a job automatically.") from e
+        rc = self._transmit(prn_path, build.size, progress)
         result.nc_returncode = rc
         result.sent = (rc == 0)
         result.duration_seconds = time.time() - start

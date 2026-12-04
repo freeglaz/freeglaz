@@ -477,7 +477,8 @@ async def test_run_real_job_emits_mapped_stages(tmp_path, monkeypatch):
     assert (JobStage.DONE, 100) in stages_progress         # done
 
     # Every event names its step (note 198): the interface shows the step, and a
-    # percentage only for a measured one; the PDF path measures none of its steps.
+    # percentage only for a measured one. This stub measures nothing; the real PDF path
+    # measures its transmission ("sending", test_pdf_transmission.py), never its preparation.
     steps = [(e.data or {}).get("step") for e in final.events]
     assert steps == ["init", "validate", "pdf", "preflight", "prn", "send", "done"]
     assert not any("done" in (e.data or {}) or "total" in (e.data or {})

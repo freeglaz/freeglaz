@@ -4500,6 +4500,14 @@ def _print_progress(stage, data):
         "send": "Transmitting to port 9100",
         "done": "Job transmitted to the Z9",
     }
+    if stage == "sending":
+        # Bytes sent of the PRN (both print paths report them): one updated line on a
+        # terminal, nothing in a redirected output (one line every half second would flood it).
+        done, total = data.get("done") or 0, data.get("total") or 0
+        if total and sys.stdout.isatty():
+            print(f"\r   {done / 1e6:,.1f} / {total / 1e6:,.1f} MB sent ({100 * done / total:.0f} %)",
+                  end="\n" if done >= total else "", flush=True)
+        return
     label = labels.get(stage, stage)
     if stage == "done":
         result = data.get("result")

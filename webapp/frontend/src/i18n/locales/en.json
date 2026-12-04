@@ -351,7 +351,7 @@
     "pdf_d_volume_value": "{{file}} file; {{decoded}} decoded ({{bits}}-bit, {{channels}} channels); {{pixels}} in the PDF (RGB, 16-bit)",
     "pdf_d_extra_channels": "The extra channel is not printed (alpha).",
     "pdf_d_memory": "Memory",
-    "pdf_d_memory_value": "about {{need}} at the peak, at least {{min}}: an estimate, not a guarantee",
+    "pdf_d_memory_value": "about {{need}} at the peak, at least {{min}}, at most {{max}} for incompressible pixels: an estimate, not a guarantee",
     "pdf_d_memory_available": "{{available}} available now",
     "pdf_d_pdf": "PDF file",
     "pdf_d_pdf_value": "about {{size}}, at most {{max}} for incompressible pixels: the real size is known once compressed",

@@ -351,7 +351,7 @@
     "pdf_d_volume_value": "fichier de {{file}} ; {{decoded}} décodés ({{bits}} bits, {{channels}} canaux) ; {{pixels}} dans le PDF (RVB, 16 bits)",
     "pdf_d_extra_channels": "Le canal supplémentaire n'est pas imprimé (alpha).",
     "pdf_d_memory": "Mémoire",
-    "pdf_d_memory_value": "environ {{need}} au plus fort, au moins {{min}} : une estimation, pas une garantie",
+    "pdf_d_memory_value": "environ {{need}} au plus fort, au moins {{min}}, au plus {{max}} pour des pixels incompressibles : une estimation, pas une garantie",
     "pdf_d_memory_available": "{{available}} disponibles en ce moment",
     "pdf_d_pdf": "Fichier PDF",
     "pdf_d_pdf_value": "environ {{size}}, au plus {{max}} pour des pixels incompressibles : la taille réelle est connue une fois compressé",

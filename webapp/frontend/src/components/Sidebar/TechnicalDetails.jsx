@@ -229,6 +229,7 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
               <Detail label={t('print.pdf_d_memory')}>
                 {t('print.pdf_d_memory_value', {
                   need: formatBytes(pdfCost.memory_estimate_bytes, lang), min: formatBytes(pdfCost.memory_min_bytes, lang),
+                  max: formatBytes(pdfCost.memory_max_bytes, lang),
                 })}
                 {pdfCost.memory_available_bytes != null
                   && ` (${t('print.pdf_d_memory_available', { available: formatBytes(pdfCost.memory_available_bytes, lang) })})`}

@@ -27,7 +27,9 @@ pikepdf 10.9.1 / QPDF 12.3.2), memory above what the process already holds:
   prepared: up to 4.3 N measured on an 8-bit single-strip LZW file; an allowance covers it.
 - Compression and PDF, ``N + 3 C``: the bytes still held while pikepdf copies the Flate stream
   ``C`` twice. ``C`` is known only once compressed: 0.91-0.94 N on 16-bit photographs, about
-  0.41 N on 8-bit photographs promoted to 16 bits, 0.10 N on a 600 ppi render.
+  0.41 N on 8-bit photographs promoted to 16 bits, 0.10 N on a 600 ppi render. The estimate
+  assumes photographs: an 8-bit image as grainy as noise reaches 0.87 N (its PDF and its N + 3 C
+  then exceed the estimate); ``memory_max_bytes`` bounds incompressible pixels.
 
 Peak ≈ max(L, N + 3 C). The PDF and the PRN, about C each, stay in the job folder until the
 job ends. These are estimates from measurements, for one machine and these libraries: never a

@@ -43,6 +43,10 @@ BUILDS = [
     ("E6 60x90 600 ppi", 14173, 21260, 3, 16, "NONE", False, 21_769_728, 6918.0, 0.941),
     ("E8 501 Mpx", 7075, 70866, 3, 16, "NONE", False, 2_716_800, 9883.7, 0.761),
     ("E9 poster 8-bit LZW", 19866, 14034, 3, 8, "LZW", True, 31_740, 5127.2, 0.097),
+    # noise, one LZW strip (note 199 follow-up, qual199_pdf/suite): compresses far worse than a
+    # photograph, beyond the typical ratio for 8 bits: only the incompressible bound must hold
+    ("noise 16-bit LZW one strip", 5000, 5000, 3, 16, "LZW", True, 169_417_191, 682.8, 0.997),
+    ("noise 8-bit LZW one strip", 5000, 5000, 3, 8, "LZW", True, 84_708_696, 736.0, 0.868),
 ]
 # Reading only (_load_tiff_for_pdf, 5000 x 5000, note 199 follow-up, mesure_lecture.py).
 READS = [
@@ -68,8 +72,9 @@ def _cost(W, H, S, bits, comp, vips, stored):
 def test_the_estimate_covers_every_measured_build(name, W, H, S, bits, comp, vips, stored,
                                                   peak_mb, ratio):
     c = _cost(W, H, S, bits, comp, vips, stored)
-    assert ratio <= pdf_resources.TYPICAL_STREAM_RATIO[bits]       # the typical ratio covers it
-    assert c.memory_estimate_bytes >= peak_mb * MB, name
+    assert c.memory_max_bytes >= peak_mb * MB, name                 # any content
+    if ratio <= pdf_resources.TYPICAL_STREAM_RATIO[bits]:           # photographs, renders
+        assert c.memory_estimate_bytes >= peak_mb * MB, name
     assert c.memory_estimate_bytes <= 1.25 * peak_mb * MB + 200 * MB, name    # not absurdly high
     assert c.memory_min_bytes <= peak_mb * MB, name                 # a true lower bound
     assert c.memory_max_bytes >= c.memory_estimate_bytes

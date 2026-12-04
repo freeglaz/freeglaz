@@ -154,6 +154,9 @@ function mapPreview(raw) {
     source:            raw.source || null,
     // PCL3GUI path only: the raster as it will be sent and the status of the combination.
     pcl3gui:           raw.pcl3gui || null,
+    // PDF path only, from a TIFF: what building the PDF needs (estimates) and what the
+    // computer has now; the technical details show them, the messages say what warns.
+    pdf:               raw.pdf || null,
     // Copies asked for and the paper they would take: an estimate (both paths).
     copies:            raw.copies || null,
   };

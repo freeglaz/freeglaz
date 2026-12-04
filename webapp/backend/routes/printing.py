@@ -151,6 +151,10 @@ def print_preview(
         messages += p_messages
         # The 8 -> 16-bit promotion is a fact of the PDF path: PCL3GUI sends 8 bits.
         file_messages = [m for m in file_messages if m.code != "pdf_promoted_16bit"]
+    pdf_info = None
+    if params.pdl != "PCL3GUI" and file_info.kind == "tiff" and not pm.has_errors(file_messages):
+        p_messages, pdf_info = pdf_resources_preview(src)
+        messages += p_messages
     if geometry is None:
         geometry = _empty_geometry(eff_w_mm, eff_h_mm)
 
@@ -197,8 +201,29 @@ def print_preview(
         icc_match_reason=icc_reason,
         icc_match_reason_code=pm.icc_reason_code(icc_reason),
         pcl3gui=pcl3gui_info,
+        pdf=pdf_info,
         copies=copies_info,
     )
+
+
+def pdf_resources_preview(source) -> tuple[list, Optional[dict]]:
+    """Messages and facts of the PDF path's resources for a TIFF, before any print: the
+    estimate from the header (lib ``pdf_resources``) against what this computer has now, for
+    a job built in the working storage. The print does the same assessment again, at the go."""
+    from lib.z9_client import host_resources, pdf_resources
+    from webapp.backend.services import work_storage
+    try:
+        cost = pdf_resources.estimate(source)
+        folder = work_storage.jobs_dir()
+        mem, free = host_resources.memory(), host_resources.free_space(folder)
+        in_memory = host_resources.ram_backed(folder)
+        found = pdf_resources.assess(cost, folder, memory=mem, free=free, in_memory=in_memory)
+        facts = pdf_resources.resources_facts(cost, folder, memory=mem, free=free,
+                                              in_memory=in_memory)
+    except Exception as e:  # noqa: BLE001 — an estimate never breaks the preview
+        logger.info("PDF resources not estimated for %s (%s: %s)", source, type(e).__name__, e)
+        return [], None
+    return [pm.msg(f.code, f.text, **f.params) for f in found], facts
 
 
 # ═════════════════════════════════════════════════════════════════════════

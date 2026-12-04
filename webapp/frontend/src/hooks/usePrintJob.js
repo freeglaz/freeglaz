@@ -16,10 +16,11 @@ export function usePrintJob(jobId) {
   const [fraction, setFraction] = useState(null);
   const [startedAt, setStartedAt] = useState(null);
   const [errorCode, setErrorCode] = useState(null);   // a coded refusal, translated by App
+  const [errorParams, setErrorParams] = useState(null); // its figures (sizes, folder)
   useEffect(() => {
     // Reset on every jobId change (incl. a new job after a failed one).
     setProgress(0); setState('idle'); setError(null); setStep(null); setFraction(null);
-    setErrorCode(null);
+    setErrorCode(null); setErrorParams(null);
     setStartedAt(jobId ? Date.now() : null);
     if (!jobId) return;
     const sub = subscribePrintJob(jobId, (ev) => {
@@ -32,9 +33,10 @@ export function usePrintJob(jobId) {
       if (ev.state === 'failed') {
         setError(ev.message || ev.data?.code || null);
         setErrorCode(ev.data?.message_code || null);
+        setErrorParams(ev.data?.message_params || null);
       }
     });
     return () => sub.close();
   }, [jobId]);
-  return { progress, state, error, errorCode, step, fraction, startedAt };
+  return { progress, state, error, errorCode, errorParams, step, fraction, startedAt };
 }

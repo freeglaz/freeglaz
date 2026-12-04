@@ -160,3 +160,17 @@ class Z9GlossEnhancerError(Z9PrintError):
         super().__init__(message)
         self.code = code
         self.paper_id = paper_id
+
+
+class Z9ResourceError(Z9PrintError):
+    """The computer cannot provide what the job needs (memory, disk space), established before
+    the costly step: the job is refused there, nothing written beyond, nothing sent.
+
+    ``code``: the preview message code (``memory_insufficient``, ``disk_insufficient``);
+    ``params``: its figures (``need_bytes``, ``free_bytes``, ``ceiling_bytes``, ``folder``).
+    """
+
+    def __init__(self, code, message, **params):
+        super().__init__(message)
+        self.code = code
+        self.params = params

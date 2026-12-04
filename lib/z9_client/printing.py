@@ -72,7 +72,7 @@ from tifffile import TiffFile
 
 from .exceptions import (
     Z9Error, Z9GeometryError, Z9GlossEnhancerError, Z9PaperError, Z9PreflightError,
-    Z9PrintCancelled, Z9PrintError, Z9SendError,
+    Z9PrintCancelled, Z9PrintError, Z9ResourceError, Z9SendError,
 )
 from . import tiff_codecs
 from .preflight import PreflightReport, preflight_pdfx4
@@ -284,6 +284,20 @@ def z9pro_roll_image_x_mm(roll_w_mm: float, offset_x_mm: float, image_w_mm: floa
     page_mm = paperwidth_pjl(offset_x_mm, image_w_mm) / PJL_PER_MM
     left_mm = mm_to_pjl(offset_x_mm) / PJL_PER_MM
     return (roll_w_mm - page_mm) / 2 + left_mm
+
+
+def _require_space(folder: Path, need: int, what: str) -> None:
+    """``Z9ResourceError`` (``disk_insufficient``) when ``folder``'s file system cannot hold
+    ``need`` more bytes: checked before writing, so nothing is written. An unknown free space
+    lets the write go on (the system then reports a full disk itself)."""
+    from . import host_resources
+    free = host_resources.free_space(folder)
+    if free is not None and need > free:
+        raise Z9ResourceError(
+            "disk_insufficient",
+            f"Not enough disk space to write {what}: {need / 1e9:.2f} GB needed, "
+            f"{free / 1e9:.2f} GB free in {folder}. Nothing was written, nothing sent.",
+            need_bytes=need, free_bytes=free, folder=str(folder))
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -820,7 +834,8 @@ class PrintOps:
 
     # -- Step 1: PDF/X-4 construction ----------------------------
 
-    def build_pdfx4(self, job: PrintJob, output_pdf: Union[str, Path]) -> Path:
+    def build_pdfx4(self, job: PrintJob, output_pdf: Union[str, Path], *,
+                    prn_follows: bool = False) -> Path:
         """
         Generate a freeglaz-compliant 16-bit PDF/X-4 from the source TIFF.
 
@@ -835,6 +850,9 @@ class PrintOps:
 
         :param job: PrintJob (must be validated beforehand via job.validate())
         :param output_pdf: output path
+        :param prn_follows: the PRN will be written beside it (``send``): once the stream is
+            compressed, and before anything is written, the free space must hold both;
+            otherwise the PDF alone. ``Z9ResourceError`` (``disk_insufficient``) if not.
         :return: Path of the created PDF
         """
         if not job.tiff_path:
@@ -871,6 +889,7 @@ class PrintOps:
             icc_data=icc_data, icc_name=icc_name,
             output_pdf=output_pdf,
             job=job,
+            prn_follows=prn_follows,
         )
 
         return output_pdf
@@ -944,6 +963,10 @@ class PrintOps:
             header_bytes += (line + "\n").encode("utf-8")
 
         footer = b"\r\n" + UEL + b"@PJL EOJ\r\n" + UEL
+
+        from . import pdf_resources
+        _require_space(output_prn.parent,
+                       pdf_path.stat().st_size + pdf_resources.PRN_HEADER_BYTES, "the PRN")
 
         with open(pdf_path, "rb") as f:
             pdf_data = f.read()
@@ -1112,10 +1135,12 @@ class PrintOps:
 
         try:
             checkpoint()
-            # 1. PDF/X-4 (unless the user provided an already-built PDF)
+            # 1. PDF/X-4 (unless the user provided an already-built PDF). The resources are
+            # assessed before the TIFF is read: refused only when established (pdf_resources).
             if job.tiff_path:
+                self._assess_pdf_resources(job, work_dir, result)
                 progress("pdf", output=pdf_path)
-                self.build_pdfx4(job, pdf_path)
+                self.build_pdfx4(job, pdf_path, prn_follows=True)
             else:
                 pdf_path = Path(job.pdf_path)
 
@@ -1154,6 +1179,32 @@ class PrintOps:
         result.duration_seconds = time.time() - start
         progress("done", result=result)
         return result
+
+    def _assess_pdf_resources(self, job: PrintJob, work_dir: Path, result: PrintResult) -> None:
+        """Memory and disk for the PDF of ``job``, before its TIFF is read (``pdf_resources``):
+        ``Z9ResourceError`` when the insufficiency is established, the risks in
+        ``result.warnings`` and the log. An estimate that cannot be made (unreadable header)
+        is logged and skipped: building the PDF then says what is wrong with the file."""
+        from . import pdf_resources
+        try:
+            icc = len(job.icc_override) if job.icc_override is not None else 0
+            cost = pdf_resources.estimate(job.tiff_path, icc_bytes=icc)
+            findings = pdf_resources.assess(cost, work_dir)
+        except Exception as e:  # noqa: BLE001 — never block a print on the estimate itself
+            logger.info("PDF resources not estimated (%s: %s)", type(e).__name__, e)
+            return
+        logger.info("PDF job estimate: %d x %d px, %s %d-bit (%s), memory about %.2f GB "
+                    "(at least %.2f GB), PDF about %.2f GB, temporary disk about %.2f GB",
+                    cost.width, cost.height, cost.compression, cost.bits, cost.reader,
+                    cost.memory_estimate_bytes / 1e9, cost.memory_min_bytes / 1e9,
+                    cost.pdf_estimate_bytes / 1e9, cost.temp_disk_estimate_bytes / 1e9)
+        for f in findings:
+            if f.kind == "refusal":
+                logger.warning("Print refused, %s: %s", f.code, f.text)
+                raise Z9ResourceError(f.code, f.text, **f.params)
+            if f.kind == "risk":
+                logger.warning("Resources, %s: %s", f.code, f.text)
+                result.warnings.append(f.text)
 
     def _transmit(self, prn_path: Path, total: int, progress) -> int:
         """Send a built PRN, both print paths: ``sending`` progress in bytes sent of ``total``
@@ -1313,7 +1364,7 @@ class PrintOps:
         return raw, w, h, icc_data
 
     def _build_pdf(self, raw, px_w, px_h, icc_data, icc_name,
-                   output_pdf: Path, job: PrintJob):
+                   output_pdf: Path, job: PrintJob, prn_follows: bool = False):
         """
         Build the PDF/X-4 according to the freeglaz formula.
 
@@ -1361,16 +1412,23 @@ class PrintOps:
         x_pt = mm_to_pt(x_mm)
         y_pt = mm_to_pt(margin_bottom_mm)         # per media_source
 
+        # 16-bit Flate image stream. Its length is the size of the PDF, known only now: the
+        # free space is checked before anything is written (with the PRN beside it, in send).
+        compressed = zlib.compress(raw, level=6)
+        from . import pdf_resources
+        pdf_need = len(compressed) + len(icc_data) + pdf_resources.PDF_OVERHEAD_BYTES
+        _require_space(Path(output_pdf).parent,
+                       pdf_need * 2 + pdf_resources.PRN_HEADER_BYTES if prn_follows else pdf_need,
+                       "the PDF and the PRN" if prn_follows else "the PDF")
+
         pdf = pikepdf.Pdf.new()
 
         # ICC profile shared between image and OutputIntent
         icc_stream = pdf.make_indirect(Stream(pdf, icc_data))
         icc_stream["/N"] = 3   # RGB
 
-        # 16-bit FlateDecode image stream
-        image_stream = pdf.make_indirect(
-            Stream(pdf, zlib.compress(raw, level=6))
-        )
+        image_stream = pdf.make_indirect(Stream(pdf, compressed))
+        del compressed      # pikepdf holds its own copy; same memory profile as before
         image_stream["/Type"] = Name("/XObject")
         image_stream["/Subtype"] = Name("/Image")
         image_stream["/Width"] = px_w

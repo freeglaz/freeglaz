@@ -323,6 +323,10 @@ class PrintPreview(BaseModel):
     # the combination (print_worker.pcl3gui_preview_issues). Facts for the interface;
     # what blocks and what warns is in ``messages``.
     pcl3gui: Optional[dict] = None
+    # PDF path only, from a TIFF (None otherwise): what building the PDF needs, estimated from
+    # the TIFF's header (lib pdf_resources: sizes, memory, disk, times), and what the computer
+    # has now. Facts for the technical details; what warns or blocks is in ``messages``.
+    pdf: Optional[dict] = None
     # Copies asked for and the paper they would take, estimated from the page of one copy
     # (print_geometry.copies_paper_estimate). Both print paths. An estimate, never a measure.
     copies: Optional[dict] = None

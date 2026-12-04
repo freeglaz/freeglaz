@@ -44,6 +44,9 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
   const p = preview?.pcl3gui || null;
   const run = p?.qualification || null;
   const cost = p?.cost || null;
+  // PDF path: what building the PDF needs (estimates from the TIFF's header) and what the
+  // computer has now; the same "Job" section as the PCL3GUI path's cost.
+  const pdfCost = !m.pcl3gui ? (preview?.pdf || null) : null;
   const technical = messagesOf(preview, 'technical').map((x) => x.code);
   const reserves = reserveItems(p, lang);
   const unitKey = m.unit === 3 ? 'cm' : m.unit === 1 ? 'none' : 'inch';
@@ -202,6 +205,43 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
               </Detail>
               <Detail label={t('print.pcl3gui_d_send')}>
                 {t('print.pcl3gui_d_send_value', { time: formatDuration(cost.send_max_s, lang) })}
+              </Detail>
+            </Section>
+          )}
+
+          {pdfCost && (
+            <Section title={t('print.details_job')} testid="details-job-pdf">
+              <Detail label={t('print.pcl3gui_d_volume')}>
+                {t('print.pdf_d_volume_value', {
+                  file: formatBytes(pdfCost.source_bytes, lang), decoded: formatBytes(pdfCost.decoded_bytes, lang),
+                  bits: pdfCost.bits, channels: pdfCost.channels, pixels: formatBytes(pdfCost.pdf_pixel_bytes, lang),
+                })}
+                {pdfCost.extra_channels > 0 && ` ${t('print.pdf_d_extra_channels')}`}
+              </Detail>
+              <Detail label={t('print.details_job_preparation')}>
+                {t('print.details_job_preparation_value', {
+                  mpx: formatMegapixels(pdfCost.width * pdfCost.height, lang), time: formatDuration(pdfCost.prepare_s, lang),
+                })}
+              </Detail>
+              <Detail label={t('print.pdf_d_memory')}>
+                {t('print.pdf_d_memory_value', {
+                  need: formatBytes(pdfCost.memory_estimate_bytes, lang), min: formatBytes(pdfCost.memory_min_bytes, lang),
+                })}
+                {pdfCost.memory_available_bytes != null
+                  && ` (${t('print.pdf_d_memory_available', { available: formatBytes(pdfCost.memory_available_bytes, lang) })})`}
+              </Detail>
+              <Detail label={t('print.pdf_d_pdf')}>
+                {t('print.pdf_d_pdf_value', {
+                  size: formatBytes(pdfCost.pdf_estimate_bytes, lang), max: formatBytes(pdfCost.stream_max_bytes, lang),
+                })}
+              </Detail>
+              <Detail label={t('print.pcl3gui_d_disk')}>
+                {pdfCost.disk_free_bytes != null
+                  ? t('print.pcl3gui_d_disk_value', { need: formatBytes(pdfCost.temp_disk_estimate_bytes, lang), free: formatBytes(pdfCost.disk_free_bytes, lang) })
+                  : formatBytes(pdfCost.temp_disk_estimate_bytes, lang)}
+              </Detail>
+              <Detail label={t('print.pcl3gui_d_send')}>
+                {t('print.pdf_d_send_value', { time: formatDuration(pdfCost.send_s, lang) })}
               </Detail>
             </Section>
           )}

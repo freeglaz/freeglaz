@@ -248,7 +248,8 @@ export default function App() {
   const [params,   setParams]   = useState(DEFAULT_PARAMS);
   const [advanced, setAdvanced] = useState(DEFAULT_ADVANCED);
   const [jobId,    setJobId]    = useState(null);
-  const { progress, state: jobState, error: jobError, errorCode: jobErrorCode, step: jobStep, fraction: jobFraction,
+  const { progress, state: jobState, error: jobError, errorCode: jobErrorCode, errorParams: jobErrorParams,
+    step: jobStep, fraction: jobFraction,
     startedAt: jobStartedAt } = usePrintJob(jobId);
   // Confirmation modal for Cancel
   const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -430,7 +431,8 @@ export default function App() {
       // A coded refusal (e.g. the Gloss Enhancer not confirmed) is translated like the
       // preview's messages; otherwise the backend's reason, as before.
       setErrNotice(jobErrorCode
-        ? messageText(t, (k) => i18n.exists(k), { code: jobErrorCode, level: 'error', text: jobError },
+        ? messageText(t, (k) => i18n.exists(k),
+          { code: jobErrorCode, level: 'error', text: jobError, params: jobErrorParams || {} },
           i18n.language)
         : (jobError || t('print.toast_error_generic')));
       setJobId(null);
@@ -460,7 +462,7 @@ export default function App() {
       printedFileIdRef.current = null;
     }, 2500);
     return () => clearTimeout(timer);
-  }, [jobState, jobError, jobErrorCode, clear, t, i18n]);
+  }, [jobState, jobError, jobErrorCode, jobErrorParams, clear, t, i18n]);
 
   const workerActive = isWorkerActive(jobId, jobState);
   const state = deriveUIState({ status, file, workerActive });

@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from lib.z9_client import Z9Client, Z9Error
-from lib.z9_client.exceptions import Z9GlossEnhancerError, Z9PrintCancelled, Z9PrintError
+from lib.z9_client.exceptions import Z9PrintCancelled, Z9PrintError
 from lib.z9_client.printing import PrintJob as LibPrintJob
 from lib.z9_client.printing import PrintControl, PrintOps, fetch_resident_icc
 
@@ -624,13 +624,16 @@ async def run_real_job(
 
     except Z9PrintCancelled as e:
         sink(_evt(JobStage.CANCELLED, 0, str(e), data={"code": "Z9PrintCancelled"}))
-    except Z9GlossEnhancerError as e:
-        # A coded refusal the interface translates (preview message code); nothing was sent.
-        sink(_evt(JobStage.ERROR, 0, str(e),
-                  data={"code": type(e).__name__, "message_code": e.code}))
     except Z9PrintError as e:
-        sink(_evt(JobStage.ERROR, 0, str(e),
-                  data={"code": type(e).__name__}))
+        # A coded refusal (Gloss Enhancer, resources: Z9GlossEnhancerError, Z9ResourceError)
+        # is translated by the interface with its preview message code and its figures;
+        # nothing was sent.
+        data = {"code": type(e).__name__}
+        if getattr(e, "code", None):
+            data["message_code"] = e.code
+        if getattr(e, "params", None):
+            data["message_params"] = e.params
+        sink(_evt(JobStage.ERROR, 0, str(e), data=data))
     except Z9Error as e:
         sink(_evt(JobStage.ERROR, 0, str(e),
                   data={"code": type(e).__name__}))

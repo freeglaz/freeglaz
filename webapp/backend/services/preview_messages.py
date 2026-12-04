@@ -109,6 +109,11 @@ CODES: dict[str, str] = {
     # working storage (where the cost of a job is known)
     "disk_insufficient": "incompatible",
     "disk_over_half": "risk",
+    # PDF path: memory and disk estimated before building (lib pdf_resources)
+    "memory_insufficient": "incompatible",
+    "memory_risk": "risk",
+    "disk_short": "risk",
+    "workdir_in_memory": "info",
     # PCL3GUI path: facts and qualification
     "long_preparation": "info",
     "long_transmission": "info",

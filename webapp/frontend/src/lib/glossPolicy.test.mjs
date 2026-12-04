@@ -102,8 +102,9 @@ assert(mergeParams({ gloss: 'off' }, { gloss: 'off', copies: 2 }, 'off').gloss =
   const hook = read('hooks/usePrintJob.js');
   const app = read('App.jsx');
   assert(/setErrorCode\(ev\.data\?\.message_code \|\| null\)/.test(hook), 'the hook keeps the refusal code');
-  assert(/messageText\(t, \(k\) => i18n\.exists\(k\), \{ code: jobErrorCode, level: 'error', text: jobError \}/.test(app),
-    'App translates it with the preview messages');
+  assert(/setErrorParams\(ev\.data\?\.message_params \|\| null\)/.test(hook), 'the hook keeps its figures');
+  assert(/messageText\(t, \(k\) => i18n\.exists\(k\),\s*\{ code: jobErrorCode, level: 'error', text: jobError, params: jobErrorParams \|\| \{\} \}/.test(app),
+    'App translates it with the preview messages, with its figures');
   const fr = JSON.parse(read('i18n/locales/fr.json')).preview_msg;
   const en = JSON.parse(read('i18n/locales/en.json')).preview_msg;
   assert(/n'a pas été envoyée/.test(fr.gloss_unverified) && /n'a pas répondu/.test(fr.gloss_unverified)

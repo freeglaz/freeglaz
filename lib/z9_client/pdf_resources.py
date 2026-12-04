@@ -20,20 +20,23 @@ pikepdf 10.9.1 / QPDF 12.3.2), memory above what the process already holds:
 
 - ``N`` = width × height × 6: the pixels as the PDF carries them (RGB, 16 bits, big-endian),
   whatever the source depth; an alpha channel is dropped.
-- Reading, ``L``: the 16-bit array, the big-endian copy and the bytes handed to zlib: 3 N, or
-  2 N + width × height × channels × 2 for a 16-bit source with alpha (its RGB view keeps it).
-  tifffile decoding a compressed TIFF holds about three times the decoded size for a moment.
-  Through libvips (LZW, JPEG…), its cache keeps part of the image while the pixels are
-  prepared: up to 4.3 N measured on an 8-bit single-strip LZW file; an allowance covers it.
-- Compression and PDF, ``N + 3 C``: the bytes still held while pikepdf copies the Flate stream
-  ``C`` twice. ``C`` is known only once compressed: 0.91-0.94 N on 16-bit photographs, about
-  0.41 N on 8-bit photographs promoted to 16 bits, 0.10 N on a 600 ppi render. The estimate
-  assumes photographs: an 8-bit image as grainy as noise reaches 0.87 N (its PDF and its N + 3 C
-  then exceed the estimate); ``memory_max_bytes`` bounds incompressible pixels.
+- Reading, ``L``: the decoded array and its big-endian copy, which zlib reads as it is (no
+  bytes copy): 2 N, or N + width × height × channels × 2 for a 16-bit source with alpha (its
+  RGB view keeps it). An 8-bit source is promoted first: for a moment the 8-bit array and two
+  16-bit ones, 2 N + width × height × channels. tifffile decoding a compressed TIFF holds about
+  three times the decoded size for a moment. Through libvips (LZW, JPEG…), its cache keeps part
+  of the image while the pixels are prepared; an allowance covers it.
+- Compression, ``N + 2 C``: the pixels, the Flate stream ``C`` as zlib builds it, and its final
+  copy into one object. The pixels are freed then, before any PDF object. PDF objects, ``3 C``:
+  the stream while pikepdf copies it twice; then pikepdf's copy only. ``C`` is known only once
+  compressed: 0.91-0.94 N on 16-bit photographs, about 0.41 N on 8-bit photographs promoted to
+  16 bits, 0.10 N on a 600 ppi render. The estimate assumes photographs: an 8-bit image as
+  grainy as noise reaches 0.87 N (its PDF and its peak then exceed the estimate);
+  ``memory_max_bytes`` bounds incompressible pixels.
 
-Peak ≈ max(L, N + 3 C). The PDF and the PRN, about C each, stay in the job folder until the
-job ends. These are estimates from measurements, for one machine and these libraries: never a
-guarantee that the memory or the disk will be there.
+Peak ≈ max(L, N + 2 C, 3 C). The PDF and the PRN, about C each, stay in the job folder until
+the job ends. These are estimates from measurements, for one machine and these libraries: never
+a guarantee that the memory or the disk will be there.
 """
 from __future__ import annotations
 
@@ -133,9 +136,13 @@ def estimate_from(*, width: int, height: int, channels: int, bits: int, compress
     px = W * H
     decoded = px * S * max(1, bits // 8)
     N = px * PDF_SAMPLE_BYTES
-    # 16-bit: the decoded array (its alpha too: the RGB view keeps it), the big-endian copy and
-    # the bytes. 8-bit: the alpha is dropped before the 16-bit promotion: 3 N.
-    prepare = 2 * N + (px * max(3, S) * 2 if bits >= 16 else N)
+    # 16-bit: the decoded array (its alpha too: the RGB view keeps it) and the big-endian copy.
+    # 8-bit: the 8-bit array (alpha included) and two 16-bit arrays during the ×257 promotion.
+    # Gray (one channel) is stacked to RGB first, hence at least three channels.
+    if bits >= 16:
+        prepare = N + px * max(3, S) * 2
+    else:
+        prepare = 2 * N + px * max(3, S)
     if libvips:
         decode = decoded + stored_max_segment + decoded // 2
         reading = max(decode, prepare + VIPS_ALLOWANCE_BYTES + stored_max_segment
@@ -155,8 +162,8 @@ def estimate_from(*, width: int, height: int, channels: int, bits: int, compress
         stream_estimate_bytes=c_est, stream_max_bytes=c_max, pdf_estimate_bytes=pdf_est,
         memory_min_bytes=prepare,
         memory_reading_bytes=reading,
-        memory_estimate_bytes=max(reading, N + 3 * c_est) + PROCESS_MARGIN_BYTES,
-        memory_max_bytes=max(reading, N + 3 * c_max) + PROCESS_MARGIN_BYTES,
+        memory_estimate_bytes=max(reading, N + 2 * c_est, 3 * c_est) + PROCESS_MARGIN_BYTES,
+        memory_max_bytes=max(reading, N + 2 * c_max, 3 * c_max) + PROCESS_MARGIN_BYTES,
         temp_disk_estimate_bytes=2 * pdf_est + PRN_HEADER_BYTES,
         prepare_s=round(N / EST_COMPRESS_BYTES_S + decoded / EST_READ_BYTES_S, 1),
         send_s=round(pdf_est / EST_SEND_BYTES_S),

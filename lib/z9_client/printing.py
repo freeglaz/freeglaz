@@ -893,9 +893,14 @@ class PrintOps:
 
         icc_name = _get_icc_profile_description(icc_data)
 
-        # PDF geometry (freeglaz formula - see _build_pdf docstring)
+        # PDF geometry (freeglaz formula - see _build_pdf docstring). The pixels are handed
+        # over in a list that _build_pdf empties: no reference to them stays here, so they are
+        # freed as soon as they are compressed, before the PDF objects are made (note 199
+        # §12.5).
+        pixels = [raw]
+        del raw
         self._build_pdf(
-            raw=raw,
+            pixels=pixels,
             px_w=px_w, px_h=px_h,
             icc_data=icc_data, icc_name=icc_name,
             output_pdf=output_pdf,
@@ -1338,7 +1343,9 @@ class PrintOps:
 
         16-bit pixels pass through as-is; 8-bit pixels are promoted to
         full-range 16-bit. Returns the pixels in big-endian (native PDF
-        16-bit format). Raises Z9PrintError if the format is incompatible.
+        16-bit format), row by row: ``raw_be`` is a flat byte view
+        (``memoryview``) of the one array that holds them, not a copy.
+        Raises Z9PrintError if the format is incompatible.
         """
         tiff_path = Path(tiff_path)
         with TiffFile(tiff_path) as tif:
@@ -1386,18 +1393,24 @@ class PrintOps:
         if orientation:
             arr = np.rot90(arr, k=orientation // 90)
 
-        # Big-endian conversion (native PDF)
-        arr_be = arr.astype(">u2", copy=True)
+        # Big-endian conversion (native PDF), one copy in C order (rotation included): its
+        # memory is handed to zlib as it is, through the buffer protocol, as a flat byte view.
+        # The same bytes as tobytes(), without that second copy of the image (note 199 §12.5).
+        arr_be = arr.astype(">u2", order="C")
         h, w, _ = arr_be.shape
-        raw = arr_be.tobytes()
+        raw = memoryview(arr_be.reshape(-1).view(np.uint8))
 
         return raw, w, h, icc_data
 
-    def _build_pdf(self, raw, px_w, px_h, icc_data, icc_name,
+    def _build_pdf(self, pixels: list, px_w, px_h, icc_data, icc_name,
                    output_pdf: Path, job: PrintJob, prn_follows: bool = False,
                    report: Optional[dict] = None):
         """
         Build the PDF/X-4 according to the freeglaz formula.
+
+        ``pixels``: a one-item list holding the big-endian pixels (``_load_tiff_for_pdf``),
+        emptied here: the caller keeps no reference, and the pixels are freed once their
+        Flate stream exists. The stream is then held only until pikepdf has its own copy.
 
         Geometric formula (empirically validated):
           - The image is ALWAYS placed at y = margins["bottom"] from the bottom
@@ -1443,12 +1456,16 @@ class PrintOps:
         x_pt = mm_to_pt(x_mm)
         y_pt = mm_to_pt(margin_bottom_mm)         # per media_source
 
-        # 16-bit Flate image stream. Its length is the size of the PDF, known only now: the
-        # free space is checked before anything is written (with the PRN beside it, in send).
+        # 16-bit Flate image stream, the pixels freed as soon as it exists (their only
+        # reference). Its length is the size of the PDF, known only now: the free space is
+        # checked before anything is written (with the PRN beside it, in send).
+        raw = pixels.pop()
+        raw_bytes = len(raw)
         compressed = zlib.compress(raw, level=6)
+        del raw
         from . import pdf_resources
         if report is not None:
-            report.update(stream_bytes=len(compressed), raw_bytes=len(raw))
+            report.update(stream_bytes=len(compressed), raw_bytes=raw_bytes)
         pdf_need = len(compressed) + len(icc_data) + pdf_resources.PDF_OVERHEAD_BYTES
         _require_space(Path(output_pdf).parent,
                        pdf_need * 2 + pdf_resources.PRN_HEADER_BYTES if prn_follows else pdf_need,
@@ -1461,7 +1478,7 @@ class PrintOps:
         icc_stream["/N"] = 3   # RGB
 
         image_stream = pdf.make_indirect(Stream(pdf, compressed))
-        del compressed      # pikepdf holds its own copy; same memory profile as before
+        del compressed      # pikepdf holds its own copy, now the only one
         image_stream["/Type"] = Name("/XObject")
         image_stream["/Subtype"] = Name("/Image")
         image_stream["/Width"] = px_w

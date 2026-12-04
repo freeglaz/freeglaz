@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Memory and disk of the PDF path, estimated before anything costly (freeglaz note 199).
 
-1. The estimate never falls below what was measured (note 199 and its follow-up: full builds
-   from 23 to 501 Mpx, and the reading paths: tifffile, libvips, one strip or many, 8 or 16
-   bits, alpha), and stays within reason above it.
+1. The estimate never falls below what was measured with this code (note 199 §14: full builds
+   from 23 to 301 Mpx, and the reading paths: tifffile, libvips, one strip or many, 8 or 16
+   bits, alpha, rotation), and stays within reason above it.
 2. The assessment refuses only what is established (the prepared pixels alone beyond the
    hard ceiling), warns on a risk, and says nothing for an ordinary job.
 3. At print time: memory refused before the TIFF is read; the disk checked once the stream is
@@ -33,31 +33,33 @@ PLENTY = host_resources.Memory(available=64 * 10**9, ceiling=128 * 10**9, total=
                                source="test")
 
 # ── 1. against the measurements ───────────────────────────────────────────────
-# Full builds (note 199 §5.2, bench_pdf.py): peak above the process baseline, Flate ratio.
+# Full builds (note 199 §14, bench_pdf.py; the pixels freed once compressed, no tobytes()
+# copy): peak above the process baseline, Flate ratio.
 #   name, W, H, channels, bits, compression, libvips, largest stored segment, peak MB, ratio
 BUILDS = [
-    ("E2 VIF RGBA 16", 3933, 5906, 4, 16, "NONE", False, 31_464, 523.4, 0.911),
-    ("E4 61 Mpx", 9504, 6336, 3, 16, "NONE", False, 3_649_536, 1360.2, 0.917),
-    ("E5 150 Mpx", 15000, 10000, 3, 16, "NONE", False, 11_520_000, 3393.9, 0.922),
-    ("E5r rotated", 15000, 10000, 3, 16, "NONE", False, 11_520_000, 3403.6, 0.925),
-    ("E6 60x90 600 ppi", 14173, 21260, 3, 16, "NONE", False, 21_769_728, 6918.0, 0.941),
-    ("E8 501 Mpx", 7075, 70866, 3, 16, "NONE", False, 2_716_800, 9883.7, 0.761),
-    ("E9 poster 8-bit LZW", 19866, 14034, 3, 8, "LZW", True, 31_740, 5127.2, 0.097),
-    # noise, one LZW strip (note 199 follow-up, qual199_pdf/suite): compresses far worse than a
-    # photograph, beyond the typical ratio for 8 bits: only the incompressible bound must hold
-    ("noise 16-bit LZW one strip", 5000, 5000, 3, 16, "LZW", True, 169_417_191, 682.8, 0.997),
-    ("noise 8-bit LZW one strip", 5000, 5000, 3, 8, "LZW", True, 84_708_696, 736.0, 0.868),
+    ("E2 VIF RGBA 16", 3933, 5906, 4, 16, "NONE", False, 31_464, 393.1, 0.911),
+    ("E4 61 Mpx", 9504, 6336, 3, 16, "NONE", False, 3_649_536, 1025.4, 0.917),
+    ("P8 61 Mpx 8-bit photo", 9504, 6336, 3, 8, "NONE", False, 1_824_768, 904.5, 0.409),
+    ("E5 150 Mpx", 15000, 10000, 3, 16, "NONE", False, 11_520_000, 2560.8, 0.922),
+    ("E5r rotated", 15000, 10000, 3, 16, "NONE", False, 11_520_000, 2566.8, 0.925),
+    ("E6 60x90 600 ppi", 14173, 21260, 3, 16, "NONE", False, 21_769_728, 5212.6, 0.941),
+    ("E9 poster 8-bit LZW", 19866, 14034, 3, 8, "LZW", True, 31_740, 4292.1, 0.097),
+    # noise, one LZW strip: compresses far worse than a photograph, beyond the typical ratio:
+    # only the incompressible bound must hold
+    ("noise 16-bit LZW one strip", 5000, 5000, 3, 16, "LZW", True, 169_416_999, 533.8, 1.000),
+    ("noise 8-bit LZW one strip", 5000, 5000, 3, 8, "LZW", True, 84_708_504, 599.8, 0.861),
 ]
-# Reading only (_load_tiff_for_pdf, 5000 x 5000, note 199 follow-up, mesure_lecture.py).
+# The 501 Mpx build of note 199 (9.88 GB, N + 3 C then) was not replayed with this code.
+# Reading only (_load_tiff_for_pdf, 5000 x 5000, note 199 §14, lecture2.py).
 READS = [
-    ("LZW 16 one strip", 3, 16, "LZW", True, 169_417_000, 517.3),
-    ("LZW 16 strips", 3, 16, "LZW", True, 5_300_000, 471.3),
-    ("LZW 8 one strip", 3, 8, "LZW", True, 84_700_000, 651.0),
-    ("LZW 8 strips", 3, 8, "LZW", True, 2_600_000, 550.3),
-    ("LZW 16 RGBA strips", 4, 16, "LZW", True, 5_700_000, 527.1),
+    ("LZW 16 one strip", 3, 16, "LZW", True, 169_417_000, 368.4),
+    ("LZW 16 strips", 3, 16, "LZW", True, 5_300_000, 322.9),
+    ("LZW 8 one strip", 3, 8, "LZW", True, 84_700_000, 575.9),
+    ("LZW 8 strips", 3, 8, "LZW", True, 2_600_000, 475.3),
+    ("LZW 16 RGBA strips", 4, 16, "LZW", True, 5_700_000, 427.5),
     ("Deflate 16 one strip", 3, 16, "ADOBE_DEFLATE", False, 150_000_000, 449.7),
-    ("Deflate 16 strips", 3, 16, "ADOBE_DEFLATE", False, 500_000, 461.0),
-    ("none 16 one strip", 3, 16, "NONE", False, 150_000_000, 449.4),
+    ("Deflate 16 strips", 3, 16, "ADOBE_DEFLATE", False, 500_000, 459.1),
+    ("none 16 one strip", 3, 16, "NONE", False, 150_000_000, 299.9),
 ]
 
 
@@ -84,8 +86,10 @@ def test_the_estimate_covers_every_measured_build(name, W, H, S, bits, comp, vip
 def test_the_estimate_covers_every_measured_reading(name, S, bits, comp, vips, stored, peak_mb):
     c = _cost(5000, 5000, S, bits, comp, vips, stored)
     assert c.memory_reading_bytes + pdf_resources.PROCESS_MARGIN_BYTES >= peak_mb * MB, name
-    assert c.memory_reading_bytes <= 1.6 * peak_mb * MB, name
-    # exactly 3 N of arrays; the measured RSS can be a few hundred kB lower (the allocator
+    # the libvips allowance covers the most it was seen to keep (an 8-bit single strip: about
+    # 200 MB beyond the arrays) and so over-covers the other libvips readings
+    assert c.memory_reading_bytes <= 1.6 * peak_mb * MB + 100 * MB, name
+    # exactly 2 N of arrays; the measured RSS can be a few hundred kB lower (the allocator
     # reuses pages already counted in the baseline): 0.5 % of measurement resolution
     assert c.memory_min_bytes <= peak_mb * MB * 1.005, name
 
@@ -119,14 +123,14 @@ def test_unknown_resources_say_nothing():
 
 
 def test_memory_is_refused_only_when_established():
-    # the prepared pixels alone (3 N = 9 GB) exceed the hard ceiling: refused
-    tight = host_resources.Memory(available=4 * 10**9, ceiling=8 * 10**9, total=6 * 10**9,
+    # the prepared pixels alone (2 N = 6 GB) exceed the hard ceiling: refused
+    tight = host_resources.Memory(available=4 * 10**9, ceiling=5 * 10**9, total=4 * 10**9,
                                   source="test")
     found = pdf_resources.assess(BIG, "/w", memory=tight, free=10**12, in_memory=False)
     assert ("refusal", "memory_insufficient") in _codes(found)
     f = next(f for f in found if f.code == "memory_insufficient")
-    assert f.params == {"need_bytes": BIG.memory_min_bytes, "ceiling_bytes": 8 * 10**9}
-    # the estimate (11.6 GB) beyond what is available now, the ceiling above the minimum:
+    assert f.params == {"need_bytes": BIG.memory_min_bytes, "ceiling_bytes": 5 * 10**9}
+    # the estimate (8.8 GB) beyond what is available now, the ceiling above the minimum:
     # a risk, never a refusal
     short = host_resources.Memory(available=6 * 10**9, ceiling=40 * 10**9, total=32 * 10**9,
                                   source="test")

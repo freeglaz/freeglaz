@@ -314,10 +314,10 @@ def test_print_happy(client, monkeypatch):
     assert all(c["chart_id"] != cid for c in other)
 
 
-def test_print_chart_on_a_z9pro_roll_is_centred(client, monkeypatch):
+def test_print_chart_on_a_z9pro_roll_uses_the_historical_layout(client, monkeypatch):
     """Chart print on a Z9 Pro roll: same pipeline, so the same layout as a photo —
-    PJL margins of the economical roll (5 mm), page = the roll, image centred; the
-    scanLayout records where the chart really lands."""
+    PJL margins of the economical roll (5 mm), the historical PDF (freeglaz note 200);
+    the scanLayout records the position shown, centred on the roll (an indication)."""
     cid = _create_a3(client)
     fake = _fake_z9(model="HP DesignJet Z9 Pro 64in PS", source="ROLL")
     fake.device.status.return_value.update(
@@ -334,7 +334,7 @@ def test_print_chart_on_a_z9pro_roll_is_centred(client, monkeypatch):
     r = client.post(f"/api/charts/{cid}/print", json={"quality": "HIGH"})
     assert r.status_code == 200, r.text
     job = sent["job"]
-    assert (job.page_layout, job.media_source, job.sheet_w_mm) == ("z9pro_roll", "ROLL", 1117.6)
+    assert (job.page_layout, job.media_source, job.sheet_w_mm) == ("paperwidth", "ROLL", 1117.6)
     assert (job.offset_x_mm, job.offset_y_mm) == (5.0, 5.0)              # PJL margins unchanged
     placed_x = _descriptor(cid)["scanLayout"]["placement"]["offset_x_mm"]
     assert abs(placed_x - (1117.6 - job.image_w_mm) / 2) < 0.05          # centred on the roll

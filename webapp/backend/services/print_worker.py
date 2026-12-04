@@ -159,8 +159,8 @@ def _build_lib_job(
     - ``offset_x/y_mm``: the PJL LEFTMARGIN / TOPMARGIN computed by
       ``print_geometry.compute_geometry`` (``geometry.pjl_left/top_margin_mm``,
       absolute values, not the user deltas). They equal the displayed position
-      ``image_x/y_mm`` except on a Z9 Pro roll, where LEFTMARGIN stays 5 mm and
-      ``page_layout = "z9pro_roll"`` draws the image under the centred window.
+      ``image_x/y_mm`` except on a Z9 Pro roll, where LEFTMARGIN stays 5 mm while
+      the position shown is the centre of the roll (an indication only).
     - ``media_source`` API "MANUAL_FEED" → lib "MANUALFEED" (drop underscore).
     - ``gloss_enhancer`` webapp → ``gloss`` lib (rename only).
     - ``original_filename``: file name uploaded as-is by the user, read

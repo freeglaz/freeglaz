@@ -160,13 +160,14 @@ RIGHTMARGIN_PJL = 142
 #   then the measured roll width, so its placement no longer depends on the
 #   firmware's alignment rule, and the image is drawn where the centred window
 #   falls: x = (roll width - PAPERWIDTH) / 2 + LEFTMARGIN. The PJL is unchanged.
-#   Model built from two observed prints (August, 2026-11-23), not yet confirmed
-#   by a print made with this layout.
-# The webapp sets the layout from the printer family (print_geometry). A PrintJob
-# built directly through the Python API keeps "paperwidth" unless the caller sets
-# "z9pro_roll": such a job printed on a Z9 Pro roll is NOT corrected. A ready-made
-# PDF (pdf_path) is sent with its own MediaBox and is never re-laid out; it is
-# refused with "z9pro_roll" (see PrintJob.validate).
+#   Model built from two observed prints (August, 2026-11-23). Refuted on a 24-inch
+#   roll (freeglaz note 200): with this page wider than the PJL page, the Pro set
+#   its window against one edge and clipped the image by (roll - PAPERWIDTH) / 2,
+#   measured at 49.7 mm. The webapp no longer chooses it (every printer, the Z9 Pro
+#   included, prints with "paperwidth"); it stays available to a Python API caller
+#   that sets it explicitly. A ready-made PDF (pdf_path) is sent with its own
+#   MediaBox and is never re-laid out; it is refused with "z9pro_roll" (see
+#   PrintJob.validate).
 PAGE_LAYOUT_PAPERWIDTH = "paperwidth"
 PAGE_LAYOUT_Z9PRO_ROLL = "z9pro_roll"
 ALLOWED_PAGE_LAYOUT = (PAGE_LAYOUT_PAPERWIDTH, PAGE_LAYOUT_Z9PRO_ROLL)
@@ -388,10 +389,9 @@ class PrintJob:
     orientation: int = 0
 
     # PDF page layout relative to the PJL page (see PAGE_LAYOUT_* above).
-    # "paperwidth" = historical behaviour, unchanged; "z9pro_roll" only for a
-    # Z9 Pro printing on a roll (the PJL header is the same in both cases).
-    # Not chosen automatically here: a Python API caller printing a TIFF on a
-    # Z9 Pro roll must set "z9pro_roll" itself to get the corrected placement.
+    # "paperwidth" = historical behaviour, used by the webapp on every printer;
+    # "z9pro_roll" is no longer chosen by the webapp (refuted on a Z9 Pro 24-inch
+    # roll, see PAGE_LAYOUT_* above). The PJL header is the same in both cases.
     page_layout: str = PAGE_LAYOUT_PAPERWIDTH
 
     # Job

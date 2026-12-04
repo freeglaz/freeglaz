@@ -178,10 +178,9 @@ class GeometryResult(BaseModel):
       is 0 AND the mode auto-positions at the center.
     - ``pjl_left_margin_mm`` / ``pjl_top_margin_mm``: the LEFTMARGIN /
       TOPMARGIN the print sends in PJL (``PrintJob.offset_x/y_mm``). Equal to
-      ``image_x_mm`` / ``image_y_mm`` except on a Z9 Pro roll
-      (``page_layout == "z9pro_roll"``), where the image lands inside the PJL
-      window the printer centres on the roll while LEFTMARGIN stays 5 mm: the
-      displayed position and the PJL margins are then two different values.
+      ``image_x_mm`` / ``image_y_mm`` except on a Z9 Pro roll, where LEFTMARGIN
+      stays 5 mm and the position shown is the centre of the roll: where the Pro
+      was seen placing the page, an indication, not a guarantee.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -220,9 +219,9 @@ class GeometryResult(BaseModel):
     # What the print job sends in PJL (LEFTMARGIN / TOPMARGIN), see above.
     pjl_left_margin_mm: float
     pjl_top_margin_mm: float
-    # PrintJob.page_layout: "paperwidth" (every printer, historical layout) or
-    # "z9pro_roll" (Z9 Pro on a roll: MediaBox = roll, image under the centred
-    # PJL window, horizontal position fixed).
+    # PrintJob.page_layout: "paperwidth" (every printer, the Z9 Pro roll included:
+    # historical layout). "z9pro_roll" (MediaBox = roll) is no longer chosen
+    # (freeglaz note 200); kept in the type for the library's API.
     page_layout: Literal["paperwidth", "z9pro_roll"] = "paperwidth"
 
     # Printable area (sheet minus mechanical margins). Origin = top-left

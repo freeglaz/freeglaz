@@ -72,18 +72,30 @@
     <release version="0.1.17-rc.4" date="2026-12-04" type="development">
       <description>
         <p>
-          Release candidate, not a final release. Corrective only: on a Z9 Pro
-          roll, the PDF page is laid out again as before 0.1.17-rc.1, as on
-          every other printer. Since 0.1.17-rc.1 a wider page made the Z9 Pro
-          cut off one side of the image on a 24-inch roll, such as the last
-          column of a measurement chart.
+          Release candidate, not a final release. It brings together everything
+          developed since 0.1.17-rc.3.
         </p>
-        <p>
-          The print instructions sent to the printer are unchanged. On a Z9 Pro
-          roll the preview shows the image centred as an indication only: the
-          printer decides the horizontal position. Everything else is identical
-          to 0.1.17-rc.3.
-        </p>
+        <ul>
+          <li>A second print path for the DesignJet Z9, PCL3GUI (experimental):
+          a TIFF is sent as an 8-bit raster at its own resolution, on the manual
+          feed or the first roll, with a choice of 16 to 8-bit reduction.</li>
+          <li>Z9 Pro on a roll: the PDF page is laid out again as before
+          0.1.17-rc.1; with the wider page, a print on a 24-inch roll had lost
+          one side of the image. Checked without a printer, not yet printed on a
+          Z9 Pro.</li>
+          <li>PCL3GUI on the Z9 Pro: an opt-in in Settings, off by default,
+          first roll and Gloss Enhancer off only, never printed on a Z9 Pro.</li>
+          <li>PDF path: memory and disk estimated before a print, LZW and JPEG
+          TIFFs read, damaged pixels refused, effective cancellation, several
+          copies sent as job copies of one page.</li>
+          <li>The Gloss Enhancer is never dropped silently: a print the paper is
+          not confirmed to take it on is refused.</li>
+          <li>Measurement: the i1Studio, i1Pro 3, i1Pro 2 and i1Pro are offered,
+          and charts can be laid out in two columns on a 24-inch roll; neither is
+          tested with a real instrument yet.</li>
+          <li>Translated preview messages, measured progress, and a chart folder
+          drawn twice in the same minute can no longer be overwritten.</li>
+        </ul>
       </description>
     </release>
     <release version="0.1.17-rc.3" date="2026-11-30" type="development">

@@ -308,7 +308,11 @@ class TiffRaster:
         page, i = self._page, self.info
         W, H, S = i.width, i.height, i.samples
         if self._vips is not None:
-            yield from self._vips.bands(max_rows)
+            try:
+                yield from self._vips.bands(max_rows)
+            except tiff_codecs.TiffDataError as e:
+                raise Z9PrintError(
+                    f"TIFF pixels cannot be decoded ({page.compression.name}): {e}") from e
             return
         if page.is_tiled:
             th, tw = int(page.tilelength), int(page.tilewidth)

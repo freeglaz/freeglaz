@@ -8,6 +8,10 @@ its own buffer, so a strip stored larger cannot be read under the cap. The PDF p
 ("TIFF pixels cannot be decoded (LZW)") while the preview, which retried "[unlimited]", showed
 the image. Every libvips opening now goes through ``tiff_codecs.vips_loadpath``: "[unlimited]"
 only for such a strip, once it is found inside the file.
+
+Damaged data inside a sound structure (a stream that ends early, a bad code) is refused by both
+print paths, whatever the size of the strip, as tifffile refuses it: libvips' default had them
+print the missing rows black (note 199 §13). The previews still show what can be decoded.
 """
 from __future__ import annotations
 
@@ -121,3 +125,59 @@ def test_pcl3gui_keeps_its_own_bound_on_a_strip(huge_strip, monkeypatch):
     monkeypatch.setattr(pcl3gui, "MAX_SEGMENT_BYTES", 32 * 1024 * 1024)
     with pytest.raises(Z9PrintError, match="too large to read in bounded memory"):
         pcl3gui.TiffRaster(path)
+
+
+# ── damaged data in a sound structure ─────────────────────────────────────────
+def _damaged(tmp_path, arr, kind) -> Path:
+    path = tmp_path / f"{kind}.tif"
+    if kind == "ends early":
+        write_single_strip(path, arr, icc=ICC, encoded_rows=len(arr) * 6 // 10)
+    else:                                         # 4 KiB of invalid codes mid-strip
+        stored = write_single_strip(path, arr, icc=ICC)
+        data = bytearray(path.read_bytes())
+        mid = len(data) - stored // 2
+        data[mid:mid + 4096] = b"\xff" * 4096
+        path.write_bytes(bytes(data))
+    return path
+
+
+@pytest.mark.parametrize("kind", ["ends early", "bad codes"])
+@pytest.mark.parametrize("rows", [3600, 600], ids=["huge strip", "strip under the cap"])
+def test_damaged_pixels_are_refused_never_printed_black(huge_strip, tmp_path, kind, rows):
+    _path, arr = huge_strip
+    path = _damaged(tmp_path, arr[:rows], kind)
+    expected_open = f"{path}[unlimited]" if rows == 3600 else str(path)
+    assert tiff_codecs.vips_loadpath(path) == expected_open          # the structure is sound
+    with pytest.raises(Z9PrintError, match=r"cannot be decoded \(LZW\): libtiff: .*damaged or "
+                                           r"truncated"):
+        PrintOps(None)._load_tiff_for_pdf(path)
+    with pytest.raises(Z9PrintError, match=r"cannot be decoded \(LZW\): libtiff: .*damaged or "
+                                           r"truncated"):
+        with pcl3gui.TiffRaster(path) as raster:
+            for _band in raster.bands(256):
+                pass
+    from webapp.backend.routes import files as files_route           # the preview shows what
+    assert files_route._render_tiff_preview(path).startswith(b"\x89PNG")    # can be decoded
+
+
+def test_libtiff_says_where_the_data_ends(huge_strip, tmp_path):
+    _path, arr = huge_strip
+    path = _damaged(tmp_path, arr, "ends early")
+    with pytest.raises(tiff_codecs.TiffDataError, match="Not enough data at scanline 2160"):
+        tiff_codecs.read_all(path)
+
+
+@pytest.mark.parametrize("pdl", ["PDF", "PCL3GUI"])
+def test_a_damaged_tiff_sends_nothing(huge_strip, tmp_path, pdl):
+    from webapp.backend.tests.test_pcl3gui import _ops_to, _Sink
+    _path, arr = huge_strip
+    path = _damaged(tmp_path, arr, "ends early")
+    job = _job(path)
+    job.pdl = pdl
+    job.icc_override = ICC
+    sink = _Sink()
+    with pytest.raises(Z9PrintError, match="damaged or truncated"):
+        _ops_to(sink).send(job, work_dir=tmp_path / "spool")
+    sink.srv.close()
+    assert sink.connections == 0 and not bytes(sink.data)
+    assert not [p for p in (tmp_path / "spool").rglob("*") if p.suffix in (".prn", ".pdf")]

@@ -42,15 +42,19 @@ def lzw_literal(data: bytes) -> bytes:
 
 def write_single_strip(path, arr: np.ndarray, *, compression: int = 5, icc: bytes | None = None,
                        ppi: int = 300, bytecount: int | None = None,
-                       truncate_to: int | None = None) -> int:
+                       truncate_to: int | None = None, encoded_rows: int | None = None) -> int:
     """Write ``arr`` (H, W, 3 or 4; uint8 or uint16) as a little-endian baseline TIFF, one strip.
 
     ``compression`` 5 (LZW, literal codes) or 1 (none). ``bytecount`` overrides the declared
-    StripByteCounts, ``truncate_to`` cuts the file: a damaged or truncated file. Returns the
-    stored size of the strip."""
+    StripByteCounts, ``truncate_to`` cuts the file: a damaged or truncated file.
+    ``encoded_rows`` stores only the first rows (a stream that ends early, its length declared
+    exactly): damaged data inside a sound file structure. Returns the stored size of the strip,
+    which ends the file."""
     H, W, S = arr.shape
     bits = 16 if arr.dtype == np.uint16 else 8
     raw = np.ascontiguousarray(arr.astype("<u2" if bits == 16 else np.uint8)).tobytes()
+    if encoded_rows is not None:
+        raw = raw[:encoded_rows * W * S * bits // 8]
     strip = lzw_literal(raw) if compression == 5 else raw
     extra = bytearray()
 

@@ -31,6 +31,16 @@ single huge strip of ArgyllCMS ``cctiff``'s LZW output, for example. ``unlimited
 and nothing else: the decoded pixels are libvips' own allocation either way, and libtiff's other
 checks stay. It is used only for such a file, after checking that each of its stored segments
 lies inside the file: libtiff then never holds more raw data than the file has.
+
+The print reads (``read_all``, ``SequentialBands``) are strict: libvips opens with
+``fail_on="error"``. By default libvips lets libtiff's decoding errors through and leaves the
+rest of the image at zero: a compressed stream that ends early or holds a bad code was printed
+with black rows, where tifffile (uncompressed, Deflate) refuses the same damage. The error is
+raised as ``TiffDataError``. The previews, which shrink with ``pyvips.Image.thumbnail`` instead,
+keep libvips' tolerance: they show what can be decoded. Not covered: libjpeg reports damaged
+JPEG data as a warning, not an error, so a damaged JPEG-compressed TIFF is still read, grey
+where the data is missing (``fail_on="warning"`` would also refuse sound files that only carry
+a libtiff warning).
 """
 from __future__ import annotations
 
@@ -65,6 +75,28 @@ class TiffStructureError(ValueError):
     """A strip or tile of the TIFF lies outside the file: its data is damaged or truncated."""
 
 
+class TiffDataError(ValueError):
+    """libtiff stopped decoding the pixels before the end of the image: the compressed data
+    is damaged or truncated."""
+
+
+def _decode(fn):
+    """Run a libvips call that decodes pixels; ``TiffDataError`` with libtiff's first reason
+    (its row included) if it fails. libvips' error buffer is shared by the whole process and
+    keeps what tolerant reads (the previews) reported without failing: it is cleared first, so
+    that the reason given is this read's (another thread's error during the read could still
+    mix in; the refusal itself does not depend on it)."""
+    import pyvips
+    pyvips.vips_lib.vips_error_clear()
+    try:
+        return fn()
+    except pyvips.Error as e:
+        reasons = [line.strip().split(":", 1)[1].strip() for line in str(e).splitlines()
+                   if line.strip().startswith("tiff2vips:")]
+        reason = reasons[0] if reasons else " ".join(str(e).split())
+        raise TiffDataError(f"libtiff: {reason}; the file is damaged or truncated") from e
+
+
 def vips_loadpath(path) -> str:
     """What libvips opens ``path`` with: the path itself, keeping libvips' cap on libtiff, or the
     path with ``[unlimited]`` for a compressed TIFF one of whose strips or tiles is stored in more
@@ -91,17 +123,20 @@ def vips_loadpath(path) -> str:
 
 
 def _open(path, access: str):
+    """A print read: strict, see the module docstring."""
     import pyvips
-    return pyvips.Image.new_from_file(vips_loadpath(path), access=access)
+    return pyvips.Image.new_from_file(vips_loadpath(path), access=access, fail_on="error")
 
 
 def read_all(path) -> np.ndarray:
-    """Whole first page through libvips: (H, W) for one band, else (H, W, bands)."""
+    """Whole first page through libvips: (H, W) for one band, else (H, W, bands).
+    ``TiffDataError`` if the pixels cannot all be decoded."""
     im = _open(path, "random")
     dtype = _VIPS_DTYPES.get(im.format)
     if dtype is None:
         raise ValueError(f"unsupported sample format {im.format}")
-    arr = np.frombuffer(im.write_to_memory(), dtype=dtype).reshape(im.height, im.width, im.bands)
+    data = _decode(im.write_to_memory)
+    arr = np.frombuffer(data, dtype=dtype).reshape(im.height, im.width, im.bands)
     return arr[..., 0] if im.bands == 1 else arr
 
 
@@ -117,8 +152,9 @@ class SequentialBands:
         self._region = pyvips.Region.new(self.image)
 
     def bands(self, max_rows: int) -> Iterator[tuple]:
+        """``TiffDataError`` at the first band whose pixels cannot all be decoded."""
         im = self.image
         for y0 in range(0, im.height, max_rows):
             h = min(max_rows, im.height - y0)
-            buf = self._region.fetch(0, y0, im.width, h)
+            buf = _decode(lambda: self._region.fetch(0, y0, im.width, h))
             yield y0, np.frombuffer(buf, dtype=self.dtype).reshape(h, im.width, im.bands)

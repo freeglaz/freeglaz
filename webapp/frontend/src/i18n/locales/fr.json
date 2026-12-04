@@ -237,7 +237,7 @@
     "modal_print_confirm_message": "Dernière vérification avant envoi à la Z9 : fichier, papier chargé et paramètres d'impression.",
     "modal_print_confirm_button": "Lancer l'impression",
     "modal_reprint_confirm_title": "Relancer cette impression ?",
-    "modal_reprint_confirm_message": "« {{name}} » sera renvoyé à la Z9 comme un nouveau tirage. Vérifiez le papier chargé avant de confirmer.",
+    "modal_reprint_confirm_message": "« {{name}} » sera renvoyé à la Z9 comme un nouveau tirage. Vérifiez le papier chargé avant de confirmer. La Z9 le réimprime tel qu'elle l'a reçu, par la même voie d'impression : le réglage de voie d'impression ne s'applique pas.",
     "modal_reprint_confirm_button": "Relancer",
     "action_print_oversized": "Imprimer · image trop grande",
     "action_print_blocked": "Impression impossible",
@@ -437,7 +437,9 @@
     "quality_kept_modes_not_read": "Modes de l'imprimante non lus : qualité conservée et transmise telle quelle, résultat non vérifié.",
     "gloss_as_conversion": "Comme pour la conversion de ce fichier.",
     "gloss_conversion_differs": "Ce fichier a été converti pour le Gloss Enhancer « {{conversion}} », pas pour ce réglage.",
-    "gloss_take_conversion": "Reprendre le réglage de la conversion"
+    "gloss_take_conversion": "Reprendre le réglage de la conversion",
+    "engine_used": "Voie d'impression : {{engine}}.",
+    "engine_from_settings": "Choisie dans Réglages → Impression, pour toutes les impressions."
   },
   "papers": {
     "section_favorites": "Favoris",
@@ -1023,7 +1025,10 @@
       "admin_pwd_hint": "Optionnel — requis seulement pour la file d’impression et les réglages admin. Affiché sur la Z9 : Menu → Connectivité → Configuration EWS.",
       "admin_pwd_set": "Mot de passe défini — laisser vide pour conserver",
       "admin_pwd_remove": "Retirer le mot de passe"
-    }
+    },
+    "printing_section_title": "Impression",
+    "print_engine_hint": "Utilisée par l'onglet Imprimer et par les chartes du profilage avec un instrument externe. Une charte lue par le spectrophotomètre intégré s'imprime en PDF ; la calibration et le profilage propres à l'imprimante, et les relances depuis la file, gardent leur propre voie. freeglaz le dit là où cela s'applique. Votre choix est conservé dans ce navigateur.",
+    "print_engine_pcl3gui_status": "Expérimental : raster 8 bits à la résolution du TIFF, fichiers TIFF seulement. Sur une Z9 Pro, il faut aussi l'activation dans Expérimental."
   },
   "inspector": {
     "title": "Inspecter le profil ICC",
@@ -1310,7 +1315,11 @@
     "unsupported_patch_count": "Nombre de patches hors limites pour l'estimation (1 à 10 000).",
     "estimate_needs_count": "Indiquez le nombre de patches (-f N) ou un .ti1 pour estimer le papier.",
     "gloss_unverified": "Impossible de vérifier la disponibilité du Gloss Enhancer pour ce papier : l'imprimante n'a pas répondu. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Relancez l'impression quand l'imprimante répond de nouveau.",
-    "gloss_unsupported": "L'imprimante indique que ce papier ne supporte pas le Gloss Enhancer prévu pour cette charte. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Pour ce papier, créez une charte sans Gloss Enhancer."
+    "gloss_unsupported": "L'imprimante indique que ce papier ne supporte pas le Gloss Enhancer prévu pour cette charte. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Pour ce papier, créez une charte sans Gloss Enhancer.",
+    "chart_engine_pdf_only": "Une charte lue par le spectrophotomètre intégré s'imprime en PDF seulement. Choisissez PDF dans Réglages → Impression pour l'imprimer.",
+    "pcl3gui_model_unsupported": "La voie PCL3GUI est disponible sur la Z9 (modèle de base), et sur une Z9 Pro avec son activation dans Réglages → Expérimental. Non imprimé.",
+    "pcl3gui_z9pro_roll_only": "PCL3GUI sur la Z9 Pro (expérimental) : rouleau seulement. Non imprimé.",
+    "pcl3gui_z9pro_gloss_off": "PCL3GUI sur la Z9 Pro (expérimental) : Gloss Enhancer désactivé seulement. Non imprimé."
   },
   "modify_mechanical": {
     "title": "Propriétés mécaniques",
@@ -1732,7 +1741,8 @@
     "profile_ranged": "Rangé (par papier)",
     "profile_done_local": "Profil construit (dans le dossier charte). Rangement par papier indisponible (imprimante non identifiée à la création).",
     "colprof_line": "Options colprof (génération du profil)",
-    "colprof_help": "aide colprof"
+    "colprof_help": "aide colprof",
+    "engine_imposed_pdf": "Voie d'impression : PDF, imposée pour une charte lue par le spectrophotomètre intégré (votre réglage : {{chosen}})."
   },
   "measure_qc": {
     "open": "Voir le détail",
@@ -2773,7 +2783,8 @@
         "resident_changed": "le profil résident du papier a changé",
         "clc_changed": "une CLC a été refaite",
         "first_pass_missing": "la charte de passe 1 a été supprimée",
-        "first_pass_print_unknown": "les conditions d'impression de la passe 1 ne sont pas connues"
+        "first_pass_print_unknown": "les conditions d'impression de la passe 1 ne sont pas connues",
+        "pdl_differs": "voie d'impression différente de la première passe"
       }
     },
     "run": {

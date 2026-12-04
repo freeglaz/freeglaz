@@ -14,7 +14,7 @@ export const FWA_REASONS = ['no_measurements', 'identity_unknown', 'no_spectra',
   'instrument_not_supported', 'condition_per_unit', 'condition_unknown', 'condition_not_m0'];
 
 /** Print condition check of a later pass (backend _strategy_print_check). */
-export const PRINT_CHECK_CODES = ['paper_differs', 'gloss_enhancer_differs', 'quality_differs',
+export const PRINT_CHECK_CODES = ['paper_differs', 'gloss_enhancer_differs', 'quality_differs', 'pdl_differs',
   'rendermode_differs', 'printer_differs', 'resident_changed', 'clc_changed', 'first_pass_missing',
   'first_pass_print_unknown'];
 

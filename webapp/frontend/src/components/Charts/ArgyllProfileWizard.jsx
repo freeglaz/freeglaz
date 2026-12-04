@@ -38,6 +38,8 @@ import TwoPassCompose from './TwoPassCompose.jsx';
 import StrategyRunPanel from './StrategyRunPanel.jsx';
 import StrategyBadge from './StrategyBadge.jsx';
 import OnePassCompose from './OnePassCompose.jsx';
+import { getStoredPrintEngine } from '../../hooks/usePrintEngine.js';
+import { getStoredPcl3guiZ9Pro } from '../../hooks/usePcl3guiZ9Pro.js';
 import { usePrinttargEstimate } from '../../hooks/usePrinttargEstimate.js';
 import {
   STRATEGY_TWO_PASS, activeRuns, currentPatches, formFromParams, offersQuasiRandomFallback,
@@ -108,6 +110,21 @@ function NSelect({ value, onChange, options, disabled = false }) {
       {(options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
   );
+}
+
+/** The engine a chart prints with: the Settings choice for an external-instrument chart;
+ *  PDF for a chart read by the built-in spectrophotometer (its scan positions are those of
+ *  the PDF page), said as imposed when the Settings choice differs. */
+export function chartEngine(chart, chosen = getStoredPrintEngine()) {
+  const external = chart?.layout === 'printtarg';
+  return { engine: external ? chosen : 'PDF', chosen, imposed: !external && chosen !== 'PDF' };
+}
+
+function chartEngineText(t, chart) {
+  const { engine, chosen, imposed } = chartEngine(chart);
+  const label = (e) => t(e === 'PCL3GUI' ? 'print.advanced_pdl_pcl3gui' : 'print.advanced_pdl_pdf');
+  return imposed ? t('chart_create.engine_imposed_pdf', { chosen: label(chosen) })
+                 : t('print.engine_used', { engine: label(engine) });
 }
 
 export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: modeProp = 'print', onDone, profile, initialChart = null,
@@ -687,7 +704,11 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
     }
     setConfirmPrint(false); setBusy(true); setError(null); setPhase('printing');
     try {
-      const info = await api.printChart(result.chart_id, { quality: 'HIGH', confirm_condition_warnings: confirmWarnings });
+      // The engine chosen in Settings, sent explicitly; a chart read by the built-in
+      // spectrophotometer is printed through PDF, as its confirmation said (chartEngine).
+      const info = await api.printChart(result.chart_id, {
+        quality: 'HIGH', confirm_condition_warnings: confirmWarnings,
+        pdl: chartEngine(result).engine, pcl3gui_z9pro: getStoredPcl3guiZ9Pro() });
       setSelected(result); setPrintInfo(info); setPhase('printed');
     } catch (e) {
       // later pass of a two-pass profiling: conditions checked BEFORE any paper is used
@@ -1307,7 +1328,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
         <ConfirmModal open
           icon={<AlertTriangle size={18} className="text-warn"/>}
           title={t('chart_create.print_confirm_title')}
-          message={resultExternal
+          message={(resultExternal
             ? (result?.media_source === 'sheet'
               ? t('measurement.print_confirm_sheet', { paper: paperName, instrument: instrumentLabel(t, result?.instrument),
                                                       ge: _geLabel(geStr),
@@ -1315,7 +1336,8 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
                                                       w: Math.round(result?.tiff_w_mm ?? 0), h: Math.round(result?.tiff_h_mm ?? 0) })
               : t('measurement.print_confirm', { paper: paperName, instrument: instrumentLabel(t, result?.instrument),
                                                 ge: _geLabel(geStr), mm: Math.round(result?.roll_length_mm ?? result?.tiff_h_mm ?? 0) }))
-            : t('chart_create.print_confirm', { paper: paperName, format: (result?.media_key || mediaKey).toUpperCase(), ge: _geLabel(geStr) })}
+            : t('chart_create.print_confirm', { paper: paperName, format: (result?.media_key || mediaKey).toUpperCase(), ge: _geLabel(geStr) }))
+            + '\n\n' + chartEngineText(t, result)}
           confirmLabel={t('chart_create.print_confirm_btn')}
           cancelLabel={t('common.cancel')}
           confirmKind="primary"

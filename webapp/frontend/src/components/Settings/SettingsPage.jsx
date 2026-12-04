@@ -9,13 +9,15 @@ import PrintersModal from './PrintersModal.jsx';
 import AboutSettings from './AboutSettings.jsx';
 import ConvertTabSetting from './ConvertTabSetting.jsx';
 import Pcl3guiZ9ProSetting from './Pcl3guiZ9ProSetting.jsx';
+import PrintEngineSetting from './PrintEngineSetting.jsx';
 
 /**
  * Settings page. `showConvertTab`/`onShowConvertTabChange` come from App (single
  * source of truth) so the Convert-tab toggle updates the nav live.
  */
 export default function SettingsPage({ showConvertTab = false, onShowConvertTabChange,
-                                       pcl3guiZ9Pro = false, onPcl3guiZ9ProChange }) {
+                                       pcl3guiZ9Pro = false, onPcl3guiZ9ProChange,
+                                       printEngine = 'PDF', onPrintEngineChange }) {
   const { t } = useTranslation();
   const [printersOpen, setPrintersOpen] = useState(false);
   return (
@@ -31,6 +33,13 @@ export default function SettingsPage({ showConvertTab = false, onShowConvertTabC
         <div className="bg-surface border border-border-soft rounded-xl p-5 max-w-2xl space-y-5">
           <LanguageSwitcher/>
           <ThemeSwitcher/>
+        </div>
+        <div className="bg-surface border border-border-soft rounded-xl p-5 max-w-2xl">
+          <h2 className="text-xs2 font-semibold uppercase tracking-wider
+                         text-accent mb-4 font-mono">
+            {t('settings.printing_section_title')}
+          </h2>
+          <PrintEngineSetting value={printEngine} onChange={onPrintEngineChange}/>
         </div>
         <div className="bg-surface border border-border-soft rounded-xl p-5 max-w-2xl space-y-5">
           <h2 className="text-xs2 font-semibold uppercase tracking-wider

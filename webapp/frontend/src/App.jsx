@@ -14,6 +14,7 @@ import { useQueue } from './hooks/useQueue.js';
 import { useRoute } from './hooks/useRoute.js';
 import { useShowConvertTab } from './hooks/useShowConvertTab.js';
 import { usePcl3guiZ9Pro } from './hooks/usePcl3guiZ9Pro.js';
+import { usePrintEngine } from './hooks/usePrintEngine.js';
 import { takeDroppedFile } from './lib/fileIO.js';
 import TopNav from './components/TopNav/TopNav.jsx';
 import PapersPage from './components/Papers/PapersPage.jsx';
@@ -56,9 +57,6 @@ const DEFAULT_ADVANCED = {
   // never takes over again (otherwise it would re-rotate the image on recompute).
   orientation: 0,
   orientationTouched: false,
-  // Page description language: PDF (default) or PCL3GUI (experimental raster path,
-  // Z9 base model, sheet or roll). Back to PDF on every launch.
-  pdl: 'PDF',
   // 16 -> 8-bit reduction of the PCL3GUI path: 'round' (default, historical behaviour),
   // 'bluenoise', 'ostromoukhov' or 'bluenoise_tri'. Back to 'round' on every launch;
   // never sent with the PDF path, which keeps 16 bits.
@@ -120,6 +118,8 @@ export default function App() {
   // Single source of truth here; passed to TopNav (gate) and Settings (control).
   const { showConvertTab, setShowConvertTab } = useShowConvertTab();
   const { pcl3guiZ9Pro, setPcl3guiZ9Pro } = usePcl3guiZ9Pro();
+  // Print engine (PDF / PCL3GUI): a Settings choice, no longer a per-job one.
+  const { printEngine, setPrintEngine } = usePrintEngine();
   const { status, stale, reconnect } = useStatus();
   const { file, error, load, loadFromId, loadDropped, clear, updatePreview, loading: fileLoading } = useFileLoader();
   const loadRef = useRef(load);   // stable handle for the Dock-drop listener (registered once, below)
@@ -304,9 +304,11 @@ export default function App() {
   // positionX is ignored, not erased (it comes back on another printer).
   const xLocked = horizontalLocked(status?.family, isRoll);
   // Memoized: a fresh object on every render would re-trigger the preview effect.
+  // The print engine comes from Settings (advanced.pdl is its read-only copy for the panel).
   const advancedEff = useMemo(
-    () => (xLocked && advanced.positionX != null ? { ...advanced, positionX: null } : advanced),
-    [xLocked, advanced],
+    () => ({ ...(xLocked && advanced.positionX != null ? { ...advanced, positionX: null } : advanced),
+             pdl: printEngine }),
+    [xLocked, advanced, printEngine],
   );
   // Gloss Enhancer shown and sent: the same rules as the Convert tab (lib/glossPolicy.js).
   // The explicit choice is kept as it is (a paper without the Gloss Enhancer sends OFF
@@ -656,7 +658,9 @@ export default function App() {
             showConvertTab={showConvertTab}
             onShowConvertTabChange={setShowConvertTab}
             pcl3guiZ9Pro={pcl3guiZ9Pro}
-            onPcl3guiZ9ProChange={setPcl3guiZ9Pro}/>
+            onPcl3guiZ9ProChange={setPcl3guiZ9Pro}
+            printEngine={printEngine}
+            onPrintEngineChange={setPrintEngine}/>
         ) : isLogsRoute ? (
           <LogsPage/>
         ) : isProfilsRoute ? (
@@ -826,7 +830,8 @@ export default function App() {
       <ConfirmModal
         open={confirmingPrint}
         title={t('print.modal_print_confirm_title')}
-        message={t('print.modal_print_confirm_message')}
+        message={`${t('print.modal_print_confirm_message')}\n\n${t('print.engine_used', {
+          engine: t(printEngine === 'PCL3GUI' ? 'print.advanced_pdl_pcl3gui' : 'print.advanced_pdl_pdf') })}`}
         confirmLabel={t('print.modal_print_confirm_button')}
         cancelLabel={t('common.cancel')}
         confirmKind="primary"

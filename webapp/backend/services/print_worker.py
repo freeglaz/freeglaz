@@ -173,6 +173,24 @@ def pcl3gui_model_issues(family: Optional[str], params: PrintParams,
     return out
 
 
+def engine_issues(family: Optional[str], params: PrintParams, media_source: Optional[str],
+                  job) -> list:
+    """``(code, text)`` refusals of the print engine asked for ``job``, before anything is
+    read from the printer or built: the same for every entry that prints (Print tab, charts).
+
+    PDF: none here. PCL3GUI: the printer model (``pcl3gui_model_issues``, Z9 Pro opt-in
+    included) and the job's parameters (``pcl3gui.static_issues``). The raster's own checks
+    run when its PRN is built (``pcl3gui.build_prn``). The engine asked is never replaced.
+    """
+    if job.pdl != "PCL3GUI":
+        return []
+    from lib.z9_client import pcl3gui
+    from webapp.backend.services import preview_messages as pm
+    out = list(pcl3gui_model_issues(family, params, media_source))
+    out += [(pm.pcl3gui_issue(t).code, t) for t in pcl3gui.static_issues(job)]
+    return out
+
+
 def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
                            family: Optional[str], *, paper_name: Optional[str] = None,
                            modes: Optional[dict] = None) -> tuple[list, dict]:
@@ -538,10 +556,8 @@ async def run_real_job(
             # Experimental path: Z9 base model, manual feed and roll (notes 181-184, 196);
             # Z9 Pro on the roll, GE OFF, only when opted in (note 200). Refused with the
             # reasons spelled out, before anything is built.
-            from lib.z9_client import pcl3gui
-            issues = [text for _, text in pcl3gui_model_issues(family, params,
-                                                               geometry.media_source)]
-            issues += pcl3gui.static_issues(job)
+            issues = [text for _, text in engine_issues(family, params,
+                                                        geometry.media_source, job)]
             if issues:
                 raise Z9PrintError("PCL3GUI: " + "; ".join(issues))
 

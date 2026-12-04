@@ -237,7 +237,7 @@
     "modal_print_confirm_message": "Final check before sending to the Z9: file, loaded paper and print parameters.",
     "modal_print_confirm_button": "Start printing",
     "modal_reprint_confirm_title": "Reprint this job?",
-    "modal_reprint_confirm_message": "« {{name}} » will be sent to the Z9 again as a new print. Check the loaded paper before confirming.",
+    "modal_reprint_confirm_message": "« {{name}} » will be sent to the Z9 again as a new print. Check the loaded paper before confirming. The printer reprints it as it received it, through the same print path: the Settings print path does not apply.",
     "modal_reprint_confirm_button": "Reprint",
     "action_print_oversized": "Print · image too large",
     "action_print_blocked": "Cannot print",
@@ -437,7 +437,9 @@
     "quality_kept_modes_not_read": "The printer's modes were not read: quality kept and sent as it is, result not verified.",
     "gloss_as_conversion": "As for this file's conversion.",
     "gloss_conversion_differs": "This file was converted for the Gloss Enhancer “{{conversion}}”, not for this setting.",
-    "gloss_take_conversion": "Use the conversion's setting"
+    "gloss_take_conversion": "Use the conversion's setting",
+    "engine_used": "Print path: {{engine}}.",
+    "engine_from_settings": "Chosen in Settings → Printing, for every print."
   },
   "papers": {
     "section_favorites": "Favorites",
@@ -1023,7 +1025,10 @@
       "admin_pwd_hint": "Optional — needed only for the print-job queue and admin settings. Shown on the Z9: Menu → Connectivity → EWS configuration.",
       "admin_pwd_set": "Password set — leave blank to keep",
       "admin_pwd_remove": "Remove password"
-    }
+    },
+    "printing_section_title": "Printing",
+    "print_engine_hint": "Used by the Print tab and by the charts of profiling with an external instrument. A chart read by the built-in spectrophotometer prints through PDF; the printer's own calibration and profiling, and reprints from the queue, keep their own path. freeglaz says so where it applies. Your choice is stored in this browser.",
+    "print_engine_pcl3gui_status": "Experimental: an 8-bit raster at the TIFF's own resolution, TIFF files only. On a Z9 Pro it also needs the opt-in under Experimental."
   },
   "inspector": {
     "title": "Inspect ICC profile",
@@ -1310,7 +1315,11 @@
     "unsupported_patch_count": "Patch count out of range for the estimate (1 to 10,000).",
     "estimate_needs_count": "Give the number of patches (-f N) or a .ti1 to estimate the paper.",
     "gloss_unverified": "The Gloss Enhancer could not be verified for this paper: the printer did not answer. The chart was not printed, to keep the characterisation conditions recorded with it. Print it again once the printer answers.",
-    "gloss_unsupported": "The printer reports that this paper does not support the Gloss Enhancer this chart was made for. The chart was not printed, to keep the characterisation conditions recorded with it. For this paper, create a chart without the Gloss Enhancer."
+    "gloss_unsupported": "The printer reports that this paper does not support the Gloss Enhancer this chart was made for. The chart was not printed, to keep the characterisation conditions recorded with it. For this paper, create a chart without the Gloss Enhancer.",
+    "chart_engine_pdf_only": "A chart read by the built-in spectrophotometer prints through PDF only. Choose PDF in Settings → Printing to print it.",
+    "pcl3gui_model_unsupported": "The PCL3GUI path is available on the Z9 (base model), and on a Z9 Pro with its opt-in under Settings → Experimental. Not printed.",
+    "pcl3gui_z9pro_roll_only": "PCL3GUI on the Z9 Pro (experimental): roll only. Not printed.",
+    "pcl3gui_z9pro_gloss_off": "PCL3GUI on the Z9 Pro (experimental): Gloss Enhancer OFF only. Not printed."
   },
   "modify_mechanical": {
     "title": "Mechanical Properties",
@@ -1732,7 +1741,8 @@
     "profile_ranged": "Filed (by paper)",
     "profile_done_local": "Profile built (in the chart folder). Filing by paper unavailable (printer not identified at creation).",
     "colprof_line": "colprof options (profile generation)",
-    "colprof_help": "colprof help"
+    "colprof_help": "colprof help",
+    "engine_imposed_pdf": "Print path: PDF, imposed for a chart read by the built-in spectrophotometer (your setting: {{chosen}})."
   },
   "measure_qc": {
     "open": "See details",
@@ -2773,7 +2783,8 @@
         "resident_changed": "the paper's resident profile changed",
         "clc_changed": "a CLC was run again",
         "first_pass_missing": "the pass 1 chart was deleted",
-        "first_pass_print_unknown": "the print conditions of pass 1 are not known"
+        "first_pass_print_unknown": "the print conditions of pass 1 are not known",
+        "pdl_differs": "print path differs from the first pass"
       }
     },
     "run": {

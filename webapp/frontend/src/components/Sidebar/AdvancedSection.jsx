@@ -191,12 +191,11 @@ export default function AdvancedSection({
                       { value: 'Niveaux de gris', label: t('print.advanced_render_grayscale') },
                     ]}/>
           </Row>
-          <Row label={t('print.advanced_pdl')}>
-            <Select value={value.pdl || 'PDF'} onChange={(v) => upd({ pdl: v })}
-                    options={[
-                      { value: 'PDF', label: t('print.advanced_pdl_pdf') },
-                      { value: 'PCL3GUI', label: t('print.advanced_pdl_pcl3gui') },
-                    ]}/>
+          <Row label={t('print.advanced_pdl')} help={t('print.engine_from_settings')}>
+            {/* Chosen in Settings → Printing for every print; shown here, not chosen here. */}
+            <span className="text-sm2 text-text-strong" data-testid="print-engine">
+              {t(value.pdl === 'PCL3GUI' ? 'print.advanced_pdl_pcl3gui' : 'print.advanced_pdl_pdf')}
+            </span>
           </Row>
           <p className="text-xs text-text-faint pb-1" data-testid="transmission-note">
             {t(transmission.key, transmission.params)}

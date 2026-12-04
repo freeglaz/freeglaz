@@ -39,7 +39,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -1185,6 +1185,11 @@ class PrintChartBody(BaseModel):
     # Later pass of a profiling strategy: print anyway despite the WARNINGS of the condition
     # check (resident or CLC changed since the first pass). Never overrides a blocking change.
     confirm_condition_warnings: bool = False
+    # Print engine chosen in Settings and sent explicitly by the interface: never replaced
+    # here. PCL3GUI prints an external-instrument (printtarg) chart only; pcl3gui_z9pro is
+    # the Settings opt-in of that path on a Z9 Pro (roll, Gloss Enhancer OFF).
+    pdl: Literal["PDF", "PCL3GUI"] = "PDF"
+    pcl3gui_z9pro: bool = False
 
 
 def _clc_state(z9, media_id: Optional[str]) -> Optional[dict]:
@@ -1237,6 +1242,11 @@ def _strategy_print_check(desc: dict, pp: dict, confirmed: bool) -> list:
         for key in ("quality", "rendermode"):
             if fpp.get(key) != pp.get(key):
                 blocking.append({"code": f"{key}_differs", "expected": fpp.get(key), "actual": pp.get(key)})
+        # The print engine of every pass is the first one's (a print before it was recorded
+        # went through PDF). A chart's PCL3GUI reduction is always the engine's default.
+        if (fpp.get("pdl") or "PDF") != (pp.get("pdl") or "PDF"):
+            blocking.append({"code": "pdl_differs", "expected": fpp.get("pdl") or "PDF",
+                             "actual": pp.get("pdl") or "PDF"})
         if fpp.get("printer_serial") and pp.get("printer_serial") and fpp["printer_serial"] != pp["printer_serial"]:
             blocking.append({"code": "printer_differs", "expected": fpp["printer_serial"],
                              "actual": pp["printer_serial"]})
@@ -1290,6 +1300,13 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
     tiff = d / desc["files"]["tiff"]
     if not tiff.is_file():
         raise HTTPException(404, detail="chart TIFF not found")
+    # A chart read by the built-in spectrophotometer prints through PDF only: its scan
+    # positions were established on the PDF page. Refused, never switched to PDF here.
+    if body.pdl != "PDF" and desc.get("layout") != _ptc.LAYOUT:
+        raise HTTPException(409, detail={
+            "code": "chart_engine_pdf_only", "engine": body.pdl,
+            "message": "A chart read by the built-in spectrophotometer prints through PDF only: "
+                       "not printed."})
 
     # ACTUALLY loaded paper (dims/id/source) — the chart must match it
     try:
@@ -1330,7 +1347,8 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
     info = TiffInfo.from_path(tiff)
     gloss = "FULLPAGE" if (cm.get("gloss_enhancer") == "FULLPAGE") else "OFF"
     params = PrintParams(gloss_enhancer=gloss, quality=body.quality, rendermode="COLOR",
-                         offset_x_mm=body.offset_x_mm, offset_y_mm=body.offset_y_mm)
+                         offset_x_mm=body.offset_x_mm, offset_y_mm=body.offset_y_mm,
+                         pdl=body.pdl, pcl3gui_z9pro=body.pcl3gui_z9pro)
     family = printer_model.classify(dashboard.get("identification"))
     try:
         geometry = print_geometry.compute_geometry(loaded, params, info.width_mm, info.height_mm,
@@ -1343,6 +1361,13 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
 
     job = print_worker._build_lib_job(
         tiff, params, loaded, geometry, original_filename=f"freeglaz-chart-{chart_id}.tif")
+    # The engine's own refusals, the Print tab's (Z9 Pro opt-in included), before anything is
+    # read from the printer or built. The TIFF goes as it is: no conversion, no resampling.
+    refused = print_worker.engine_issues(family, params, geometry.media_source, job)
+    if refused:
+        raise HTTPException(409, detail={
+            "code": refused[0][0], "engine": body.pdl, "issues": [t for _, t in refused],
+            "message": f"{body.pdl}: " + "; ".join(t for _, t in refused)})
 
     # Embed the resident read FRESH at the print go (L == F), like the photo
     # path. The chart TIFF still carries its generation-time tag (descriptive
@@ -1372,6 +1397,7 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
         "resident_icc_sha256": hashlib_sha256(bytes(icc)) if isinstance(icc, (bytes, bytearray)) else None,
         "clc": _clc_state(z9, loaded.id),
         "offset_x_mm": body.offset_x_mm, "offset_y_mm": body.offset_y_mm,
+        "pdl": params.pdl,
     }
     st = desc.get("strategy") or {}
     if st.get("run") and st["run"] != chart_id:
@@ -1383,6 +1409,10 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
         result = PrintOps(z9).send(job)
     except Exception as e:  # noqa: BLE001 (geometry/preflight/send → clear message)
         raise HTTPException(422, detail=f"Print refused: {e}")
+    q = getattr(result, "quantization", None)
+    if params.pdl == "PCL3GUI" and q:
+        # The 16 -> 8-bit reduction as applied to this print (source depth, method).
+        print_params["quantization"] = {k: v for k, v in dict(q).items() if k != "seconds"}
 
     if desc.get("layout") == _ptc.LAYOUT:
         # External-instrument chart: chartread reads it from its .ti2, the built-in
@@ -1424,7 +1454,7 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
                                   encoding="utf-8")
 
     return {
-        "ok": True, "chart_id": chart_id, "gloss": gloss,
+        "ok": True, "chart_id": chart_id, "gloss": gloss, "pdl": params.pdl,
         "paper": loaded.name, "duration_s": round(getattr(result, "duration_seconds", 0.0), 1),
     }
 

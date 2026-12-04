@@ -69,6 +69,26 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.17-rc.5" date="2026-12-05" type="development">
+      <description>
+        <p>
+          Release candidate, not a final release. Corrective, for the Z9 Pro;
+          everything else is identical to 0.1.17-rc.4.
+        </p>
+        <ul>
+          <li>PCL3GUI on the Z9 Pro no longer needs its own setting: the print
+          path chosen in Settings, Printing, is the only choice. On the Z9 Pro it
+          still prints on the first roll only, and has never been printed there:
+          the preview says so.</li>
+          <li>PCL3GUI on the Z9 Pro takes the Gloss Enhancer like every other
+          print: on a paper the printer confirms capable, with the resident
+          profile of the same Gloss Enhancer, never changed silently. Profiling
+          with an external instrument works with or without it.</li>
+          <li>The PDF path on a Z9 Pro roll now warns that one side of the image
+          may be cut off, as seen on a 50-inch roll.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.17-rc.4" date="2026-12-04" type="development">
       <description>
         <p>

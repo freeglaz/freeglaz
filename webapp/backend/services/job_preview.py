@@ -138,12 +138,10 @@ def _load_first_page(source: Path) -> Optional[Image.Image]:
     suffix = source.suffix.lower()
     if suffix in (".tif", ".tiff"):
         try:
-            try:
-                return _tiff_small_rgb(str(source))
-            except Exception:  # noqa: BLE001 — pyvips.Error: single huge strip, memory ceiling
-                # Same retry as the upload preview (routes/files.py): lift libvips'
-                # memory ceiling for this one decode.
-                return _tiff_small_rgb(str(source) + "[unlimited]")
+            # Same opening as the upload preview and the print paths: "[unlimited]" only for
+            # a compressed strip or tile too large for libvips' cap, inside the file.
+            from lib.z9_client import tiff_codecs
+            return _tiff_small_rgb(tiff_codecs.vips_loadpath(source))
         except Exception:  # noqa: BLE001 — we log and return None
             logger.exception("job_preview: impossible de lire TIFF %s", source)
             return None

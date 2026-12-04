@@ -9,13 +9,12 @@ decode in this environment; the uncompressed (-N) output fixes it, pixels identi
 (A/B) apply_cctiff(uncompressed=True) → -N ; default False keeps LZW (non-regression).
 (D.1) -N output is PIXEL-IDENTICAL to the LZW output (proven, not asserted).
 (D.3) a real -N device output is readable by Print AND preview.
-(C)   preview retries with [unlimited] on the libvips memory error (unit, hermetic).
+(C)   the preview opens through tiff_codecs.vips_loadpath, once (unit, hermetic).
 """
 import subprocess
 from pathlib import Path
 
 import numpy as np
-import pyvips
 import pytest
 import tifffile
 
@@ -99,18 +98,14 @@ def test_uncompressed_device_output_readable_by_print_and_preview(tmp_path):
     assert out_pdf.exists() and out_pdf.stat().st_size > 0
 
 
-def test_preview_retries_with_unlimited_on_libvips_memory_error(monkeypatch, tmp_path):
-    """C: on the libvips memory error (single huge strip), _render_tiff_preview
-    retries once with the [unlimited] loadpath. Hermetic — no libvips decode."""
+def test_preview_opens_through_the_shared_loadpath(monkeypatch, tmp_path):
+    """C: the preview decodes once, with what tiff_codecs.vips_loadpath decides for the file
+    ("[unlimited]" only for a compressed strip too large for libvips' cap, inside the file),
+    the same decision as the print paths; no blind retry. Hermetic: no libvips decode."""
     calls = []
-
-    def fake_thumb(loadpath: str) -> bytes:
-        calls.append(loadpath)
-        if "[unlimited]" not in loadpath:
-            raise pyvips.Error("unable to copy to memory")   # first attempt trips the limit
-        return b"\x89PNG-ok"
-
-    monkeypatch.setattr(files_route, "_tiff_thumbnail_png", fake_thumb)
-    out = files_route._render_tiff_preview(tmp_path / "device.tif")
-    assert out == b"\x89PNG-ok"
-    assert len(calls) == 2 and calls[0].endswith("device.tif") and calls[1].endswith("device.tif[unlimited]")
+    monkeypatch.setattr(files_route.tiff_codecs, "vips_loadpath",
+                        lambda p: f"{p}[unlimited]")
+    monkeypatch.setattr(files_route, "_tiff_thumbnail_png",
+                        lambda loadpath: calls.append(loadpath) or b"\x89PNG-ok")
+    assert files_route._render_tiff_preview(tmp_path / "device.tif") == b"\x89PNG-ok"
+    assert calls == [f"{tmp_path / 'device.tif'}[unlimited]"]

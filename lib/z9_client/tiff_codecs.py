@@ -20,6 +20,17 @@ JPEG, ZSTD or WebP need the optional ``imagecodecs`` package, which freeglaz doe
 ship. libvips (``pyvips``, already a dependency for previews) decodes all of them, so
 it is the fallback for those compressions. Lossless codecs give the very same samples
 whichever library decodes them; no colour conversion is involved either way.
+
+Every TIFF libvips opens here goes through ``vips_loadpath``. While libtiff reads a TIFF for
+libvips, the memory libtiff itself holds at once is capped at 50 MiB, unless the file is opened
+with the loader option ``unlimited`` (libvips ``foreign/tiff.c``:
+``TIFFOpenOptionsSetMaxCumulatedMemAlloc``). For a compressed strip or tile, libtiff reads the
+stored segment whole into its own buffer, so a segment stored in more than about 48 MiB cannot be
+read under that cap (measured with libvips 8.18.4: 48 MiB read, 50 MiB refused). This is the
+single huge strip of ArgyllCMS ``cctiff``'s LZW output, for example. ``unlimited`` lifts that cap
+and nothing else: the decoded pixels are libvips' own allocation either way, and libtiff's other
+checks stay. It is used only for such a file, after checking that each of its stored segments
+lies inside the file: libtiff then never holds more raw data than the file has.
 """
 from __future__ import annotations
 
@@ -27,6 +38,10 @@ from pathlib import Path
 from typing import Iterator
 
 import numpy as np
+
+# Stored size of a compressed strip or tile above which libvips opens the TIFF "unlimited"
+# (libvips' cap on libtiff: 50 MiB at once; room left for libtiff's other allocations).
+VIPS_SEGMENT_LIMIT_BYTES = 32 * 1024 * 1024
 
 # TIFF Compression values tifffile decodes without imagecodecs.
 TIFFFILE_NATIVE = frozenset({1, 8, 32946, 32773, 34925})   # none, Deflate x2, PackBits, LZMA
@@ -46,9 +61,38 @@ def tifffile_decodes(compression: int) -> bool:
     return int(compression) in TIFFFILE_NATIVE or _imagecodecs_available()
 
 
+class TiffStructureError(ValueError):
+    """A strip or tile of the TIFF lies outside the file: its data is damaged or truncated."""
+
+
+def vips_loadpath(path) -> str:
+    """What libvips opens ``path`` with: the path itself, keeping libvips' cap on libtiff, or the
+    path with ``[unlimited]`` for a compressed TIFF one of whose strips or tiles is stored in more
+    than VIPS_SEGMENT_LIMIT_BYTES (see the module docstring), once every stored segment of its
+    first page has been found inside the file. Raises ``TiffStructureError`` otherwise. An
+    uncompressed TIFF keeps the cap: libtiff reads its strips straight into libvips' buffer."""
+    from tifffile import TiffFile
+    p = Path(path)
+    with TiffFile(p) as tif:
+        page = tif.pages[0]
+        if int(page.compression) == 1:
+            return str(p)
+        counts, offsets = page.databytecounts, page.dataoffsets
+        if max(counts, default=0) <= VIPS_SEGMENT_LIMIT_BYTES:
+            return str(p)
+        size = p.stat().st_size
+        for i, (offset, count) in enumerate(zip(offsets, counts)):
+            if count and (offset < 0 or offset + count > size):
+                kind = "tile" if page.is_tiled else "strip"
+                raise TiffStructureError(
+                    f"{kind} {i} of the TIFF declares {count} bytes at offset {offset}, beyond "
+                    f"the end of the {size}-byte file: the file is damaged or truncated")
+    return str(p) + "[unlimited]"
+
+
 def _open(path, access: str):
     import pyvips
-    return pyvips.Image.new_from_file(str(path), access=access)
+    return pyvips.Image.new_from_file(vips_loadpath(path), access=access)
 
 
 def read_all(path) -> np.ndarray:

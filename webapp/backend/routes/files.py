@@ -26,6 +26,7 @@ import pyvips
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
+from lib.z9_client import tiff_codecs
 from webapp.backend.models import FileInfo
 from webapp.backend.services import file_storage
 from webapp.backend.services.file_inspector import to_file_info
@@ -157,19 +158,12 @@ def _render_tiff_preview(path: Path) -> bytes:
     we fall back to the previous strip-all behaviour (raw pixels, untagged —
     dull but never broken).
 
-    A TIFF stored as a single very large strip (e.g. cctiff device outputs, or an
-    externally-made single-strip file) trips libvips' DoS memory ceiling on decode
-    ("unable to copy to memory") — the ``thumbnail`` shrink-on-load cannot random-
-    access such a file. The upload gate already validated the pixels, so on that
-    failure we retry once with the ``[unlimited]`` loader option (memory ceiling
-    removed for this one decode).
+    A compressed TIFF stored as a single very large strip (e.g. cctiff's LZW output) cannot
+    be read under libvips' cap on libtiff's memory: ``tiff_codecs.vips_loadpath`` opens it
+    ``[unlimited]``, the same decision as the print paths, once its strips are found inside
+    the file (a damaged one is refused, ``TiffStructureError``).
     """
-    try:
-        return _tiff_thumbnail_png(str(path))
-    except pyvips.Error as e:
-        logger.info("Preview: %s tripped the libvips memory limit — retrying "
-                    "[unlimited] (%s).", path.name, str(e).splitlines()[0])
-        return _tiff_thumbnail_png(str(path) + "[unlimited]")
+    return _tiff_thumbnail_png(tiff_codecs.vips_loadpath(path))
 
 
 def _tiff_thumbnail_png(loadpath: str) -> bytes:

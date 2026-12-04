@@ -61,6 +61,18 @@ INFO_PDF_BYTES = 1_000_000_000
 WARN_DISK_FRACTION = 0.5
 
 
+# ISO 32000-1, annex C: PDF writers are advised to keep a page within 14,400 × 14,400 units of
+# default user space (200 inches at 1/72 inch: 5080 mm), and readers on 32-bit machines are
+# expected to handle integers up to 2^31 − 1 (a stream's /Length is one). Recommendations
+# sized for readers, not limits of the format: pikepdf, QPDF and the preflight write and read
+# beyond them (note 199, a 6 m page and a 2.29 GB stream). How the Z9's PDF interpreter handles
+# them is not verified: said in the technical details, never refused, nothing changed (no
+# UserUnit, same geometry).
+PDF_ADVISED_PAGE_UNITS = 14400
+PDF_ADVISED_PAGE_MM = PDF_ADVISED_PAGE_UNITS / 72 * 25.4
+PDF_ADVISED_MAX_INT = 2**31 - 1
+
+
 @dataclass(frozen=True)
 class PdfCost:
     width: int
@@ -227,6 +239,39 @@ def assess(cost: PdfCost, folder, *, memory=None, free: Optional[int] = None,
                            f"Long transmission: about {cost.send_s:.0f} s",
                            {"seconds": cost.send_s}))
     return out
+
+
+def page_finding(page_w_mm: float, page_h_mm: float,
+                 pjl_length_mm: Optional[float] = None) -> Optional[Finding]:
+    """The PDF page (MediaBox, not the image nor the PJL page) beyond 14,400 units: unverified
+    on the Z9, never a limit shown as established."""
+    if max(page_w_mm, page_h_mm) / 25.4 * 72 <= PDF_ADVISED_PAGE_UNITS:
+        return None
+    params = {"page_w_mm": round(page_w_mm, 1), "page_h_mm": round(page_h_mm, 1),
+              "advised_mm": round(PDF_ADVISED_PAGE_MM, 1)}
+    if pjl_length_mm is not None:
+        params["pjl_length_mm"] = round(pjl_length_mm, 1)
+    return Finding("unverified", "pdf_page_over_200in",
+                   f"PDF page (MediaBox) of {page_w_mm:.1f} x {page_h_mm:.1f} mm, beyond 200 inches "
+                   f"({PDF_ADVISED_PAGE_MM:.0f} mm), the page size ISO 32000 advises PDF writers to "
+                   "stay within: how the printer's PDF interpreter handles it is not verified. "
+                   "Nothing is changed (no UserUnit, same geometry).", params)
+
+
+def stream_finding(stream_bytes: int, raw_bytes: int, *, measured: bool) -> Optional[Finding]:
+    """The image stream's /Length beyond 2^31 − 1: ``measured`` once compressed, otherwise an
+    estimate before building (the raw volume is not the stream's length)."""
+    if stream_bytes <= PDF_ADVISED_MAX_INT:
+        return None
+    what = ("The PDF's image stream is" if measured else
+            "The compressed image may reach (estimate)")
+    return Finding("unverified", "pdf_stream_over_2gib",
+                   f"{what} {stream_bytes / 1e9:.2f} GB (raw pixels {raw_bytes / 1e9:.2f} GB): a "
+                   "/Length beyond 2^31 - 1, the largest integer ISO 32000 expects 32-bit PDF "
+                   "readers to handle. Not verified on the printer."
+                   + ("" if measured else " The real length is checked once compressed."),
+                   {"stream_bytes": stream_bytes, "raw_bytes": raw_bytes,
+                    "measured": measured})
 
 
 def resources_facts(cost: PdfCost, folder, *, memory=None, free=None, in_memory=None) -> dict:

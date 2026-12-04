@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { messagesOf } from '../../lib/previewMessages.js';
+import { messagesOf, messageText } from '../../lib/previewMessages.js';
 import { detailsModel } from '../../lib/technicalDetails.js';
 import {
   formatBytes, formatDuration, formatMegapixels, reserveItems,
@@ -24,6 +24,9 @@ function Detail({ label, children, testid }) {
     </div>
   );
 }
+
+// PDF path: beyond what ISO 32000 advises, not verified on the Z9 (never a refusal).
+const PDF_UNVERIFIED = ['pdf_page_over_200in', 'pdf_stream_over_2gib'];
 
 /**
  * Technical details of the print, both paths (note 198): one organisation, collapsed by
@@ -243,6 +246,11 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
               <Detail label={t('print.pcl3gui_d_send')}>
                 {t('print.pdf_d_send_value', { time: formatDuration(pdfCost.send_s, lang) })}
               </Detail>
+              {messagesOf(preview, 'technical').filter((x) => PDF_UNVERIFIED.includes(x.code)).map((x) => (
+                <p key={x.code} className="text-tiny text-text-muted py-0.5" data-testid={`details-unverified-${x.code}`}>
+                  {messageText(t, (k) => i18n.exists(k), x, lang)}
+                </p>
+              ))}
             </Section>
           )}
         </div>

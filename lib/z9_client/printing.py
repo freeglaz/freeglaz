@@ -286,6 +286,15 @@ def z9pro_roll_image_x_mm(roll_w_mm: float, offset_x_mm: float, image_w_mm: floa
     return (roll_w_mm - page_mm) / 2 + left_mm
 
 
+def pdf_page_mm(job: "PrintJob") -> tuple:
+    """(width, height) in mm of the PDF page (MediaBox) ``_build_pdf`` makes for ``job``: the
+    same arithmetic (tested against the built PDFs). Not the image, not the PJL page."""
+    if job.page_layout == PAGE_LAYOUT_Z9PRO_ROLL:
+        return job.sheet_w_mm, job.sheet_h_mm
+    right_margin_mm = MECHANICAL_MARGINS_MM[job.media_source]["right"]
+    return job.offset_x_mm + job.image_w_mm + right_margin_mm, job.sheet_h_mm
+
+
 def _require_space(folder: Path, need: int, what: str) -> None:
     """``Z9ResourceError`` (``disk_insufficient``) when ``folder``'s file system cannot hold
     ``need`` more bytes: checked before writing, so nothing is written. An unknown free space
@@ -835,7 +844,7 @@ class PrintOps:
     # -- Step 1: PDF/X-4 construction ----------------------------
 
     def build_pdfx4(self, job: PrintJob, output_pdf: Union[str, Path], *,
-                    prn_follows: bool = False) -> Path:
+                    prn_follows: bool = False, report: Optional[dict] = None) -> Path:
         """
         Generate a freeglaz-compliant 16-bit PDF/X-4 from the source TIFF.
 
@@ -853,6 +862,8 @@ class PrintOps:
         :param prn_follows: the PRN will be written beside it (``send``): once the stream is
             compressed, and before anything is written, the free space must hold both;
             otherwise the PDF alone. ``Z9ResourceError`` (``disk_insufficient``) if not.
+        :param report: filled with ``stream_bytes`` and ``raw_bytes`` (the image stream once
+            compressed, and the pixels it holds), when given.
         :return: Path of the created PDF
         """
         if not job.tiff_path:
@@ -890,6 +901,7 @@ class PrintOps:
             output_pdf=output_pdf,
             job=job,
             prn_follows=prn_follows,
+            report=report,
         )
 
         return output_pdf
@@ -1140,7 +1152,9 @@ class PrintOps:
             if job.tiff_path:
                 self._assess_pdf_resources(job, work_dir, result)
                 progress("pdf", output=pdf_path)
-                self.build_pdfx4(job, pdf_path, prn_follows=True)
+                built: dict = {}
+                self.build_pdfx4(job, pdf_path, prn_follows=True, report=built)
+                self._note_large_pdf(job, built, result)
             else:
                 pdf_path = Path(job.pdf_path)
 
@@ -1205,6 +1219,22 @@ class PrintOps:
             if f.kind == "risk":
                 logger.warning("Resources, %s: %s", f.code, f.text)
                 result.warnings.append(f.text)
+
+    def _note_large_pdf(self, job: PrintJob, built: dict, result: PrintResult) -> None:
+        """The built PDF against what is not verified on the Z9 (``pdf_resources``): the page
+        beyond 200 inches, the image stream's real length beyond 2^31 − 1. Logged and in
+        ``result.warnings``; the job goes on unchanged."""
+        from . import pdf_resources
+        logger.info("PDF image stream: %d bytes for %d bytes of pixels",
+                    built.get("stream_bytes", 0), built.get("raw_bytes", 0))
+        found = [pdf_resources.page_finding(*pdf_page_mm(job),
+                                            pjl_length_mm=pjl_geometry(job)["paperlength"]
+                                            / PJL_PER_MM),
+                 pdf_resources.stream_finding(built.get("stream_bytes", 0),
+                                              built.get("raw_bytes", 0), measured=True)]
+        for f in filter(None, found):
+            logger.warning("Not verified on the Z9, %s: %s", f.code, f.text)
+            result.warnings.append(f.text)
 
     def _transmit(self, prn_path: Path, total: int, progress) -> int:
         """Send a built PRN, both print paths: ``sending`` progress in bytes sent of ``total``
@@ -1364,7 +1394,8 @@ class PrintOps:
         return raw, w, h, icc_data
 
     def _build_pdf(self, raw, px_w, px_h, icc_data, icc_name,
-                   output_pdf: Path, job: PrintJob, prn_follows: bool = False):
+                   output_pdf: Path, job: PrintJob, prn_follows: bool = False,
+                   report: Optional[dict] = None):
         """
         Build the PDF/X-4 according to the freeglaz formula.
 
@@ -1416,6 +1447,8 @@ class PrintOps:
         # free space is checked before anything is written (with the PRN beside it, in send).
         compressed = zlib.compress(raw, level=6)
         from . import pdf_resources
+        if report is not None:
+            report.update(stream_bytes=len(compressed), raw_bytes=len(raw))
         pdf_need = len(compressed) + len(icc_data) + pdf_resources.PDF_OVERHEAD_BYTES
         _require_space(Path(output_pdf).parent,
                        pdf_need * 2 + pdf_resources.PRN_HEADER_BYTES if prn_follows else pdf_need,

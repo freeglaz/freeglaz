@@ -114,6 +114,9 @@ CODES: dict[str, str] = {
     "memory_risk": "risk",
     "disk_short": "risk",
     "workdir_in_memory": "info",
+    # PDF path: beyond what ISO 32000 advises, not verified on the Z9 (never refused)
+    "pdf_page_over_200in": "experience_limit",
+    "pdf_stream_over_2gib": "experience_limit",
     # PCL3GUI path: facts and qualification
     "long_preparation": "info",
     "long_transmission": "info",

@@ -153,7 +153,11 @@ def print_preview(
         file_messages = [m for m in file_messages if m.code != "pdf_promoted_16bit"]
     pdf_info = None
     if params.pdl != "PCL3GUI" and file_info.kind == "tiff" and not pm.has_errors(file_messages):
-        p_messages, pdf_info = pdf_resources_preview(src)
+        lib_job = None
+        if loaded is not None and geometry is not None:
+            from webapp.backend.services.print_worker import _build_lib_job
+            lib_job = _build_lib_job(src, params, loaded, geometry)
+        p_messages, pdf_info = pdf_resources_preview(src, lib_job)
         messages += p_messages
     if geometry is None:
         geometry = _empty_geometry(eff_w_mm, eff_h_mm)
@@ -206,11 +210,14 @@ def print_preview(
     )
 
 
-def pdf_resources_preview(source) -> tuple[list, Optional[dict]]:
+def pdf_resources_preview(source, job=None) -> tuple[list, Optional[dict]]:
     """Messages and facts of the PDF path's resources for a TIFF, before any print: the
     estimate from the header (lib ``pdf_resources``) against what this computer has now, for
-    a job built in the working storage. The print does the same assessment again, at the go."""
+    a job built in the working storage. The print does the same assessment again, at the go.
+    With the lib ``job`` (printer and geometry known), the PDF page beyond 200 inches; and the
+    image stream's estimate beyond 2^31 − 1: unverified on the Z9, technical details only."""
     from lib.z9_client import host_resources, pdf_resources
+    from lib.z9_client.printing import PJL_PER_MM, pdf_page_mm, pjl_geometry
     from webapp.backend.services import work_storage
     try:
         cost = pdf_resources.estimate(source)
@@ -220,6 +227,12 @@ def pdf_resources_preview(source) -> tuple[list, Optional[dict]]:
         found = pdf_resources.assess(cost, folder, memory=mem, free=free, in_memory=in_memory)
         facts = pdf_resources.resources_facts(cost, folder, memory=mem, free=free,
                                               in_memory=in_memory)
+        if job is not None:
+            found.append(pdf_resources.page_finding(
+                *pdf_page_mm(job), pjl_length_mm=pjl_geometry(job)["paperlength"] / PJL_PER_MM))
+        found.append(pdf_resources.stream_finding(cost.stream_estimate_bytes,
+                                                  cost.pdf_pixel_bytes, measured=False))
+        found = [f for f in found if f is not None]
     except Exception as e:  # noqa: BLE001 — an estimate never breaks the preview
         logger.info("PDF resources not estimated for %s (%s: %s)", source, type(e).__name__, e)
         return [], None

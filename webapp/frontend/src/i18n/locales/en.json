@@ -2909,6 +2909,8 @@
     "memory_risk": "Preparing this print needs about {{need_bytes}} of memory (estimate); {{available_bytes}} available now. The computer may slow down or the preparation may fail: close other applications first.",
     "disk_short": "This print may need about {{need_bytes}} of temporary disk space (estimate), more than the {{free_bytes}} free in {{folder}}. Its real size is known once compressed: if the space is still missing then, it stops before writing anything.",
     "workdir_in_memory": "The working folder {{folder}} is held in memory: the print files, about {{need_bytes}}, will take memory too.",
+    "pdf_page_over_200in": "PDF page of {{page_w_mm}} × {{page_h_mm}} mm (MediaBox; PJL page {{pjl_length_mm}} mm long), beyond 200 inches ({{advised_mm}} mm), the page size ISO 32000 advises PDF writers to stay within: how the printer handles it is not verified (experience, not a known limit).",
+    "pdf_stream_over_2gib": "Compressed image possibly over 2 GiB (estimate {{stream_bytes}}; raw pixels {{raw_bytes}}): a length beyond 2^31 − 1, the largest integer ISO 32000 expects 32-bit PDF readers to handle; not verified on the printer. The real length is checked once compressed.",
     "long_preparation": "Long preparation: about {{seconds}} before sending.",
     "long_transmission": "Large print file: sending may take up to about {{seconds}} and cannot be cancelled once started.",
     "pcl3gui_qualified": "Settings already printed on a Z9.",

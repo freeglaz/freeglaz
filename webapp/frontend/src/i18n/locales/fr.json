@@ -2909,6 +2909,8 @@
     "memory_risk": "La préparation de cette impression demande environ {{need_bytes}} de mémoire (estimation) ; {{available_bytes}} disponibles en ce moment. L'ordinateur peut ralentir ou la préparation échouer : fermez d'abord les autres applications.",
     "disk_short": "Cette impression peut demander environ {{need_bytes}} d'espace disque temporaire (estimation), plus que les {{free_bytes}} libres dans {{folder}}. Sa taille réelle est connue une fois compressée : si l'espace manque encore, elle s'arrête avant d'écrire quoi que ce soit.",
     "workdir_in_memory": "Le dossier de travail {{folder}} est en mémoire : les fichiers d'impression, environ {{need_bytes}}, occuperont aussi de la mémoire.",
+    "pdf_page_over_200in": "Page PDF de {{page_w_mm}} × {{page_h_mm}} mm (MediaBox ; page PJL de {{pjl_length_mm}} mm), au-delà de 200 pouces ({{advised_mm}} mm), la taille de page que l'ISO 32000 conseille aux producteurs de PDF de ne pas dépasser : son traitement par l'imprimante n'est pas vérifié (expérience, pas une limite connue).",
+    "pdf_stream_over_2gib": "Image compressée pouvant dépasser 2 Gio (estimation {{stream_bytes}} ; pixels bruts {{raw_bytes}}) : une longueur au-delà de 2^31 − 1, le plus grand entier que l'ISO 32000 attend des lecteurs PDF 32 bits ; non vérifié sur l'imprimante. La longueur réelle est contrôlée une fois compressée.",
     "long_preparation": "Préparation longue : environ {{seconds}} avant l'envoi.",
     "long_transmission": "Fichier d'impression volumineux : l'envoi peut durer jusqu'à environ {{seconds}} et ne pourra plus être annulé une fois commencé.",
     "pcl3gui_qualified": "Réglages déjà imprimés sur une Z9.",

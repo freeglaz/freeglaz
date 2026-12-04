@@ -24,10 +24,11 @@ whichever library decodes them; no colour conversion is involved either way.
 Every TIFF libvips opens here goes through ``vips_loadpath``. While libtiff reads a TIFF for
 libvips, the memory libtiff itself holds at once is capped at 50 MiB, unless the file is opened
 with the loader option ``unlimited`` (libvips ``foreign/tiff.c``:
-``TIFFOpenOptionsSetMaxCumulatedMemAlloc``). For a compressed strip or tile, libtiff reads the
-stored segment whole into its own buffer, so a segment stored in more than about 48 MiB cannot be
-read under that cap (measured with libvips 8.18.4: 48 MiB read, 50 MiB refused). This is the
-single huge strip of ArgyllCMS ``cctiff``'s LZW output, for example. ``unlimited`` lifts that cap
+``TIFFOpenOptionsSetMaxCumulatedMemAlloc``). libtiff reads a stored strip or tile whole into its
+own buffer, so a segment stored in more than about 48 MiB cannot be read under that cap
+(measured with libvips 8.18.4: 48 MiB read, 50 MiB refused). This is the single huge strip of
+ArgyllCMS ``cctiff``'s LZW output, for example, or an uncompressed TIFF in several large strips.
+Only a single uncompressed strip escapes it: libtiff splits it into rows itself. ``unlimited`` lifts that cap
 and nothing else: the decoded pixels are libvips' own allocation either way, and libtiff's other
 checks stay. It is used only for such a file, after checking that each of its stored segments
 lies inside the file: libtiff then never holds more raw data than the file has.
@@ -99,18 +100,18 @@ def _decode(fn):
 
 def vips_loadpath(path) -> str:
     """What libvips opens ``path`` with: the path itself, keeping libvips' cap on libtiff, or the
-    path with ``[unlimited]`` for a compressed TIFF one of whose strips or tiles is stored in more
-    than VIPS_SEGMENT_LIMIT_BYTES (see the module docstring), once every stored segment of its
-    first page has been found inside the file. Raises ``TiffStructureError`` otherwise. An
-    uncompressed TIFF keeps the cap: libtiff reads its strips straight into libvips' buffer."""
+    path with ``[unlimited]`` for a TIFF one of whose strips or tiles is stored in more than
+    VIPS_SEGMENT_LIMIT_BYTES (see the module docstring), once every stored segment of its first
+    page has been found inside the file. Raises ``TiffStructureError`` otherwise. A single
+    uncompressed strip keeps the cap: libtiff splits it into rows itself."""
     from tifffile import TiffFile
     p = Path(path)
     with TiffFile(p) as tif:
         page = tif.pages[0]
-        if int(page.compression) == 1:
-            return str(p)
         counts, offsets = page.databytecounts, page.dataoffsets
         if max(counts, default=0) <= VIPS_SEGMENT_LIMIT_BYTES:
+            return str(p)
+        if int(page.compression) == 1 and not page.is_tiled and len(counts) == 1:
             return str(p)
         size = p.stat().st_size
         for i, (offset, count) in enumerate(zip(offsets, counts)):

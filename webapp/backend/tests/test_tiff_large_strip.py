@@ -93,15 +93,31 @@ def test_the_previews_open_it(huge_strip):
 
 
 # ── when the cap is lifted, and when it is not ────────────────────────────────
-def test_the_cap_is_kept_unless_a_compressed_segment_needs_it(huge_strip, tmp_path):
+def test_the_cap_is_kept_unless_a_segment_needs_it(huge_strip, tmp_path):
+    from webapp.backend.routes import files as files_route
     path, arr = huge_strip
     assert tiff_codecs.vips_loadpath(path) == f"{path}[unlimited]"
     small = tmp_path / "small_lzw.tif"
     write_single_strip(small, arr[:300], icc=ICC)                    # 4.3 MB stored
     assert tiff_codecs.vips_loadpath(small) == str(small)
-    plain = tmp_path / "plain.tif"                                   # uncompressed, 52 MB strip:
-    write_single_strip(plain, arr, compression=1, icc=ICC)           # read straight, no raw buffer
+    plain = tmp_path / "plain.tif"                                   # uncompressed, one 52 MB
+    write_single_strip(plain, arr, compression=1, icc=ICC)           # strip: libtiff splits it
     assert tiff_codecs.vips_loadpath(plain) == str(plain)
+    assert files_route._render_tiff_preview(plain).startswith(b"\x89PNG")    # under the cap
+
+
+def test_an_uncompressed_tiff_in_several_large_strips_opens(tmp_path):
+    """Two uncompressed strips of 60 MB: libtiff reads each whole, beyond libvips' cap; the
+    preview failed (422) once the blind "[unlimited]" retry was gone."""
+    import tifffile
+    from webapp.backend.routes import files as files_route
+    from webapp.backend.services import job_preview
+    arr = np.random.default_rng(4).integers(0, 65536, (5000, 4000, 3), dtype=np.uint16)
+    path = tmp_path / "two_strips.tif"
+    tifffile.imwrite(path, arr, photometric="rgb", rowsperstrip=2500, iccprofile=ICC)
+    assert tiff_codecs.vips_loadpath(path) == f"{path}[unlimited]"
+    assert files_route._render_tiff_preview(path).startswith(b"\x89PNG")
+    assert job_preview._load_first_page(path) is not None
 
 
 def test_a_damaged_strip_is_refused_before_the_cap_is_lifted(huge_strip, tmp_path):

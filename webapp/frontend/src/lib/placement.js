@@ -38,10 +38,10 @@ export function isCenteredX(effX, centerX) {
 }
 
 // ─── Z9 Pro on a roll ──────────────────────────────────────────────────────
-// The backend lays a Z9 Pro roll print out with page_layout "z9pro_roll": same
-// PJL as the economical roll (LEFTMARGIN 5 mm), the image drawn under the PJL
-// window the Pro centres on the roll → the image is centred and its horizontal
-// position cannot be moved (a non-zero X delta is refused by the backend).
+// On a Z9 Pro roll the printer sets the horizontal position (freeglaz note 200):
+// same PJL and PDF as the economical roll (LEFTMARGIN 5 mm), the page placed
+// across the roll by the Pro. The preview shows it centred, an indication only,
+// and the horizontal position cannot be moved (a non-zero X delta is refused).
 
 /** True when the horizontal position is fixed: a Z9 Pro printing on a roll.
  *  Unknown family (null) or any other printer: false (historical behaviour). */
@@ -54,8 +54,8 @@ const PJL_PER_MM = (72 / 25.4) * 10;
 const RIGHTMARGIN_PJL = 142;
 const pjl = (mm) => Math.round(mm * PJL_PER_MM);
 
-/** Where the image lands on a Z9 Pro roll (mm from the left edge), as the
- *  backend's z9pro_roll_image_x_mm: inside the centred PJL window. Used only
+/** Where the preview shows the image on a Z9 Pro roll (mm from the left edge),
+ *  as the backend's z9pro_roll_image_x_mm: centred, an indication. Used only
  *  before the first preview; the backend's auto_x_mm is the source of truth.
  *  Returns null if a dimension is missing. */
 export function z9proRollImageX(rollWidthMm, imageWidthMm, leftMarginMm = ROLL_ECON_MARGIN_MM) {

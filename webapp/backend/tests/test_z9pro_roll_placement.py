@@ -1,11 +1,15 @@
-"""Z9 Pro on a roll: the PDF page is the measured roll and the image is drawn
-under the PJL window the Pro centres on the roll; the PJL header is unchanged.
+"""Z9 Pro on a roll: the historical layout of August 2026, the same PDF and PJL as
+every other printer (freeglaz note 200).
+
+The "z9pro_roll" layout (MediaBox = the measured roll, image under a window
+assumed centred on the roll, rc.1 to rc.3) made the Pro clip a chart on a 24-inch
+roll by (roll - PAPERWIDTH) / 2, measured at 49.7 mm: it is no longer chosen.
+Kept for the Pro roll: the economical PJL margins (5 mm), a fixed horizontal
+position, the refusals below, and a displayed position centred on the roll, which
+is an indication of where the Pro puts the page, not a guarantee.
 
 Reference case (print of 2026-11-23): image 1230 x 98 mm, roll measured at
-1268.8 mm, economical roll (margins 5 mm), GE off. Before the fix the MediaBox
-was PAPERWIDTH (1240 mm) with the image at x = 5 mm, and the Pro cut ~14 mm on
-one side. Expected now: MediaBox 1268.8 mm, image at ~19.4 mm, ~19.4 mm of paper
-on each side. Nothing here talks to a printer.
+1268.8 mm, economical roll (margins 5 mm), GE off. Nothing here talks to a printer.
 """
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +24,7 @@ from tifffile import imwrite
 
 from lib.z9_client.exceptions import Z9GeometryError
 from lib.z9_client.printing import (
-    PAGE_LAYOUT_PAPERWIDTH, PAGE_LAYOUT_Z9PRO_ROLL, PJL_PER_MM, PrintJob, PrintOps,
+    PAGE_LAYOUT_PAPERWIDTH, PAGE_LAYOUT_Z9PRO_ROLL, PrintJob, PrintOps,
     mm_to_pjl, mm_to_pt, paperwidth_pjl, z9pro_roll_image_x_mm,
 )
 from webapp.backend.main import app
@@ -104,19 +108,22 @@ def _page(pdf: Path):
 # ─── the reference case ─────────────────────────────────────────────────────
 def test_reference_case_geometry():
     g = compute_geometry(_roll(), _params(), IMG_W, IMG_H, family="z9pro")
-    assert g.page_layout == PAGE_LAYOUT_Z9PRO_ROLL
+    assert g.page_layout == PAGE_LAYOUT_PAPERWIDTH
     assert (g.pjl_left_margin_mm, g.pjl_top_margin_mm) == (5.0, 5.0)     # what PJL gets
-    assert g.image_x_mm == pytest.approx(19.4, abs=0.02)                 # where it lands
+    assert g.image_x_mm == pytest.approx(19.4, abs=0.02)                 # shown: an indication
     assert g.auto_x_mm == g.image_x_mm and g.centered_x
     assert g.margin_left_mm == pytest.approx(g.margin_right_mm, abs=0.05)
     assert g.sheet_width_mm == ROLL and g.sheet_height_mm == pytest.approx(108.0)
     assert detect_geometry_issues(g, g.media_source) == ([], [])
 
 
-def test_reference_case_pjl_unchanged_and_pdf_centred(tmp_path):
+def test_reference_case_pro_prints_the_historical_pdf(tmp_path):
+    """The Pro's PRN is the one any other printer gets: PJL line for line, and the
+    PDF byte for byte but for the /ID QPDF draws for each file."""
+    import re
     g_pro, pro = _job(tmp_path, _roll(), "z9pro")
     g_old, old = _job(tmp_path, _roll(), None)                 # the historical layout
-    assert (pro.page_layout, old.page_layout) == (PAGE_LAYOUT_Z9PRO_ROLL, PAGE_LAYOUT_PAPERWIDTH)
+    assert pro.page_layout == old.page_layout == PAGE_LAYOUT_PAPERWIDTH
     pdf_pro, prn_pro = _build(tmp_path, pro, "pro")
     pdf_old, prn_old = _build(tmp_path, old, "old")
     # PJL: identical, line for line (UUID and timestamps aside)
@@ -124,18 +131,12 @@ def test_reference_case_pjl_unchanged_and_pdf_centred(tmp_path):
     params = PrintOps.inspect_prn(prn_pro)["params"]
     assert (params["PAPERWIDTH"], params["LEFTMARGIN"], params["RIGHTMARGIN"]) == ("35150", "142", "142")
     assert (params["GLOSSENHANCER"], params["MEDIASOURCE"]) == ("OFF", "ROLL")
-    # PDF: before = PAPERWIDTH page, image at 5 mm; after = roll page, image centred
-    w, x, y, iw, ih = _page(pdf_old)
-    assert (w, x, y) == (pytest.approx(1240.0, abs=0.01), pytest.approx(5.0), pytest.approx(5.0))
+    # PDF: the PAPERWIDTH page (1240 mm), image at 5 mm, as before rc.1
+    no_id = lambda p: re.sub(rb"/ID \[<[0-9a-f]+><[0-9a-f]+>\]", b"", p.read_bytes())  # noqa: E731
+    assert no_id(pdf_pro) == no_id(pdf_old)
     w, x, y, iw, ih = _page(pdf_pro)
-    assert w == pytest.approx(ROLL, abs=1e-6)
-    assert x == pytest.approx(19.4, abs=0.02) and y == pytest.approx(5.0)
+    assert (w, x, y) == (pytest.approx(1240.0, abs=0.01), pytest.approx(5.0), pytest.approx(5.0))
     assert (iw, ih) == (pytest.approx(IMG_W), pytest.approx(IMG_H))
-    assert (w - x - iw) == pytest.approx(x, abs=0.05)                     # ~19.4 mm each side
-    # the image sits exactly under the centred PJL window (reduced by the margins)
-    page_mm = int(params["PAPERWIDTH"]) / PJL_PER_MM
-    window_left = (ROLL - page_mm) / 2 + int(params["LEFTMARGIN"]) / PJL_PER_MM
-    assert x == pytest.approx(window_left, abs=1e-6)
 
 
 def test_gloss_enhancer_on_keeps_the_same_pjl(tmp_path):
@@ -243,7 +244,7 @@ def test_paperwidth_helper_matches_what_build_prn_emits(tmp_path):
 def test_lib_job_carries_the_pjl_margins_and_the_layout(tmp_path):
     g, job = _job(tmp_path, _roll(), "z9pro")
     assert (job.offset_x_mm, job.offset_y_mm) == (g.pjl_left_margin_mm, g.pjl_top_margin_mm) == (5.0, 5.0)
-    assert job.page_layout == g.page_layout == PAGE_LAYOUT_Z9PRO_ROLL
+    assert job.page_layout == g.page_layout == PAGE_LAYOUT_PAPERWIDTH
     assert job.sheet_w_mm == ROLL
 
 
@@ -283,7 +284,7 @@ def test_preview_on_a_z9pro_roll(client, tmp_path):
     fid = _upload(client, _tiff(tmp_path, IMG_W, IMG_H, px_per_mm=8), "image/tiff")   # 203 dpi
     data = client.post("/api/print/preview", json={"file_id": fid, "params": {}}).json()
     g = data["geometry"]
-    assert g["page_layout"] == "z9pro_roll" and g["pjl_left_margin_mm"] == 5.0
+    assert g["page_layout"] == "paperwidth" and g["pjl_left_margin_mm"] == 5.0
     assert g["image_x_mm"] == pytest.approx(19.4, abs=0.02) and g["auto_x_mm"] == g["image_x_mm"]
     assert data["can_print"] is True and not data["blocking_issues"]
     moved = client.post("/api/print/preview", json={"file_id": fid, "params": {"offset_x_mm": 30}}).json()

@@ -31,7 +31,7 @@ from lib.z9_client import Z9Client, Z9Error
 from lib.z9_client.client import PRINTABLE_MEDIA_SOURCES
 from lib.z9_client.printer_model import FAMILY_Z9_PRO
 from lib.z9_client.printing import (
-    MECHANICAL_MARGINS_MM, PAGE_LAYOUT_PAPERWIDTH, PAGE_LAYOUT_Z9PRO_ROLL,
+    MECHANICAL_MARGINS_MM, PAGE_LAYOUT_PAPERWIDTH,
     _get_icc_profile_description, z9pro_roll_image_x_mm,
 )
 from webapp.backend.services.icc_identity import icc_color_hash
@@ -152,13 +152,16 @@ def compute_geometry(
     The directional overflows are computed from the image bounding box
     (at its absolute position) vs this printable area.
 
-    ``family`` (``printer_model``: z9 / z9pro / designjet / None) selects the
-    **Z9 Pro roll** layout: same PJL as the economical roll (LEFTMARGIN 5 mm,
-    TOPMARGIN 5 mm + delta), but the image lands where the Pro centres the PJL
-    window, i.e. centred on the roll (``page_layout = "z9pro_roll"``). The
-    displayed position (``image_x_mm``) and the PJL margins
-    (``pjl_left_margin_mm``) then differ. Only the vertical delta is accepted
-    there; every other family keeps the historical placement.
+    ``family`` (``printer_model``: z9 / z9pro / designjet / None) marks the
+    **Z9 Pro roll**: same PJL and same PDF as the economical roll of every other
+    printer (LEFTMARGIN 5 mm, TOPMARGIN 5 mm + delta; MediaBox = PAPERWIDTH,
+    ``page_layout = "paperwidth"``, the August 2026 layout). Where the Pro puts
+    that page across the roll is its own choice: the displayed position
+    (``image_x_mm``, centred on the roll) is an indication, not a guarantee, and
+    differs from the PJL margins (``pjl_left_margin_mm``). Only the vertical delta
+    is accepted there. The "z9pro_roll" layout (MediaBox = roll) is no longer
+    chosen: on a 24-inch roll the Pro clipped its image by (roll - PAPERWIDTH) / 2
+    (freeglaz note 200).
 
     Raises ``UnsupportedMediaSource`` when the paper is on a source freeglaz
     does not print on (see ``print_source_issue``), ``UnsupportedPlacement``
@@ -208,12 +211,12 @@ def compute_geometry(
     image_x = auto_x + params.offset_x_mm
     image_y = auto_y + params.offset_y_mm
     # What goes into PJL (LEFTMARGIN / TOPMARGIN): the position itself, except on
-    # a Z9 Pro roll where it stays the economical 5 mm while the image lands in
-    # the window the Pro centres on the roll.
+    # a Z9 Pro roll where it stays the economical 5 mm and the PDF keeps the
+    # historical layout; the position shown is then the centre of the roll, where
+    # the Pro was seen placing that page (note 141), never guaranteed.
     pjl_left, pjl_top = image_x, image_y
     page_layout = PAGE_LAYOUT_PAPERWIDTH
     if z9pro_roll:
-        page_layout = PAGE_LAYOUT_Z9PRO_ROLL
         auto_x = image_x = z9pro_roll_image_x_mm(sheet_w, pjl_left, image_w_mm)
         centered_x = True
 
@@ -278,7 +281,7 @@ def _check_z9pro_roll(loaded: LoadedPaper, params: PrintParams) -> None:
             "z9pro_roll_no_virtual_document")
     if params.offset_x_mm != 0.0:
         raise UnsupportedPlacement(
-            "Z9 Pro on a roll: the image is centred on the roll, the horizontal position cannot be moved",
+            "Z9 Pro on a roll: the printer sets the horizontal position, it cannot be moved",
             "z9pro_roll_position_fixed")
 
 

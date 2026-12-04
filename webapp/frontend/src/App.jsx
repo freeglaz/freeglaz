@@ -294,8 +294,8 @@ export default function App() {
 
   const isRoll = status?.paper?.kind === 'roll';
   const geom = file?.preview?.geometry;
-  // Z9 Pro on a roll: the image is centred, the horizontal position is fixed
-  // (backend page_layout "z9pro_roll"). Decided from the status (family + roll)
+  // Z9 Pro on a roll: the horizontal position is fixed and set by the printer;
+  // the preview shows it centred, an indication only. Decided from the status (family + roll)
   // so that the first preview request already sends no X delta; a stored
   // positionX is ignored, not erased (it comes back on another printer).
   const xLocked = horizontalLocked(status?.family, isRoll);
@@ -359,7 +359,8 @@ export default function App() {
   const centerDisabled = !geomStale && isCenteredNow;
   // Honest "centered" indicator (Viewer): lit only if FRESH and actually
   // centered. Sheet = offset-aware backend flags; roll = X only.
-  const centeredIndicator = !geomStale && (isRoll
+  // Never lit on a Z9 Pro roll: the printer sets the horizontal position there.
+  const centeredIndicator = !geomStale && !xLocked && (isRoll
     ? isCenteredNow
     : Boolean(geom?.centered_x && geom?.centered_y));
 

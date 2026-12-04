@@ -85,7 +85,10 @@ def test_the_engine_dies_with_its_driver_and_the_orphan_case_is_real(tmp_path):
             results[mode] = _wait_gone(pid, 3.0)
         finally:
             if not _gone(pid):
-                os.killpg(pid, signal.SIGKILL)
+                try:                            # it may end between the check and the kill
+                    os.killpg(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 _wait_gone(pid, 3.0)
     assert results == {"ctty": True, "no-ctty": False}
 

@@ -69,6 +69,23 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.17-rc.4" date="2026-12-04" type="development">
+      <description>
+        <p>
+          Release candidate, not a final release. Corrective only: on a Z9 Pro
+          roll, the PDF page is laid out again as before 0.1.17-rc.1, as on
+          every other printer. Since 0.1.17-rc.1 a wider page made the Z9 Pro
+          cut off one side of the image on a 24-inch roll, such as the last
+          column of a measurement chart.
+        </p>
+        <p>
+          The print instructions sent to the printer are unchanged. On a Z9 Pro
+          roll the preview shows the image centred as an indication only: the
+          printer decides the horizontal position. Everything else is identical
+          to 0.1.17-rc.3.
+        </p>
+      </description>
+    </release>
     <release version="0.1.17-rc.3" date="2026-11-30" type="development">
       <description>
         <p>

@@ -54,7 +54,7 @@ def test_preview_pro_roll_is_printable_with_a_warning(monkeypatch, tmp_path, ge)
 
 @pytest.mark.parametrize("model,source,needle", [
     (PRO, "ROLL2", "ROLL2"),                                   # first roll only
-    ("HP DesignJet T1700 44in", "ROLL", "the Z9 (base model) and the Z9 Pro only"),
+    ("HP DesignJet T1700 44in", "ROLL", "DesignJet Z9 and Z9 Pro only"),
 ])
 def test_preview_refusals_kept(monkeypatch, tmp_path, model, source, needle):
     data = _roll_preview(monkeypatch, tmp_path, {**PCL3GUI, "pcl3gui_z9pro": True},
@@ -173,4 +173,4 @@ def test_worker_refuses_another_designjet(monkeypatch, tmp_path):
                               {**PCL3GUI, "gloss_enhancer": "OFF", "pcl3gui_z9pro": True},
                               model="HP DesignJet T1700 44in")
     assert sent == [] and events[-1].stage.value == "error"
-    assert "the Z9 (base model) and the Z9 Pro only" in events[-1].message
+    assert "DesignJet Z9 and Z9 Pro only" in events[-1].message

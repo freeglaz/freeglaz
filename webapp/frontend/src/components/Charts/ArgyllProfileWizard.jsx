@@ -1900,7 +1900,6 @@ function MethodChooser({ t, method, availability, onMethod, ptOptions, instrumen
             <ColumnsOption t={t} columns={columnsOpt.columns} sideBySide={layout.sideBySide !== false}
                            onChange={(v) => onLayoutChoice({ ...layout, sideBySide: v })}/>
           )}
-          <p className="text-tiny text-text-faint leading-snug">{t('measurement.to_verify_physically')}</p>
         </div>
       )}
     </div>
@@ -2162,16 +2161,10 @@ function PrinttargPreviewView({ t, result, family, printBlockedBy, dev }) {
         </div>
       ))}
       {printBlockedBy && <MediaNotice t={t} check={printBlockedBy}/>}
-      <div className="grid grid-cols-2 gap-2 text-tiny leading-snug">
-        <div className="rounded-md border border-border-soft bg-sunken/50 px-3 py-2 space-y-0.5" data-block="established">
-          <div className="font-semibold text-text-strong">{t('measurement.preview.established_title')}</div>
-          <p className="text-text-muted">{t('measurement.preview.established')}</p>
-        </div>
-        <div className="rounded-md border border-icc-warn/40 bg-icc-warn/10 px-3 py-2 space-y-0.5" data-block="to_verify">
-          <div className="font-semibold text-text-strong">{t('measurement.preview.to_verify_title')}</div>
-          <p className="text-text-muted">{t('measurement.preview.to_verify')}</p>
-          {family !== 'z9' && <p className="text-text-muted">{t('measurement.preview.color_not_proven')}</p>}
-        </div>
+      <div className="rounded-md border border-icc-warn/40 bg-icc-warn/10 px-3 py-2 space-y-0.5 text-tiny leading-snug" data-block="to_verify">
+        <div className="font-semibold text-text-strong">{t('measurement.preview.to_verify_title')}</div>
+        <p className="text-text-muted">{t('measurement.preview.to_verify')}</p>
+        {family !== 'z9' && <p className="text-text-muted">{t('measurement.preview.color_not_proven')}</p>}
       </div>
       {dev && (
         <p className="text-tiny text-text-faint font-mono">layout=printtarg · roll_layout={p.rollLayout} · {p.stripOrder} · patch 1 {p.patch1Side}</p>

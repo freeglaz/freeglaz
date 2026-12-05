@@ -169,13 +169,14 @@ assert(/Ni l'une ni l'autre n'est une mesure physique/.test(frq.reported_paper_h
   const frp = JSON.parse(read(join(src, 'i18n/locales/fr.json'))).print;
   const enp = JSON.parse(read(join(src, 'i18n/locales/en.json'))).print;
   assert(!('pcl3gui_reserve_roll' in frp) && !('pcl3gui_reserve_roll' in enp), 'roll reserve text gone (fr, en)');
-  assert(frp.pcl3gui_reserve_size.includes('{{printed}}') && enp.pcl3gui_reserve_size.includes('{{printed}}'), 'size: the printed rasters listed');
+  assert(['{{w}}', '{{h}}'].every((v) => frp.pcl3gui_reserve_size.includes(v) && enp.pcl3gui_reserve_size.includes(v)),
+    'size: this raster, without the laboratory prints');
   for (const k of ['details_qualification_on_sheet', 'pcl3gui_reserve_size', 'pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider', 'pcl3gui_reserve_page_length',
     'pcl3gui_d_size', 'pcl3gui_d_size_value', 'pcl3gui_source_MANUALFEED', 'pcl3gui_source_ROLL']) {
     assert(k in frp && k in enp, `print.${k} in fr and en`);
   }
-  assert(!frp.details_qualification_print_value.includes('feuille manuelle')
-    && frp.details_qualification_print_value.includes('{{source}}'), 'reference print: source from the run, not hard-coded');
+  assert(!('details_qualification_print_value' in frp) && !('pcl3gui_other_media' in enp),
+    'no laboratory print (printer, firmware, paper, date) in the details (note 185 §5 ter)');
   for (const k of ['pcl3gui_reserve_rows', 'pcl3gui_reserve_rows_wider']) {
     assert(/avant l'encodage/.test(frp[k]) && /mesurée à la construction du PRN/.test(frp[k]), `${k}: estimate, then measured (fr)`);
     assert(/before encoding/.test(enp[k]) && /measured when the PRN is built/.test(enp[k]), `${k}: estimate, then measured (en)`);

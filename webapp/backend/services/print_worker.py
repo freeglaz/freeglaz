@@ -164,10 +164,10 @@ def pcl3gui_model_issues(family: Optional[str], params: PrintParams,
         return []
     if family != printer_model.FAMILY_Z9_PRO:
         return [("pcl3gui_model_unsupported",
-                 "PCL3GUI is available on the Z9 (base model) and the Z9 Pro only")]
+                 "PCL3GUI is available on the DesignJet Z9 and Z9 Pro only")]
     if media_source is not None and media_source != "ROLL":
         return [("pcl3gui_z9pro_roll_only",
-                 "PCL3GUI on the Z9 Pro (experimental): roll only")]
+                 "PCL3GUI on the Z9 Pro prints on the first roll only")]
     return []
 
 
@@ -225,8 +225,8 @@ def pcl3gui_preview_issues(source: Path, params: PrintParams, geometry,
     if family == printer_model.FAMILY_Z9_PRO and geometry is not None and not model_issues:
         messages.append(pm.msg(
             "pcl3gui_z9pro_experimental",
-            "PCL3GUI on the Z9 Pro is experimental: never printed on a Z9 Pro, the printer "
-            "may refuse the job or print it wrongly, and it sets the horizontal position"))
+            "Z9 Pro with PCL3GUI: job acceptance, image placement and Gloss Enhancer "
+            "coverage are not guaranteed"))
     if geometry is None:
         return messages, info
     is_tiff = source.suffix.lower() in (".tif", ".tiff")

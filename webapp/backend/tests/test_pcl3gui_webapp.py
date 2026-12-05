@@ -127,7 +127,7 @@ def test_preview_pdf_default_unchanged(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("params,model,ppi,needle", [
     ({"pdl": "PCL3GUI"}, "HP DesignJet Z9+ Pro 64in", 600, "roll only"),   # first roll only
-    ({"pdl": "PCL3GUI"}, "HP DesignJet T1700 44in", 600, "the Z9 (base model) and the Z9 Pro only"),
+    ({"pdl": "PCL3GUI"}, "HP DesignJet T1700 44in", 600, "DesignJet Z9 and Z9 Pro only"),
 ])
 def test_preview_pcl3gui_blocks(monkeypatch, tmp_path, params, model, ppi, needle):
     data = _preview(monkeypatch, tmp_path, params, model=model, ppi=ppi)

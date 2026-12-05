@@ -25,7 +25,7 @@ function Detail({ label, children, testid }) {
   );
 }
 
-// PDF path: beyond what ISO 32000 advises, not verified on the Z9 (never a refusal).
+// PDF path: beyond what ISO 32000 advises, acceptance not guaranteed (never a refusal).
 const PDF_UNVERIFIED = ['pdf_page_over_200in', 'pdf_stream_over_2gib'];
 
 /**
@@ -45,7 +45,6 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
   const nf = new Intl.NumberFormat(lang);
   const m = detailsModel(preview, pdl, lang);
   const p = preview?.pcl3gui || null;
-  const run = p?.qualification || null;
   const cost = p?.cost || null;
   // PDF path: what building the PDF needs (estimates from the TIFF's header) and what the
   // computer has now; the same "Job" section as the PCL3GUI path's cost.
@@ -151,17 +150,6 @@ export default function TechnicalDetails({ preview, pdl, requested, quantization
               <Detail label={t('print.details_qualification_status')} testid="details-qualification-status">
                 {t(`print.details_qualification_${m.status}`)}
               </Detail>
-              {run && (
-                <Detail label={t('print.details_qualification_print')} testid="details-qualification-print">
-                  {t('print.details_qualification_print_value', {
-                    mode: run.recorded_mode, passes: run.passes, printer: run.printer,
-                    firmware: run.firmware, media: run.media, date: run.date,
-                    source: t(`print.pcl3gui_source_${run.media_source}`, { defaultValue: run.media_source }),
-                    pw: nf.format(run.max_width_px ?? 0), ph: nf.format(run.max_rows ?? 0),
-                  })}
-                  {p.same_media === false && ` ${t('print.pcl3gui_other_media', { media: run.media })}`}
-                </Detail>
-              )}
               {technical.includes('pcl3gui_mode_not_declared') && (
                 <p className="text-tiny text-text-muted py-0.5">{t('preview_msg.pcl3gui_mode_not_declared')}</p>
               )}

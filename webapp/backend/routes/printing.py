@@ -141,8 +141,8 @@ def print_preview(
                     and params.pdl != "PCL3GUI"):
                 messages.append(pm.msg(
                     "z9pro_pdf_crop_risk",
-                    "PDF path on a Z9 Pro roll: one side of the image may be cut off (seen "
-                    "on a 50-inch roll, not resolved)"))
+                    "Z9 Pro: the image may be clipped horizontally when printing PDF on a "
+                    "roll"))
     copies_info = print_geometry.copies_paper_estimate(geometry, params.copies)
     pcl3gui_info = None
     if params.pdl == "PCL3GUI":

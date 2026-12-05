@@ -305,7 +305,7 @@ def test_preview_roll_keeps_free_placement(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("model,source,needle", [
-    ("HP DesignJet T1700 44in", "ROLL", "the Z9 (base model) and the Z9 Pro only"),
+    ("HP DesignJet T1700 44in", "ROLL", "DesignJet Z9 and Z9 Pro only"),
     ("HP DesignJet Z9+ Pro 64in", "ROLL2", "ROLL2"),
     ("HP DesignJet Z9+ 24in", "ROLL2", "ROLL2"),
 ])

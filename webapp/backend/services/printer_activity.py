@@ -16,11 +16,17 @@
 
 """What freeglaz is doing with the printer right now, for the operations that must not
 overlap one another: a SOL session (measurement, coupled or not), a print being prepared
-or sent, a colour calibration, a remote restart. Each keeps its own state; this only reads
-them and says which one is in the way."""
+or sent, a colour calibration, a remote restart. Each keeps its own state; this reads them
+and says which one is in the way.
+
+A request that reads the printer before anything is sent (resident profile, print modes...)
+takes a claim (:func:`claimed`) for that time: it is in the way from its start, not only from
+its first byte."""
 from __future__ import annotations
 
-from typing import Iterable, Optional
+import threading
+from contextlib import contextmanager
+from typing import Iterable, List, Optional
 
 MEASUREMENT, PRINT, CALIBRATION, RESTART = "measurement", "print", "calibration", "restart"
 _REFUSALS = {
@@ -33,25 +39,52 @@ _REFUSALS = {
 }
 
 
-def busy_reason() -> Optional[str]:
-    """``measurement``, ``print``, ``calibration`` or ``restart``; None when idle."""
+_claims_lock = threading.Lock()
+_claims: dict = {}                    # kind -> requests preparing it
+
+
+@contextmanager
+def claimed(kind: str):
+    """``kind`` is in progress for the whole block."""
+    with _claims_lock:
+        _claims[kind] = _claims.get(kind, 0) + 1
+    try:
+        yield
+    finally:
+        with _claims_lock:
+            _claims[kind] -= 1
+
+
+def _claimed(kind: str) -> bool:
+    with _claims_lock:
+        return _claims.get(kind, 0) > 0
+
+
+def busy_kinds() -> List[str]:
+    """What freeglaz is doing with the printer, in this order: ``measurement``, ``print``,
+    ``calibration``, ``restart``; empty when idle."""
     from lib.z9_client import printing
     from . import calibration_jobs, chart_scan_job, z9_restart
-    if chart_scan_job.is_busy():
-        return MEASUREMENT
-    if printing.sends_in_progress():
-        return PRINT
-    if calibration_jobs.is_busy():
-        return CALIBRATION
-    if z9_restart.is_busy():
-        return RESTART
-    return None
+    busy = {
+        MEASUREMENT: chart_scan_job.is_busy() or _claimed(MEASUREMENT),
+        PRINT: printing.sends_in_progress() > 0 or _claimed(PRINT),
+        CALIBRATION: calibration_jobs.is_busy() or _claimed(CALIBRATION),
+        RESTART: z9_restart.is_busy() or _claimed(RESTART),
+    }
+    return [k for k in (MEASUREMENT, PRINT, CALIBRATION, RESTART) if busy[k]]
+
+
+def busy_reason() -> Optional[str]:
+    """The first of :func:`busy_kinds`; None when idle."""
+    kinds = busy_kinds()
+    return kinds[0] if kinds else None
 
 
 def conflict(kinds: Optional[Iterable[str]] = None) -> Optional[dict]:
     """``{"code", "message"}`` when freeglaz is doing one of ``kinds`` (any, when None)."""
-    reason = busy_reason()
-    if reason is None or (kinds is not None and reason not in tuple(kinds)):
+    wanted = None if kinds is None else tuple(kinds)
+    reason = next((k for k in busy_kinds() if wanted is None or k in wanted), None)
+    if reason is None:
         return None
     code, message = _REFUSALS[reason]
     return {"code": code, "message": message, "reason": reason}

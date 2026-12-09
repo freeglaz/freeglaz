@@ -292,6 +292,11 @@ async def start_print(
     z9: Optional[Z9Client] = Depends(get_z9),
 ) -> StartPrintResponse:
     """Start a print job. Returns immediately (worker in background)."""
+    from webapp.backend.services import printer_activity
+    # Never during a SOL session (measurement) or a restart of the printer by freeglaz.
+    in_the_way = printer_activity.conflict([printer_activity.MEASUREMENT, printer_activity.RESTART])
+    if in_the_way:
+        raise HTTPException(409, detail=in_the_way)
     if file_storage.get_source(body.file_id) is None:
         raise HTTPException(404, detail="unknown file_id")
 
@@ -306,6 +311,10 @@ async def start_print(
         store.attach_control(job_id, control)
 
     async def _runner() -> None:
+        with printer_activity.claimed(printer_activity.PRINT):
+            await _job()
+
+    async def _job() -> None:
         try:
             if use_mock:
                 await run_mock_job(

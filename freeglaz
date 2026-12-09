@@ -3537,6 +3537,10 @@ def cmd_chart_scan(args, client):
     except FileNotFoundError as e:
         err(str(e))
         return 1
+    if (desc.get("print_params") or {}).get("mode") == "coupled":
+        err("This chart was printed for a measurement made together with its print: it cannot "
+            "be measured on its own. Nothing was sent to the printer.")
+        return 1
     # The scan request alone, on a chart printed as an ordinary job, crashes the Z9 Pro
     # firmware: the allow-list of printer_model decides, an unknown model is refused too.
     try:

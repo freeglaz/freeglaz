@@ -49,12 +49,14 @@ class FakeSolPrinter:
       as ``status()`` arguments, the last one repeated;
     - ``result_reply``: reply to ``GET /Colorimetry/Result``;
     - ``silent_at_status``: from that status read on (1 = the first), no reply at all;
-    - ``cut_after_stream_bytes``: close the connection once that much of the stream came.
+    - ``cut_after_stream_bytes``: close the connection once that much of the stream came;
+    - ``keep_stream``: False to keep only the stream's length (``stream_bytes``), for memory
+      measurements of the sending side.
     """
 
     def __init__(self, *, print_reply=ACCEPTED, print_reply_delay=0.0, print_phase=NOMINAL_PRINT,
                  scan_reply=ACCEPTED, scan_phase=NOMINAL_SCAN, result_reply=result(CGATS),
-                 silent_at_status=None, cut_after_stream_bytes=None):
+                 silent_at_status=None, cut_after_stream_bytes=None, keep_stream=True):
         self.print_reply, self.print_reply_delay = print_reply, print_reply_delay
         self.print_phase, self.scan_phase = list(print_phase), list(scan_phase)
         self.scan_reply, self.result_reply = scan_reply, result_reply
@@ -62,6 +64,8 @@ class FakeSolPrinter:
         self.received = bytearray()
         self.events: list = []
         self.stream = b""
+        self.stream_bytes = 0
+        self.keep_stream, self._discard = keep_stream, False
         self.scan_body = b""
         self.connections = 0
         self._srv = socket.create_server(("127.0.0.1", 0))
@@ -76,7 +80,8 @@ class FakeSolPrinter:
         data = self._conn.recv(n)
         if not data:
             raise _Closed()
-        self.received += data
+        if not self._discard:
+            self.received += data
         return data
 
     def _exact(self, n: int) -> bytes:
@@ -159,15 +164,23 @@ class FakeSolPrinter:
         start = len(self.received)
         sig = self._exact(13)
         assert sig == b"RSTRSTRM01.04", sig
-        while True:
-            if self.cut_after is not None and len(self.received) - start >= self.cut_after:
-                raise _Closed()
-            head = self._exact(6)
-            body = self._exact(struct.unpack(">I", head[2:])[0])
-            if head[:2] == b"EJ":
-                break
-            del body
-        self.stream = bytes(self.received[start:])
+        n = len(sig)
+        self._discard = not self.keep_stream
+        try:
+            while True:
+                if self.cut_after is not None and n >= self.cut_after:
+                    raise _Closed()
+                head = self._exact(6)
+                size = struct.unpack(">I", head[2:])[0]
+                body = self._exact(size)
+                n += 6 + size
+                if head[:2] == b"EJ":
+                    break
+                del body
+        finally:
+            self._discard = False
+        self.stream_bytes = n
+        self.stream = bytes(self.received[start:]) if self.keep_stream else b""
 
     # ── control ──
     def count(self, kind: str) -> int:

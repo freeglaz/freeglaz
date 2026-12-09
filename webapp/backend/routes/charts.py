@@ -1275,6 +1275,66 @@ def chart_print_summary(chart_id: str) -> dict:
     return _chart_print_summary(chart_id, d, desc)
 
 
+def _chart_print_inputs(chart_id: str) -> tuple:
+    """(chart dir, descriptor, colour management, TIFF) of a chart about to be printed:
+    409 when it is not tagged with the live resident profile, 404 without its TIFF."""
+    import json
+    d = _chart_dir(chart_id)
+    desc = json.loads((d / "chart.json").read_text(encoding="utf-8"))
+    cm = desc.get("color_management") or {}
+    if cm.get("tag_source") != "resident-live":
+        raise HTTPException(409, detail="chart not resident-tagged — regenerate it before printing")
+    tiff = d / desc["files"]["tiff"]
+    if not tiff.is_file():
+        raise HTTPException(404, detail="chart TIFF not found")
+    return d, desc, cm, tiff
+
+
+def _loaded_paper_for_print(request: Request, z9) -> tuple:
+    """(dashboard, loaded paper) read from the printer: 502 unreadable, 409 no paper."""
+    from webapp.backend.routes.status import build_loaded_paper
+    try:
+        dashboard = z9.device.status()
+    except Z9Error as e:
+        raise HTTPException(502, detail=f"Z9 status unavailable: {e}")
+    caps_cache = getattr(request.app.state, "capabilities_cache", {})
+    loaded = build_loaded_paper(z9, dashboard, caps_cache)
+    if loaded is None:
+        raise HTTPException(409, detail="no paper loaded on the Z9")
+    return dashboard, loaded
+
+
+def _chart_print_params(z9, loaded, *, quality, gloss, media_source, icc, pdl,
+                        offset_x_mm=0.0, offset_y_mm=0.0) -> dict:
+    """The conditions of a chart print, kept with the chart (``print_params``); a later
+    strategy pass must match the first one's."""
+    return {
+        "quality": quality, "rendermode": "COLOR", "gloss_enhancer": gloss,
+        "paper_media_id": loaded.id, "paper_name": loaded.name, "media_source": media_source,
+        "printer_serial": _print_serial(z9),
+        "resident_icc_sha256": hashlib_sha256(bytes(icc)) if isinstance(icc, (bytes, bytearray)) else None,
+        "clc": _clc_state(z9, loaded.id),
+        "offset_x_mm": offset_x_mm, "offset_y_mm": offset_y_mm,
+        "pdl": pdl,
+    }
+
+
+def _record_chart_print(d: Path, desc: dict, print_params: dict) -> str:
+    """The chart enters the library (printed only): ``printed_at`` and ``print_params``.
+    Printed again: the previous print is kept in ``print_history`` (its measurements stay
+    those of that print). Returns ``printed_at``."""
+    import json
+    from datetime import datetime
+    if desc.get("printed_at"):
+        prev = desc.get("print_params") or {"printed_at": desc["printed_at"]}
+        desc["print_history"] = [*(desc.get("print_history") or []), prev]
+    desc["printed_at"] = datetime.now().isoformat(timespec="seconds")
+    desc["print_params"] = {**print_params, "printed_at": desc["printed_at"]}
+    (d / "chart.json").write_text(json.dumps(desc, indent=2, ensure_ascii=False) + "\n",
+                                  encoding="utf-8")
+    return desc["printed_at"]
+
+
 @router.post("/{chart_id}/print")
 def print_chart(chart_id: str, body: PrintChartBody, request: Request,
                 z9=Depends(get_chart_z9)) -> dict:
@@ -1284,21 +1344,23 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
     any other image (the inline top-anchored one overflowed in GE → total offset). The
     scanLayout is recomputed on the EFFECTIVE placement to stay consistent with the
     scan. Hardware act : confirmation on the front side. Synchronous."""
-    import json
+    from webapp.backend.services import printer_activity
+
+    # Never during a SOL session or a restart of the printer by freeglaz.
+    in_the_way = printer_activity.conflict([printer_activity.MEASUREMENT, printer_activity.RESTART])
+    if in_the_way:
+        raise HTTPException(409, detail=in_the_way)
+    with printer_activity.claimed(printer_activity.PRINT):
+        return _print_chart(chart_id, body, request, z9)
+
+
+def _print_chart(chart_id: str, body: PrintChartBody, request: Request, z9) -> dict:
     from lib.z9_client.printing import PrintOps, TiffInfo, fetch_resident_icc
     from lib.z9_client.sol_scanlayout import build_scan_fields_refonte
-    from webapp.backend.routes.status import build_loaded_paper
     from webapp.backend.services import print_geometry, print_worker
     from webapp.backend.models import PrintParams
 
-    d = _chart_dir(chart_id)
-    desc = json.loads((d / "chart.json").read_text(encoding="utf-8"))
-    cm = desc.get("color_management") or {}
-    if cm.get("tag_source") != "resident-live":
-        raise HTTPException(409, detail="chart not resident-tagged — regenerate it before printing")
-    tiff = d / desc["files"]["tiff"]
-    if not tiff.is_file():
-        raise HTTPException(404, detail="chart TIFF not found")
+    d, desc, cm, tiff = _chart_print_inputs(chart_id)
     # A chart read by the built-in spectrophotometer prints through PDF only: its scan
     # positions were established on the PDF page. Refused, never switched to PDF here.
     if body.pdl != "PDF" and desc.get("layout") != _ptc.LAYOUT:
@@ -1308,14 +1370,7 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
                        "not printed."})
 
     # ACTUALLY loaded paper (dims/id/source) — the chart must match it
-    try:
-        dashboard = z9.device.status()
-    except Z9Error as e:
-        raise HTTPException(502, detail=f"Z9 status unavailable: {e}")
-    caps_cache = getattr(request.app.state, "capabilities_cache", {})
-    loaded = build_loaded_paper(z9, dashboard, caps_cache)
-    if loaded is None:
-        raise HTTPException(409, detail="no paper loaded on the Z9")
+    dashboard, loaded = _loaded_paper_for_print(request, z9)
 
     # An external-instrument chart is laid out for ONE format (a sheet size, or a roll): it goes
     # on that media, never on another one it happens to fit (an A4 chart would print on a
@@ -1388,16 +1443,10 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
 
     # The parameters ACTUALLY used, kept with the chart; a later strategy pass must match the
     # first one's (checked here, before any paper is used).
-    icc = job.icc_override
-    print_params = {
-        "quality": params.quality, "rendermode": params.rendermode, "gloss_enhancer": gloss,
-        "paper_media_id": loaded.id, "paper_name": loaded.name, "media_source": geometry.media_source,
-        "printer_serial": _print_serial(z9),
-        "resident_icc_sha256": hashlib_sha256(bytes(icc)) if isinstance(icc, (bytes, bytearray)) else None,
-        "clc": _clc_state(z9, loaded.id),
-        "offset_x_mm": body.offset_x_mm, "offset_y_mm": body.offset_y_mm,
-        "pdl": params.pdl,
-    }
+    print_params = _chart_print_params(
+        z9, loaded, quality=params.quality, gloss=gloss, media_source=geometry.media_source,
+        icc=job.icc_override, offset_x_mm=body.offset_x_mm, offset_y_mm=body.offset_y_mm,
+        pdl=params.pdl)
     st = desc.get("strategy") or {}
     if st.get("run") and st["run"] != chart_id:
         confirmed = _strategy_print_check(desc, print_params, body.confirm_condition_warnings)
@@ -1441,21 +1490,254 @@ def print_chart(chart_id: str, body: PrintChartBody, request: Request,
                     "scanLayout recomputed consistently with this real placement",
         }
 
-    # printed_at : the chart enters the library (printed only). Printed again: the previous
-    # print is kept in print_history (its measurements stay those of that print).
-    from datetime import datetime
-    if desc.get("printed_at"):
-        prev = desc.get("print_params") or {"printed_at": desc["printed_at"]}
-        desc["print_history"] = [*(desc.get("print_history") or []), prev]
-    desc["printed_at"] = datetime.now().isoformat(timespec="seconds")
-    desc["print_params"] = {**print_params, "printed_at": desc["printed_at"]}
-    (d / "chart.json").write_text(json.dumps(desc, indent=2, ensure_ascii=False) + "\n",
-                                  encoding="utf-8")
+    _record_chart_print(d, desc, print_params)
 
     return {
         "ok": True, "chart_id": chart_id, "gloss": gloss, "pdl": params.pdl,
         "paper": loaded.name, "duration_s": round(getattr(result, "duration_seconds", 0.0), 1),
     }
+
+
+# ─── Print and measure (coupled measurement of a roll chart) ─────────────────────
+# One SOL session prints the chart without its header and measures it (sol_native.
+# print_and_measure, services/coupled_measure). Same checks and same print record as
+# print_chart; the job is chart_scan_job's (one SOL job at a time, 30 s cooldown), followed
+# by GET /{id}/scan/status.
+_FINAL_JOB_STATES = ("Completed", "Deleted", "Cancelled", "Aborted", "Error")
+
+
+class PrintAndMeasureBody(BaseModel):
+    # Default: the printer family's (BEST on the Z9, AUTOSELECT on the Z9 Pro).
+    quality: Optional[str] = None
+    # Colour stabilisation between the print and the measurement, in minutes.
+    color_stab_minutes: int = Field(0, ge=0, le=24 * 60)
+    # The warnings of the check the user has seen and accepted (codes): all of the current
+    # ones are needed, else 409 coupled_warnings_unconfirmed.
+    confirm_warnings: list[str] = Field(default_factory=list)
+    # Later pass of a profiling strategy (as print_chart).
+    confirm_condition_warnings: bool = False
+
+
+def _cutter_enabled(z9) -> Optional[bool]:
+    """The printer's horizontal cutter as set on its panel; None when unknown."""
+    try:
+        ms = z9.device.media_system() or {}
+    except Exception:  # noqa: BLE001 — unknown, not refused
+        return None
+    devs = (ms.get("CuttingDeviceCollection") or {}).get("CuttingDevice")
+    devs = devs if isinstance(devs, list) else ([devs] if devs else [])
+    flags = [str(((d or {}).get("Status") or {}).get("StatusFlag") or "") for d in devs]
+    flags = [f for f in flags if f]
+    return any(f.lower() != "disabled" for f in flags) if flags else None
+
+
+def _queued_jobs(z9) -> Optional[int]:
+    """Jobs of the printer's queue not yet finished (on hold included); None when unknown."""
+    try:
+        snap = z9.jobs.get_jobs_snapshot() or {}
+    except Exception:  # noqa: BLE001
+        return None
+    return sum(1 for j in snap.get("jobs") or [] if j.get("status") not in _FINAL_JOB_STATES)
+
+
+def _power_up(z9) -> Optional[int]:
+    from lib.z9_client import events
+    try:
+        return events.power_up_number(z9.events.event_table())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _coupled_check(request: Request, z9, chart_id: str, quality: Optional[str],
+                   color_stab_minutes: int) -> SimpleNamespace:
+    """Everything read and checked before a coupled measurement (reads only)."""
+    from lib.z9_client import coupled_page as CP
+    from webapp.backend.services import coupled_measure, host_awake, printer_modes, z9_restart
+
+    d, desc, cm, _tiff = _chart_print_inputs(chart_id)
+    if desc.get("layout") == _ptc.LAYOUT:
+        raise HTTPException(409, detail={
+            "code": "chart_for_external_instrument", "layout": _ptc.LAYOUT,
+            "message": ("This chart is laid out for an external spectrophotometer, not for "
+                        "the built-in one.")})
+    try:
+        family = printer_model.printer_family(z9)
+    except Z9Error as e:
+        raise HTTPException(502, detail=f"cannot identify the printer: {e}")
+    _dashboard, loaded = _loaded_paper_for_print(request, z9)
+    try:
+        serial = _store.get_serial(z9)
+    except Z9Error as e:
+        raise HTTPException(502, detail=f"cannot read Z9 serial number: {e}")
+    gloss = "FULLPAGE" if cm.get("gloss_enhancer") == "FULLPAGE" else "OFF"
+    quality = quality or CP.DEFAULT_QUALITY.get(family, "BEST")
+    stab_s = int(color_stab_minutes) * 60
+    page, page_error = None, None
+    try:
+        page = CP.build(d, desc, color_stab_time_s=stab_s)
+    except (CP.CoupledPageError, OSError) as e:
+        page_error = str(e)
+    modes = printer_modes.get_modes(z9, loaded.id,
+                                    getattr(request.app.state, "printmodes_cache", {}))
+    mode = CP.choose_mode(modes, quality, gloss)
+    power_up = _power_up(z9)
+    pf = CP.preflight(
+        family=family, coupled_supported=printer_model.coupled_measure_supported(family),
+        chart_paper_id=(desc.get("paper") or {}).get("media_id"), chart_gloss=gloss,
+        loaded_paper_id=loaded.id, loaded_source=loaded.media_source,
+        roll_width_mm=loaded.roll_width_mm, media_key=(desc.get("media") or {}).get("format_key"),
+        cols=(desc.get("geometry") or {}).get("cols"), mode=mode, page=page,
+        page_error=page_error, cutter_enabled=_cutter_enabled(z9), queued_jobs=_queued_jobs(z9),
+        z9_restart_advised=z9_restart.pending(z9, serial) is not None,
+        keep_awake=host_awake.available(), color_stab_time_s=stab_s,
+        pro_coupled_since_boot=(family == printer_model.FAMILY_Z9_PRO
+                                and coupled_measure.coupled_since_power_up(serial, power_up)))
+    return SimpleNamespace(d=d, desc=desc, family=family, loaded=loaded, serial=serial,
+                           gloss=gloss, quality=quality, stab_s=stab_s, page=page, mode=mode,
+                           power_up=power_up, preflight=pf)
+
+
+def _preflight_view(ctx) -> dict:
+    pf = ctx.preflight
+    return {"ok": pf.ok, "refusals": pf.refusals, "warnings": pf.warnings, "info": pf.info,
+            "family": ctx.family, "quality": ctx.quality, "gloss_enhancer": ctx.gloss,
+            "selectors": (ctx.mode or {}).get("selectors"),
+            "color_stab_minutes": ctx.stab_s // 60}
+
+
+@router.get("/{chart_id}/print-and-measure/preflight")
+def print_and_measure_preflight(chart_id: str, request: Request, quality: Optional[str] = None,
+                                color_stab_minutes: int = Query(0, ge=0, le=24 * 60),
+                                z9=Depends(get_chart_z9)) -> dict:
+    """The checks before a coupled measurement, read only: refusals (nothing would be
+    sent), warnings to accept, paper length and estimated duration."""
+    return _preflight_view(_coupled_check(request, z9, chart_id, quality, color_stab_minutes))
+
+
+@router.post("/{chart_id}/print-and-measure")
+def print_and_measure(chart_id: str, body: PrintAndMeasureBody, request: Request,
+                      z9=Depends(get_chart_z9)) -> dict:
+    """Print the chart without its header and measure it, in one SOL session, in the
+    BACKGROUND; poll ``GET /{id}/scan/status``. HARDWARE ACT. Refused (409) while freeglaz
+    uses the printer, on a refusal of the check, or with warnings not accepted."""
+    from webapp.backend.services import chart_scan_job, printer_activity
+
+    in_the_way = printer_activity.conflict()
+    if in_the_way:
+        raise HTTPException(409, detail=in_the_way)
+    rem = chart_scan_job.cooldown_remaining()
+    if rem > 0:
+        raise HTTPException(429, detail=f"SOL cooldown: retry in {rem:.0f} s",
+                            headers={"Retry-After": str(int(rem) + 1)})
+    # From here until the job runs, the printer is read (modes, resident profile): no
+    # other freeglaz operation may start meanwhile.
+    with printer_activity.claimed(printer_activity.MEASUREMENT):
+        return _start_print_and_measure(chart_id, body, request, z9)
+
+
+def _start_print_and_measure(chart_id: str, body: PrintAndMeasureBody, request: Request,
+                             z9) -> dict:
+    import functools
+
+    from lib.z9_client import rasterstream
+    from lib.z9_client.printing import fetch_resident_icc
+    from webapp.backend import paths
+    from webapp.backend.services import chart_scan_job, coupled_measure, scan_session
+    from webapp.backend.version import __version__
+
+    ctx = _coupled_check(request, z9, chart_id, body.quality, body.color_stab_minutes)
+    view = _preflight_view(ctx)
+    if not ctx.preflight.ok:
+        raise HTTPException(409, detail={"code": "coupled_refused", **view})
+    unconfirmed = [w["code"] for w in ctx.preflight.warnings
+                   if w["code"] not in set(body.confirm_warnings)]
+    if unconfirmed:
+        raise HTTPException(409, detail={"code": "coupled_warnings_unconfirmed",
+                                         "unconfirmed": unconfirmed, **view})
+    # The resident read FRESH at the go, as print_chart: its digest goes with the print, and
+    # the row check reads what this profile expects. Never a possibly stale copy.
+    try:
+        icc = fetch_resident_icc(z9, ctx.loaded.id, ctx.gloss, "COLOR")
+    except Z9Error as e:
+        raise HTTPException(502, detail=f"cannot read live resident (chart print): {e}")
+    pp = _chart_print_params(z9, ctx.loaded, quality=ctx.quality, gloss=ctx.gloss,
+                             media_source=ctx.loaded.media_source, icc=icc, pdl="RasterStream")
+    st = ctx.desc.get("strategy") or {}
+    if st.get("run") and st["run"] != chart_id:
+        confirmed = _strategy_print_check(ctx.desc, pp, body.confirm_condition_warnings)
+        if confirmed:
+            pp["confirmed_warnings"] = confirmed
+    if ctx.preflight.warnings:
+        pp["accepted_warnings"] = [w["code"] for w in ctx.preflight.warnings]
+    ticket = rasterstream.new_ticket(
+        ctx.loaded.id, ctx.mode["selectors"], job_name=f"freeglaz {chart_id}",
+        media_source="ROLL1" if ctx.family == printer_model.FAMILY_Z9_PRO else None,
+        application_version=__version__)
+
+    # Session lock: reuses the active one if SAME chart; refuses if ANOTHER chart.
+    act = scan_session.active_session(ctx.serial)
+    if act is not None and act.get("chart_id") != chart_id:
+        other = act.get("chart_id")
+        raise HTTPException(409, detail={
+            "code": "session_active_other_chart", "chart_id": other,
+            "message": (f"A scan session is active on another chart ({other}). "
+                        f"Finish it before measuring another chart.")})
+    if act is not None:
+        session = act
+        scan_session.update_stage(session["session_id"], scan_session.STAGE_SCANNING)
+    else:
+        session = scan_session.create_session(chart_id=chart_id, serial=ctx.serial, door=1,
+                                              stage=scan_session.STAGE_SCANNING)
+
+    d = ctx.d
+
+    def mark_printed(params: dict) -> None:
+        _record_chart_print(d, _read_chart_json(d), params)
+
+    def update_printed(params: dict) -> None:
+        import json
+        desc = _read_chart_json(d)
+        cur = desc.get("print_params") or {}
+        if (cur.get("ticket") or {}).get("job_uuid") != (params.get("ticket") or {}).get("job_uuid"):
+            return                                   # printed again since: never rewritten
+        desc["print_params"] = {**params, "printed_at": cur.get("printed_at")}
+        (d / "chart.json").write_text(json.dumps(desc, indent=2, ensure_ascii=False) + "\n",
+                                      encoding="utf-8")
+
+    def exclude_scan(ti3: str) -> None:
+        state = _read_scan_state(d)
+        state["roles"][ti3] = "excluded"
+        _write_scan_state(d, state)
+
+    sess = coupled_measure.CoupledSession(
+        client=z9, serial=ctx.serial, family=ctx.family, chart_id=chart_id, desc=ctx.desc,
+        page=ctx.page, ticket=ticket, color_stab_time_s=ctx.stab_s, print_params=pp,
+        resident_icc=bytes(icc), meas_dir=d / "measurements", work_dir=paths.work_dir(),
+        mark_printed=mark_printed, update_printed=update_printed, exclude_scan=exclude_scan,
+        power_up=ctx.power_up)
+    try:
+        snap = chart_scan_job.start(
+            host=z9.host, chart_id=chart_id, fields=ctx.page.scan_fields, desc=ctx.desc,
+            meas_dir=d / "measurements", session_id=session["session_id"],
+            runner=functools.partial(coupled_measure.run, sess), mode="coupled")
+    except chart_scan_job.ScanBusyError as e:        # safety net (race almost impossible single-user)
+        raise HTTPException(409, detail=str(e))
+    except chart_scan_job.ScanCooldownError as e:
+        raise HTTPException(429, detail=str(e), headers={"Retry-After": str(int(e.remaining) + 1)})
+    return {"ok": True, "chart_id": chart_id, "session_id": session["session_id"], "job": snap,
+            **{k: view[k] for k in ("warnings", "info", "quality", "selectors")}}
+
+
+@router.post("/{chart_id}/print-and-measure/abandon")
+def print_and_measure_abandon(chart_id: str) -> dict:
+    """Stop following the coupled session of THIS chart: nothing more is sent to the
+    printer (its panel tells what it did)."""
+    from webapp.backend.services import chart_scan_job
+    job = chart_scan_job.status()
+    if not job or job.get("chart_id") != chart_id or job.get("mode") != "coupled" \
+            or not chart_scan_job.abandon():
+        raise HTTPException(404, detail="no coupled measurement running on this chart")
+    return {"abandoning": True}
 
 
 # ─── GET preview (preview PNG of the created chart) ──────────────────────────
@@ -1500,6 +1782,13 @@ def scan_chart(chart_id: str, body: ScanChartBody, z9=Depends(get_chart_z9)) -> 
             "message": ("This chart is laid out for an external spectrophotometer "
                         "(read with chartread), not for the built-in one."),
         })
+    # A chart printed for a coupled measurement lacks its header: its patches are found
+    # only in the session that printed it. Measured again only by printing it again.
+    if (desc.get("print_params") or {}).get("mode") == "coupled":
+        raise HTTPException(409, detail={
+            "code": "chart_printed_coupled",
+            "message": ("This chart was printed for a measurement made together with its "
+                        "print: it cannot be measured on its own.")})
     fields = list((desc.get("scanLayout") or {}).get("fields", {}).items())
     if not fields:
         raise HTTPException(422, detail="scanLayout missing from descriptor")
@@ -1521,6 +1810,12 @@ def scan_chart(chart_id: str, body: ScanChartBody, z9=Depends(get_chart_z9)) -> 
             "message": ("The built-in spectrophotometer scan is only supported "
                         "on the DesignJet Z9."),
         })
+    # Never while freeglaz prints, calibrates or restarts the printer.
+    from webapp.backend.services import printer_activity
+    in_the_way = printer_activity.conflict([printer_activity.PRINT, printer_activity.CALIBRATION,
+                                            printer_activity.RESTART])
+    if in_the_way:
+        raise HTTPException(409, detail=in_the_way)
     # Anti-hammering:
     if chart_scan_job.is_busy():
         raise HTTPException(409, detail="A SOL scan is already running")

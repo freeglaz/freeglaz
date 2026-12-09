@@ -273,3 +273,18 @@ def test_cli_chart_scan_reaches_the_measurement_on_a_z9(cli, tmp_path, monkeypat
     assert rc == 1 and calls == ["127.0.0.1"]            # measure reached, then failed
     cap = capsys.readouterr()
     assert "Scan failed" in cap.err + cap.out
+
+
+def test_cli_chart_scan_refused_for_a_chart_printed_coupled(cli, tmp_path, monkeypatch, capsys):
+    import json
+    from lib.z9_client import cache
+    cid, calls = _scan_chart(cli, tmp_path, monkeypatch, capsys)
+    p = cache.locate_chart_dir(cid) / "chart.json"
+    desc = json.loads(p.read_text(encoding="utf-8"))
+    desc["print_params"] = {"mode": "coupled", "pdl": "RasterStream"}
+    p.write_text(json.dumps(desc), encoding="utf-8")
+    client = _IdentClient({"ModelName": "HP DesignJet Z9+ 24in", "ModelNumber": "Z9+ 24in"})
+    rc = cli.cmd_chart_scan(Namespace(chart_id=cid, yes=True), client=client)
+    assert rc == 1 and calls == []
+    cap = capsys.readouterr()
+    assert "cannot be measured on its own" in cap.err + cap.out

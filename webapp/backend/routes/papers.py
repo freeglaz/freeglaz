@@ -1021,8 +1021,13 @@ def start_calibration(
 
     Responses:
     - 200: ``{job: {id, mediaid, state, ...}}``
-    - 409: a calibration is already running (on this paper or another)
+    - 409: a calibration is already running (on this paper or another), or a SOL
+      session (measurement) or a restart of the printer is in progress
     """
+    from webapp.backend.services import printer_activity
+    in_the_way = printer_activity.conflict([printer_activity.MEASUREMENT, printer_activity.RESTART])
+    if in_the_way:
+        raise HTTPException(409, detail=in_the_way)
     try:
         job = calibration_jobs.start(mediaid, z9)
     except RuntimeError as e:

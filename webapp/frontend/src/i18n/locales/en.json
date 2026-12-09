@@ -1016,7 +1016,7 @@
       "configure_button": "Configure a printer",
       "admin_pwd_label": "Admin password",
       "admin_pwd_placeholder": "Admin password (optional)",
-      "admin_pwd_hint": "Optional — needed only for the print-job queue and admin settings. Shown on the Z9: Menu → Connectivity → EWS configuration.",
+      "admin_pwd_hint": "Optional — needed only for the print-job queue, admin settings and the Z9's remote restart. Shown on the Z9: Menu → Connectivity → EWS configuration.",
       "admin_pwd_set": "Password set — leave blank to keep",
       "admin_pwd_remove": "Remove password"
     },
@@ -2945,7 +2945,7 @@
       "title": "Print and measure",
       "intro": "The chart “{{chart}}” is printed without its header on “{{paper}}”, then measured by the printer's spectrophotometer, in the same session.",
       "stab_label": "Stabilisation before measuring (minutes)",
-      "stab_hint": "Time left to the inks between the end of the print and the measurement. 0: measured as soon as the print ends. Proven up to 30 minutes.",
+      "stab_hint": "Time left to the inks between the end of the print and the measurement. 0: measured as soon as the print ends.",
       "stab_invalid": "Enter a whole number of minutes, from 0 to 1,440.",
       "checking": "Checking the printer…",
       "check_failed": "The check could not be made: {{error}}",

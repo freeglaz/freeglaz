@@ -1016,7 +1016,7 @@
       "configure_button": "Configurer une imprimante",
       "admin_pwd_label": "Mot de passe admin",
       "admin_pwd_placeholder": "Mot de passe admin (optionnel)",
-      "admin_pwd_hint": "Optionnel — requis seulement pour la file d’impression et les réglages admin. Affiché sur la Z9 : Menu → Connectivité → Configuration EWS.",
+      "admin_pwd_hint": "Optionnel — requis seulement pour la file d’impression, les réglages admin et le redémarrage à distance de la Z9. Affiché sur la Z9 : Menu → Connectivité → Configuration EWS.",
       "admin_pwd_set": "Mot de passe défini — laisser vide pour conserver",
       "admin_pwd_remove": "Retirer le mot de passe"
     },
@@ -2945,7 +2945,7 @@
       "title": "Imprimer et mesurer",
       "intro": "La charte « {{chart}} » est imprimée sans son en-tête sur « {{paper}} », puis mesurée par le spectrophotomètre de l'imprimante, dans la même session.",
       "stab_label": "Stabilisation avant la mesure (minutes)",
-      "stab_hint": "Temps laissé aux encres entre la fin de l'impression et la mesure. 0 : mesure dès la fin de l'impression. Éprouvé jusqu'à 30 minutes.",
+      "stab_hint": "Temps laissé aux encres entre la fin de l'impression et la mesure. 0 : mesure dès la fin de l'impression.",
       "stab_invalid": "Indiquez un nombre entier de minutes, de 0 à 1 440.",
       "checking": "Vérification de l'imprimante…",
       "check_failed": "La vérification n'a pas pu se faire : {{error}}",

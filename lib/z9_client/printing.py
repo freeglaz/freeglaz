@@ -211,6 +211,48 @@ _MSG_NOSIGNAL = getattr(socket, "MSG_NOSIGNAL", 0)
 # Utilities
 # =======================================================================
 
+def disable_sigpipe(sock: socket.socket) -> None:
+    """A printer that resets the connection mid-send must raise a catchable error, never
+    deliver SIGPIPE and kill the process (the CLI sets SIGPIPE to SIG_DFL). macOS/BSD use
+    this socket option; Linux uses ``MSG_NOSIGNAL`` on each send (``stream_file``)."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
+    except (AttributeError, OSError):
+        pass
+
+
+def stream_file(sock: socket.socket, path: Union[str, Path],
+                on_sent: Optional[Callable[[int, int], None]] = None) -> int:
+    """Send a whole file over an open, connected socket, in 1 MiB chunks (memory-safe on
+    multi-GB files). Every chunk is written in full, partial writes and backpressure
+    included, so every byte is delivered; the socket's own timeout is the stall guard.
+
+    :param on_sent: optional ``callback(bytes_sent, total)`` after every write the socket
+                    accepts, so that an interruption says, to the byte, how much left
+    :return: the number of bytes sent (= the file's size)
+    :raises Z9SendError: fewer bytes sent than the file holds
+    :raises OSError: any socket error, left to the caller
+    """
+    path = Path(path)
+    total = path.stat().st_size
+    sent = 0
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            view = memoryview(chunk)
+            while view:
+                n = sock.send(view, _MSG_NOSIGNAL)
+                view = view[n:]
+                sent += n
+                if on_sent is not None:
+                    on_sent(sent, total)
+    if sent != total:
+        raise Z9SendError(f"Incomplete transfer: {sent}/{total} bytes sent to the Z9")
+    return sent
+
+
 def mm_to_pt(mm: float) -> float:
     return mm * PT_PER_MM
 
@@ -1051,41 +1093,13 @@ class PrintOps:
         if not prn_path.exists():
             raise Z9SendError(f"PRN not found: {prn_path}")
 
-        total = prn_path.stat().st_size
         host = self._client.host
         try:
             with socket.create_connection((host, port),
                                           timeout=_SEND_CONNECT_TIMEOUT_S) as s:
-                # A Z9 that RSTs mid-send must NOT deliver SIGPIPE and kill the
-                # process (the CLI sets SIGPIPE to SIG_DFL) — we want a catchable
-                # error. macOS/BSD: SO_NOSIGPIPE; Linux: MSG_NOSIGNAL on send.
-                try:
-                    s.setsockopt(socket.SOL_SOCKET, socket.SO_NOSIGPIPE, 1)
-                except (AttributeError, OSError):
-                    pass
+                disable_sigpipe(s)
                 s.settimeout(float(timeout))
-                # Stream the file (1MB chunks, memory-safe on multi-GB PRNs).
-                # We write the WHOLE chunk (handling partial writes + backpressure),
-                # which delivers every byte — the actual fix vs the truncating nc.
-                sent = 0
-                with open(prn_path, "rb") as f:
-                    while True:
-                        chunk = f.read(1 << 20)
-                        if not chunk:
-                            break
-                        view = memoryview(chunk)
-                        while view:
-                            n = s.send(view, _MSG_NOSIGNAL)
-                            view = view[n:]
-                            sent += n
-                            # every accepted write, so that an interruption says, to the
-                            # byte, how much left the machine (not to the MiB)
-                            if on_sent is not None:
-                                on_sent(sent, total)
-                if sent != total:
-                    raise Z9SendError(
-                        f"Incomplete transfer: {sent}/{total} bytes sent to the Z9"
-                    )
+                stream_file(s, prn_path, on_sent)
                 # Explicit close (client closes first) + drain the Z9 reply until
                 # EOF = ingestion confirmed. Short timeout: the reply comes fast.
                 s.shutdown(socket.SHUT_WR)

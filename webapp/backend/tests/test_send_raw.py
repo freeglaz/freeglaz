@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lib.z9_client.printing import PrintOps
+from lib.z9_client.printing import PrintOps, stream_file
 from lib.z9_client.exceptions import Z9SendError
 
 
@@ -114,3 +114,33 @@ def test_peer_closes_early_raises(tmp_path):
     threading.Thread(target=_serve, daemon=True).start()
     with pytest.raises(Z9SendError):
         _ops().send_raw(prn, port=port)
+
+
+def test_stream_file_on_an_open_socket(tmp_path):
+    """The shared send loop, on a socket the caller opened itself (as a SOL session
+    does): every byte arrives, the progress ends on the file's size, the socket stays
+    open for what follows."""
+    payload = bytes(range(256)) * 9000 + b"end"      # > 2 MiB: several chunks
+    path = tmp_path / "stream.bin"
+    path.write_bytes(payload)
+    a, b = socket.socketpair()
+    got = bytearray()
+
+    def _read():
+        while len(got) < len(payload):
+            chunk = b.recv(1 << 16)
+            if not chunk:
+                break
+            got.extend(chunk)
+
+    t = threading.Thread(target=_read, daemon=True)
+    t.start()
+    progress = []
+    with a, b:
+        assert stream_file(a, path, lambda n, total: progress.append((n, total))) == len(payload)
+        t.join(10)
+        a.sendall(b"!")                       # still usable after the file
+        assert b.recv(1) == b"!"
+    assert bytes(got) == payload
+    assert progress[-1] == (len(payload), len(payload))
+    assert [n for n, _ in progress] == sorted(n for n, _ in progress)

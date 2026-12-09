@@ -163,14 +163,16 @@ def _assemble_fields(*, num_cols: int, patch_count: int,
                      spacing_emu: int, fp_emu: tuple, delta_emu: tuple,
                      scan_measures: str, skew_marks_type: str,
                      color_stab_time: int, num_scans_per_patch: int,
-                     grid_type: str) -> list:
+                     grid_type: str, zero_reference: str = "MediaEdges") -> list:
     """Ordered list [(key, value_str)] of the POST /Colorimetry/Scan, from EMU.
-    Shared by the legacy generator (chart.py) and the native-rework — the order and
-    the field format are common; only the geometry SOURCE differs."""
+    Shared by the legacy generator (chart.py), the native-rework and the coupled page —
+    the order and the field format are common; only the geometry SOURCE differs.
+    ``zero_reference``: ``MediaEdges`` (chart printed beforehand, positions from the
+    sheet's edges) or ``PrintEdges`` (coupled measurement, positions from the page)."""
     return [
         ("DistanceUnits", "Inches"),
         ("SkewMarksType", skew_marks_type),
-        ("ZeroReference", "MediaEdges"),
+        ("ZeroReference", zero_reference),
         ("ColorStabTime", str(color_stab_time)),
         ("ScanMeasures", scan_measures),
         ("NumPatches", str(patch_count)),

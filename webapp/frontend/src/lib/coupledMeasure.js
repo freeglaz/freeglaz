@@ -8,7 +8,7 @@
 export const REFUSAL_CODES = ['coupled_unsupported_model', 'no_paper_loaded', 'paper_mismatch',
   'not_on_roll', 'no_declared_mode', 'page_not_conform', 'page_too_wide'];
 export const WARNING_CODES = ['cutter_enabled', 'jobs_queued', 'z9_restart_advised', 'host_may_sleep',
-  'not_yet_proven', 'prints_after_last_print'];
+  'not_yet_proven'];
 export const UNPROVEN_ITEMS = ['chart_format', 'gloss_enhancer', 'long_stabilisation', 'second_session',
   'wider_roll'];
 export const RESULTS = ['measured', 'not_sent', 'print_failed', 'measure_failed', 'indeterminate'];

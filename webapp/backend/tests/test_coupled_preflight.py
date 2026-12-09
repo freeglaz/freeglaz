@@ -75,7 +75,7 @@ def _codes(items):
 
 def test_nominal_preflight():
     p = _check()
-    assert p.ok and _codes(p.warnings) == ["prints_after_last_print"]
+    assert p.ok and _codes(p.warnings) == []
     assert p.info["paper_length_mm"] == 196.34
     assert p.info["estimated_s"] == cp.estimated_seconds(196.34, 12)
     assert _check(color_stab_time_s=600).info["estimated_s"] == p.info["estimated_s"] + 600

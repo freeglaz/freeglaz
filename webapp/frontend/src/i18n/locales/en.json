@@ -2973,8 +2973,7 @@
       "jobs_queued": "Jobs are waiting in the printer's queue: the measurement starts after them.",
       "z9_restart_advised": "A coupled measurement already ran since this Z9 last started: restart it first, otherwise the session may stop with a printer error.",
       "host_may_sleep": "This computer could not be kept awake: keep it from sleeping until the measurement is saved.",
-      "not_yet_proven": "Not yet proven in a coupled measurement: {{items}}.",
-      "prints_after_last_print": "The chart prints right after the last print on the roll. If a print is still attached after a restart, the chart prints over it: this is how the printer works."
+      "not_yet_proven": "Not yet proven in a coupled measurement: {{items}}."
     },
     "unproven": {
       "chart_format": "this chart format",
@@ -3032,7 +3031,7 @@
     "title": "Z9 restart advised",
     "done_title": "Z9 restarted",
     "why": "After “Print and measure”, the Z9 stops the next job with a system error (8179) until it restarts. Restart it before the next job.",
-    "cut_first": "Before restarting, cut the chart off: with the cutter off, it stays attached to the roll, and the Z9 winds the paper back as it restarts; the next job would print over it.",
+    "cut_first": "Before restarting, cut the chart off.",
     "no_password": "The remote restart needs the printer's administrator password (Settings → Printers). You can also restart it from its front panel, then say so here.",
     "restart_btn": "Restart the printer",
     "restarting_btn": "Restarting…",

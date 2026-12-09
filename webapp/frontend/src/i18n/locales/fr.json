@@ -2973,8 +2973,7 @@
       "jobs_queued": "Des travaux attendent dans la file de l'imprimante : la mesure commencera après eux.",
       "z9_restart_advised": "Une mesure couplée a déjà eu lieu depuis le dernier démarrage de cette Z9 : redémarrez-la d'abord, sans quoi la session risque de s'arrêter sur une erreur de l'imprimante.",
       "host_may_sleep": "Cet ordinateur n'a pas pu être maintenu éveillé : empêchez sa mise en veille jusqu'à l'enregistrement de la mesure.",
-      "not_yet_proven": "Pas encore éprouvé en mesure couplée : {{items}}.",
-      "prints_after_last_print": "La charte s'imprime juste après la dernière impression du rouleau. Si une impression est encore attachée après un redémarrage, la charte s'imprime par-dessus : c'est le fonctionnement normal de l'imprimante."
+      "not_yet_proven": "Pas encore éprouvé en mesure couplée : {{items}}."
     },
     "unproven": {
       "chart_format": "ce format de charte",
@@ -3032,7 +3031,7 @@
     "title": "Redémarrage de la Z9 conseillé",
     "done_title": "Z9 redémarrée",
     "why": "Après « Imprimer et mesurer », la Z9 arrête le travail suivant sur une erreur système (8179) tant qu'elle n'a pas redémarré. Redémarrez-la avant le prochain travail.",
-    "cut_first": "Avant de redémarrer, coupez la charte : le couteau étant désactivé, elle reste attachée au rouleau, et la Z9 rembobine le papier en redémarrant ; le travail suivant s'imprimerait par-dessus.",
+    "cut_first": "Avant de redémarrer, coupez la charte.",
     "no_password": "Le redémarrage à distance demande le mot de passe administrateur de l'imprimante (Réglages → Imprimantes). Vous pouvez aussi la redémarrer depuis son panneau, puis l'indiquer ici.",
     "restart_btn": "Redémarrer l'imprimante",
     "restarting_btn": "Redémarrage…",

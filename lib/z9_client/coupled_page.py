@@ -368,9 +368,6 @@ def preflight(*, family: str | None, coupled_supported: bool, chart_paper_id: st
     if unproven:
         warn("not_yet_proven", "Not yet proven in a coupled measurement: "
              + ", ".join(t for _, t in unproven) + ".", items=[c for c, _ in unproven])
-    warn("prints_after_last_print", "The chart prints right after the last print on the roll. "
-         "After a restart with a print still attached, it prints over that print: this is how "
-         "the printer works.")
 
     info = {}
     if page is not None:

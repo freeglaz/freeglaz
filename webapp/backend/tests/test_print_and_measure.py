@@ -204,7 +204,7 @@ def test_refusals_send_nothing(client, printer, z9, code):
     _use(_z9())
     cid, _ = _chart(client)
     _use(z9)
-    r = _go(client, cid, confirm_warnings=["prints_after_last_print"])
+    r = _go(client, cid)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "coupled_refused"
     assert code in {x["code"] for x in r.json()["detail"]["refusals"]} and p.connections == 0
 

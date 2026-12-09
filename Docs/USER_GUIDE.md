@@ -160,8 +160,7 @@ restarted:
   is not using it; this requires the admin password;
 - after a restart from the front panel, **I restarted it** clears the advice.
 
-The chart should be cut off before the restart: the Z9 winds the paper back as
-it restarts, and the next job would print over it. This applies to the Z9 only.
+Cut the chart off before the restart.
 
 ---
 

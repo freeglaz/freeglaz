@@ -32,6 +32,7 @@ planned in ``Z9StatusUDPSubscriber`` on the webapp side and is not in the
 current scope.
 """
 import logging
+from typing import Iterable, Mapping, Optional
 from xml.etree import ElementTree as ET
 
 import requests
@@ -44,6 +45,25 @@ logger = logging.getLogger(__name__)
 # LEDM XML namespaces used by the /EventMgmt/*.xml responses
 NS_EV = "{http://www.hp.com/schemas/imaging/con/ledm/events/2007/09/16}"
 NS_DD = "{http://www.hp.com/schemas/imaging/con/dictionaries/1.0/}"
+
+
+
+def power_up_number(events: Iterable[Mapping]) -> Optional[int]:
+    """Which power-up the printer is in, from an event table (``event_table()``): the first
+    field of the aging stamp of its ``PowerUpEvent`` (380, 382, 383... across restarts on
+    a Z9; a sleep and wake keeps it). None when the table has no readable one."""
+    found = None
+    for e in events or ():
+        if not isinstance(e, Mapping) or e.get("category") != "PowerUpEvent":
+            continue
+        head = str(e.get("aging_stamp") or "").split("-", 1)[0].strip()
+        if not head.isdigit():
+            return None
+        n = int(head)
+        if found is not None and n != found:
+            return None                 # two different power-ups: not trusted
+        found = n
+    return found
 
 
 class LEDMEventReader:

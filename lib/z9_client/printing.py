@@ -79,6 +79,17 @@ from .preflight import PreflightReport, preflight_pdfx4
 
 logger = logging.getLogger(__name__)
 
+# Print jobs being prepared or sent by this process (``PrintOps.send``), so that an
+# operation that must not overlap a print (a SOL session, a remote restart) can wait.
+_sends_lock = threading.Lock()
+_sends = 0
+
+
+def sends_in_progress() -> int:
+    """Number of ``PrintOps.send`` calls running in this process."""
+    with _sends_lock:
+        return _sends
+
 
 # UUID of the application instance - generated only once at module load,
 # stable for the whole process lifetime (1 webapp launch = 1 UUID; 1 CLI
@@ -1148,6 +1159,18 @@ class PrintOps:
         :return: PrintResult with paths and metrics
         :raises Z9PrintError: any error in the chain
         """
+        global _sends
+        with _sends_lock:
+            _sends += 1
+        try:
+            return self._send_job(job, work_dir, on_progress, skip_preflight, control)
+        finally:
+            with _sends_lock:
+                _sends -= 1
+
+    def _send_job(self, job: PrintJob, work_dir, on_progress, skip_preflight,
+                  control) -> PrintResult:
+        """Body of ``send``, counted by ``sends_in_progress``."""
         import time
         start = time.time()
         result = PrintResult()

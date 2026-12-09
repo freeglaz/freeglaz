@@ -22,15 +22,19 @@ client, so NO Z9 auth): validates "this is a DesignJet" + retrieves serial/model
 
 (List management — view/add/remove/edit/active — will come with the UI
 of brief 3, via the cache.add_printer/... helpers already delivered in brief 1.)
+
+GET/POST /api/printers/z9-restart, POST /api/printers/z9-restart/done — restart advised
+on a DesignJet Z9 after a SOL print, and its remote restart (``services.z9_restart``).
 """
 from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from lib.z9_client import cache, printer_probe
+from webapp.backend.routes.status import get_z9
 
 router = APIRouter(prefix="/api/printers", tags=["printers"])
 
@@ -122,6 +126,71 @@ def delete_printer(serial: str) -> dict:
     if not cache.remove_printer(serial):
         raise HTTPException(404, detail=f"unknown printer: {serial}")
     return {"removed": serial}
+
+
+# ─── Restart advised on a Z9 after a SOL print (z9_restart_workaround) ─────────────
+def _restart_target(z9) -> tuple:
+    """(family, serial) of the printer; serial None when the workaround does not apply."""
+    from lib.z9_client import printer_model, store
+    from lib.z9_client import z9_restart_workaround as wk
+    from lib.z9_client.exceptions import Z9Error
+    try:
+        family = printer_model.printer_family(z9)
+    except Z9Error as e:
+        raise HTTPException(502, detail=f"cannot identify the printer: {e}")
+    if not wk.applies(family):
+        return family, None
+    try:
+        return family, store.get_serial(z9)
+    except Z9Error as e:
+        raise HTTPException(502, detail=f"cannot read the printer serial number: {e}")
+
+
+@router.get("/z9-restart")
+def get_z9_restart(z9=Depends(get_z9)) -> dict:
+    """Whether a restart is advised on this DesignJet Z9 after a SOL print, whether the
+    remote restart can be offered (administrator password set), and the last restart."""
+    from webapp.backend.services import z9_restart
+    none = {"applies": False, "advised": None, "admin_password": False, "restart": None}
+    if z9 is None:
+        return none
+    _, serial = _restart_target(z9)
+    if serial is None:
+        return none
+    job = z9_restart.restart_status()
+    return {"applies": True, "advised": z9_restart.pending(z9, serial),
+            "admin_password": bool(getattr(z9, "admin_pwd", None)),
+            "restart": job if job and job.get("serial") == serial else None}
+
+
+@router.post("/z9-restart", status_code=202)
+def post_z9_restart(z9=Depends(get_z9)) -> dict:
+    """Restart the Z9 remotely (administrator account), only at rest and while freeglaz
+    is not using it; followed in the background until it is back at rest."""
+    from webapp.backend.services import printer_activity, z9_restart
+    if z9 is None:
+        raise HTTPException(503, detail="no printer configured")
+    family, serial = _restart_target(z9)
+    try:
+        job = z9_restart.start_restart(z9, serial, family,
+                                       busy=printer_activity.conflict)
+    except z9_restart.RestartRefused as e:
+        raise HTTPException(409, detail={"code": e.code, "message": str(e)})
+    return {"restart": job}
+
+
+@router.post("/z9-restart/done")
+def post_z9_restart_done(z9=Depends(get_z9)) -> dict:
+    """The user restarted the printer themselves: the advice is cleared."""
+    from webapp.backend.services import z9_restart
+    if z9 is None:
+        raise HTTPException(503, detail="no printer configured")
+    _, serial = _restart_target(z9)
+    if serial is None:
+        raise HTTPException(409, detail={"code": "not_z9",
+                                         "message": "Only the DesignJet Z9 needs this restart."})
+    z9_restart.clear_by_user(serial)
+    return {"advised": None}
 
 
 # ─── Offline demo mode (mock Z9) ──────────────────────────────────────────

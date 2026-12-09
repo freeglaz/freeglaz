@@ -1312,7 +1312,11 @@
     "gloss_unsupported": "The printer reports that this paper does not support the Gloss Enhancer this chart was made for. The chart was not printed, to keep the characterisation conditions recorded with it. For this paper, create a chart without the Gloss Enhancer.",
     "chart_engine_pdf_only": "A chart read by the built-in spectrophotometer prints through PDF only. Choose PDF in Settings → Printing to print it.",
     "pcl3gui_model_unsupported": "PCL3GUI is available on the DesignJet Z9 and Z9 Pro only: nothing was printed. Choose PDF in Settings → Printing.",
-    "pcl3gui_z9pro_roll_only": "PCL3GUI on the Z9 Pro prints on the first roll only: nothing was printed. Load the paper on roll 1 or choose PDF in Settings → Printing."
+    "pcl3gui_z9pro_roll_only": "PCL3GUI on the Z9 Pro prints on the first roll only: nothing was printed. Load the paper on roll 1 or choose PDF in Settings → Printing.",
+    "sol_session_in_progress": "A measurement is in progress on the printer: wait until it ends.",
+    "print_in_progress": "freeglaz is sending a print to the printer: wait until it ends.",
+    "restart_in_progress": "The printer is restarting: wait until it is ready.",
+    "chart_printed_coupled": "This chart was printed and measured in one go. It cannot be measured on its own: for a new measurement, print it again with Print and measure."
   },
   "modify_mechanical": {
     "title": "Mechanical Properties",
@@ -1449,7 +1453,7 @@
     "entry_reprofile_slot": "Re-profile"
   },
   "scan": {
-    "unsupported_model": "Built-in measurement is available on the DesignJet Z9 only. On this printer, measure the chart with an external instrument.",
+    "unsupported_model": "On this printer, built-in measurement on its own is not available. On a Z9 Pro, print the chart with Print and measure; elsewhere, measure it with an external instrument.",
     "roles": {
       "included": "Included",
       "excluded": "Excluded",
@@ -2132,8 +2136,8 @@
       "external": "external instrument"
     },
     "note": {
-      "family_unknown": "Printer not identified: the built-in scan only works on a Z9; the server checks it when scanning.",
-      "z9pro": "Not available on the Z9 Pro: freeglaz cannot drive its built-in spectrophotometer.",
+      "family_unknown": "Printer not identified: built-in measurement works on a Z9, and on a Z9 Pro by printing and measuring in one go; the server checks it when measuring.",
+      "z9pro": "On the Z9 Pro: the chart is printed and measured in one go (Print and measure), on a roll.",
       "family_unsupported": "Not validated on this printer.",
       "options_loading": "Loading the instruments…",
       "options_unavailable": "The list of external instruments could not be read.",
@@ -2933,5 +2937,94 @@
     "pcl3gui_reserve_copies": "Multiple copies: the number of prints and the cut between copies are not guaranteed.",
     "gloss_unverified": "The Gloss Enhancer could not be verified for this paper: the printer did not answer. The print was not sent, to keep the colour conditions you chose. Print again once the printer answers.",
     "gloss_unsupported": "The printer reports that this paper does not support the Gloss Enhancer. The print was not sent, to keep the colour conditions you chose. To print without it, choose “Off”: the paper's matching profile will be used."
+  },
+  "coupled": {
+    "btn": "Print and measure",
+    "btn_title": "Print the chart and measure it right away with the printer's spectrophotometer, in one session",
+    "dialog": {
+      "title": "Print and measure",
+      "intro": "The chart “{{chart}}” is printed without its header on “{{paper}}”, then measured by the printer's spectrophotometer, in the same session.",
+      "stab_label": "Stabilisation before measuring (minutes)",
+      "stab_hint": "Time left to the inks between the end of the print and the measurement. 0: measured as soon as the print ends. Proven up to 30 minutes.",
+      "stab_invalid": "Enter a whole number of minutes, from 0 to 1,440.",
+      "checking": "Checking the printer…",
+      "check_failed": "The check could not be made: {{error}}",
+      "refusals_title": "Not possible for now",
+      "warnings_title": "Before you start",
+      "accept_note": "By starting the session, you accept the points above.",
+      "length": "Paper used: about {{m}} m",
+      "duration": "Estimated duration: {{d}}",
+      "duration_hm": "{{h}} h {{m}} min",
+      "duration_m": "{{m}} min",
+      "quality": "Print quality: {{q}}",
+      "confirm": "Start the session"
+    },
+    "refusal": {
+      "coupled_unsupported_model": "Print and measure is available on the DesignJet Z9 and Z9 Pro only.",
+      "no_paper_loaded": "No paper is loaded.",
+      "paper_mismatch": "The loaded paper is not the chart's paper.",
+      "not_on_roll": "The chart's paper must be loaded on a roll (on a Z9 Pro, roll 1).",
+      "no_declared_mode": "The printer declares no print mode for this paper with this quality and this Gloss Enhancer setting.",
+      "page_not_conform": "The page to print does not match the chart: nothing will be sent.",
+      "page_too_wide": "The chart is wider than the loaded roll allows."
+    },
+    "warning": {
+      "cutter_enabled": "The horizontal cutter is on. For measurements, turn it off on the printer's front panel and leave it off.",
+      "jobs_queued": "Jobs are waiting in the printer's queue: the measurement starts after them.",
+      "z9_restart_advised": "A coupled measurement already ran since this Z9 last started: restart it first, otherwise the session may stop with a printer error.",
+      "host_may_sleep": "This computer could not be kept awake: keep it from sleeping until the measurement is saved.",
+      "not_yet_proven": "Not yet proven in a coupled measurement: {{items}}.",
+      "prints_after_last_print": "The chart prints right after the last print on the roll. If a print is still attached after a restart, the chart prints over it: this is how the printer works."
+    },
+    "unproven": {
+      "chart_format": "this chart format",
+      "gloss_enhancer": "Gloss Enhancer on",
+      "long_stabilisation": "a stabilisation over 30 minutes",
+      "second_session": "a second session since the printer started",
+      "wider_roll": "a roll wider than the chart's format"
+    },
+    "progress": {
+      "title": "Printing and measuring",
+      "hint": "Do not touch the paper or the printer until the end. You may close this window: the session goes on in freeglaz.",
+      "stop_btn": "Stop following",
+      "stop_title": "Stop following the session?",
+      "stop_message": "freeglaz will send nothing more to the printer and stop following it. The printer finishes what it started; its front panel tells what it did. A measurement already received stays saved.",
+      "stopping": "Stopping…"
+    },
+    "step": {
+      "preparing": "Preparing the page",
+      "sending": "Sending to the printer",
+      "printing": "Printing",
+      "before_measure": "Preparing the measurement",
+      "before_measure_stab": "Stabilisation ({{n}} min), then preparing the measurement",
+      "measuring": "Measuring",
+      "saving": "Saving the measurement",
+      "finishing": "Printer finishing the job"
+    },
+    "result": {
+      "measured_title": "Chart printed and measured",
+      "measured": "The measurement is saved ({{n}} patches).",
+      "doubtful": "Doubtful reading: some rows seem read out of step with the chart. The measurement is saved but excluded from the profile; you can include it again in the list of measurements.",
+      "print_record_error": "The measurement is saved, but the chart could not be marked printed: {{error}}",
+      "not_sent_title": "Nothing was sent",
+      "not_sent": "The session did not start and no paper was used: {{error}}",
+      "print_failed_title": "The print failed",
+      "print_failed": "The printer did not print the chart: {{error}}. Check its front panel.",
+      "measure_failed_title": "Chart printed, measurement failed",
+      "measure_failed": "The chart is printed but was not measured: {{error}}",
+      "indeterminate_title": "Session interrupted",
+      "indeterminate": "freeglaz stopped following the printer and sent it nothing more: {{error}}. Its front panel tells what it did.",
+      "printed_note": "The chart is marked printed. It cannot be measured on its own: to measure it, print it again with Print and measure.",
+      "rest_silent": "The printer has not answered since the end of the session: check its front panel before starting another job.",
+      "rest_error": "The printer reports an error after the session: check its front panel.",
+      "rest_timeout": "The printer did not come back to rest within 20 minutes: check its front panel before starting another job.",
+      "restart_advised": "Restart this Z9 before the next job: without a restart, the next job would stop with a printer error. Cut the chart off first if you want to keep it."
+    },
+    "chart_note": "This chart was printed and measured in one go. It cannot be measured on its own: for a new measurement, print it again with Print and measure.",
+    "badge": "printed and measured",
+    "error": {
+      "warnings_changed": "The printer's state changed since the check: read the points again.",
+      "cooldown": "The printer has just finished a session: wait {{n}} s before starting another."
+    }
   }
 }

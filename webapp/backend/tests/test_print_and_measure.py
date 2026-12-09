@@ -244,9 +244,13 @@ def test_measured_on_a_z9(client, printer, monkeypatch, tmp_path, _setting):
     # the Z9 restart is advised, recorded before the session
     assert z9_restart.pending(None, SERIAL)["boot_ref"] == 383
     assert _setting[-1] == "released"                           # computer kept awake, then not
-    # and a scan alone of this chart is refused (server)
+    # and a scan alone of this chart is refused (server); the library says why
     r = client.post(f"/api/charts/{cid}/scan", json={})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "chart_printed_coupled"
+    listed = {c["chart_id"]: c for c in client.get("/api/charts?printed=true").json()["charts"]}
+    assert listed[cid]["printed_coupled"] is True
+    assert client.get(f"/api/charts/{cid}/print-summary").json()["existing"]["printed_coupled"]
+    assert client.get(f"/api/charts/{cid}").json()["identity"]["print_params"]["mode"] == "coupled"
 
 
 def test_measurement_kept_when_the_chart_cannot_be_marked_printed(client, printer, monkeypatch,

@@ -112,7 +112,7 @@ console.log('Test 4 — an external chart never reaches the SOL scan');
 const wiz = read(join(src, 'components/Charts/ArgyllProfileWizard.jsx'));
 assert(/phase === 'printed' && !selectedExternal && \(\s*<PrintedView/.test(wiz), 'wizard: the "go to scan" screen only for honeycomb charts');
 assert(/phase === 'printed' && selectedExternal && \(\s*<PrintedExternalView/.test(wiz), 'wizard: external charts get the external printed screen');
-assert(/phase === 'scanready' && selected && !selectedExternal && \(/.test(wiz) && (wiz.match(/onClick=\{doScan\}/g) || []).length === 1,
+assert(/phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && \(/.test(wiz) && (wiz.match(/onClick=\{doScan\}/g) || []).length === 1,
        'wizard: the single scan button lives in the honeycomb footer');
 assert(/if \(chartMeasurement\(selected\)\.external\) return;/.test(wiz), 'wizard: no SOL status poll for an external chart');
 assert(/!chartMeasurement\(target\)\.external\) api\.abandonScan/.test(wiz), 'wizard: no SOL session release for an external chart');

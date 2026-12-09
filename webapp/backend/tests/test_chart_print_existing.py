@@ -41,7 +41,8 @@ def test_summary_of_a_new_chart_is_the_creation_response(client, targen):
     _same_as_creation(created, s)
     assert s["media_key"] == "a3"
     assert s["existing"] == {"created_at": _desc(created["chart_id"])["created_at"], "printed_at": None,
-                             "n_prints": 0, "n_scans": 0, "printable": True, "not_printable": None}
+                             "n_prints": 0, "n_scans": 0, "printable": True, "not_printable": None,
+                             "printed_coupled": False}
 
 
 def test_a_chart_printed_again_keeps_its_previous_prints(client, targen, sent):

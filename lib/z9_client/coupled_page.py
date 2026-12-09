@@ -321,8 +321,8 @@ def preflight(*, family: str | None, coupled_supported: bool, chart_paper_id: st
     def refuse(code, text):
         refusals.append({"code": code, "text": text})
 
-    def warn(code, text):
-        warnings.append({"code": code, "text": text})
+    def warn(code, text, **extra):
+        warnings.append({"code": code, "text": text, **extra})
 
     if not coupled_supported:
         refuse("coupled_unsupported_model",
@@ -354,20 +354,20 @@ def preflight(*, family: str | None, coupled_supported: bool, chart_paper_id: st
     if not keep_awake:
         warn("host_may_sleep", "This computer could not be kept awake: keep it from "
              "sleeping until the measurement is saved.")
-    unproven = []
+    unproven = []                     # (code for the interface, text)
     if (media_key, cols) not in PROVEN_FORMATS:
-        unproven.append("this chart format")
+        unproven.append(("chart_format", "this chart format"))
     if chart_gloss != "OFF":
-        unproven.append("Gloss Enhancer on")
+        unproven.append(("gloss_enhancer", "Gloss Enhancer on"))
     if color_stab_time_s > PROVEN_STABILISATION_S:
-        unproven.append("a stabilisation time over 30 minutes")
+        unproven.append(("long_stabilisation", "a stabilisation time over 30 minutes"))
     if family == "z9pro" and pro_coupled_since_boot:
-        unproven.append("a second session since the printer started")
+        unproven.append(("second_session", "a second session since the printer started"))
     if roll_width_mm and abs(roll_width_mm - G.MEDIA[media_key].width_mm) > 5.0:
-        unproven.append("a roll wider than the chart's format")
+        unproven.append(("wider_roll", "a roll wider than the chart's format"))
     if unproven:
         warn("not_yet_proven", "Not yet proven in a coupled measurement: "
-             + ", ".join(unproven) + ".")
+             + ", ".join(t for _, t in unproven) + ".", items=[c for c, _ in unproven])
     warn("prints_after_last_print", "The chart prints right after the last print on the roll. "
          "After a restart with a print still attached, it prints over that print: this is how "
          "the printer works.")

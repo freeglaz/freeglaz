@@ -25,6 +25,7 @@ import StrategyBadge from '../Charts/StrategyBadge.jsx';
 import { plannedColprofLine } from '../../lib/profilingStrategy.js';
 import { chartMeasurement, identityRefusal } from '../../lib/measurementMethod.js';
 import { chartIdFromHash } from '../../lib/libraryLink.js';
+import { printedCoupled } from '../../lib/coupledMeasure.js';
 import { errorText } from '../../lib/errorText.js';
 
 /**
@@ -610,6 +611,9 @@ export default function MesuresPage({ offline }) {
                   // chartread-fgK session (panel + wizard), driven by the backend's state.
                   <ExternalMeasurePanel chartId={selected} instrument={idMeasurement.instrument} nScans={detail.scans.length} inLibrary
                                         onPublished={() => { loadDetail(selected); reload(); }}/>
+                ) : printedCoupled(id) ? (
+                  // printed for a coupled measurement: measured again only by printing it again
+                  <p className="text-tiny text-text-muted leading-snug" data-testid="coupled-chart-note">{t('coupled.chart_note')}</p>
                 ) : (
                   <>
                     <button type="button" onClick={openScan}

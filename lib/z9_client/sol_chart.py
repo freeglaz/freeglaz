@@ -666,6 +666,8 @@ def list_charts(charts_root: str | Path | None = None) -> list[dict]:
             "source": desc.get("source"),
             "printed_at": desc.get("printed_at"),     # set on successful print
             "printed": bool(desc.get("printed_at")),
+            # printed for a coupled measurement (its last print): never measured on its own
+            "printed_coupled": (desc.get("print_params") or {}).get("mode") == "coupled",
             "scanned": scanned,
             "purpose": desc.get("purpose") or "profiling",   # profiling | validation
             "lightened": bool(desc.get("lightened")),        # chart (TIFF) purged, ti3 kept

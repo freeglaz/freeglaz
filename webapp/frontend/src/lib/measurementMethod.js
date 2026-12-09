@@ -18,15 +18,17 @@ const SHEET_LENGTH_SHORT_MM = 10;
 const SHEET_SOURCES = ['MANUAL_FEED', 'SHEET'];
 
 /** Which methods can be offered for a printer family ('z9' | 'z9pro' | 'designjet' | null).
- *  integrated: proven on the Z9 only. Unknown family (null: status not loaded or printer
+ *  integrated: on the Z9; on the Z9 Pro only printed and measured in one session (Print and
+ *  measure, roll charts), said by its note. Unknown family (null: status not loaded or printer
  *  unreachable) → offered as before but flagged unverified (the server decides at scan time).
  *  external: offered on every family as soon as the backend lists an instrument; creation is
  *  blocked (not hidden) when printtarg is missing. ``options`` = GET /printtarg-options, null
  *  while loading, false when it could not be read. */
 export function methodAvailability(family, options) {
   const integrated = family === 'z9' ? { available: true, note: null }
-    : family == null ? { available: true, note: 'family_unknown' }
-      : { available: false, note: family === 'z9pro' ? 'z9pro' : 'family_unsupported' };
+    : family === 'z9pro' ? { available: true, note: 'z9pro' }
+      : family == null ? { available: true, note: 'family_unknown' }
+        : { available: false, note: 'family_unsupported' };
   let external;
   if (options === false) external = { available: false, note: 'options_unavailable' };
   else if (!options) external = { available: false, note: 'options_loading' };
@@ -35,10 +37,10 @@ export function methodAvailability(family, options) {
   return { [METHOD_INTEGRATED]: integrated, [METHOD_EXTERNAL]: external };
 }
 
-/** Default method: the built-in scan on a Z9 (today's behaviour, also while the family is not
- *  known yet); the external instrument wherever the built-in scan is not offered. */
+/** Default method: the printer's own spectrophotometer on a Z9 and a Z9 Pro (also while the
+ *  family is not known yet); the external instrument wherever it is not offered. */
 export function defaultMethod(family) {
-  return family == null || family === 'z9' ? METHOD_INTEGRATED : METHOD_EXTERNAL;
+  return family == null || family === 'z9' || family === 'z9pro' ? METHOD_INTEGRATED : METHOD_EXTERNAL;
 }
 
 /** The method actually used: the user's explicit choice while it stays available (it is never

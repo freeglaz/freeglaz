@@ -32,6 +32,8 @@ import {
   validationIdentityNotice,
 } from '../../lib/measurementMethod.js';
 import { openInLibrary } from '../../lib/libraryLink.js';
+import { coupledOffered, integratedFormats, plainPrintOffered, printedCoupled } from '../../lib/coupledMeasure.js';
+import { CoupledMeasureDialog, CoupledOutcome, CoupledProgressView } from './CoupledMeasure.jsx';
 import MeasurementBadge from './MeasurementBadge.jsx';
 import ExternalMeasurePanel from '../ExternalMeasure/ExternalMeasurePanel.jsx';
 import TwoPassCompose from './TwoPassCompose.jsx';
@@ -234,6 +236,14 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
   const [chartMovedAsk, setChartMovedAsk] = useState(false);  // "chart moved?" modal (blocking)
   const [sessionBlockedBy, setSessionBlockedBy] = useState(null);  // chart_id of an active session on ANOTHER chart (409) → offer to finish it
   const [clcWarn, setClcWarn] = useState(null);               // clc status to warn about (never|stale|pending) | null
+  const [clcNext, setClcNext] = useState('print');            // what "continue anyway" resumes: print | coupled
+  // Print and measure: the check (dialog), why it is shown again, the stabilisation chosen, and
+  // the session (the job the server publishes, running then ended).
+  const [coupledOpen, setCoupledOpen] = useState(false);
+  const [coupledNotice, setCoupledNotice] = useState(null);
+  const [coupledRecheck, setCoupledRecheck] = useState(0);
+  const [coupledMinutes, setCoupledMinutes] = useState(0);
+  const [coupledJob, setCoupledJob] = useState(null);
   const scanPollRef = useRef(null);
   const cooldownRef = useRef(null);
   const formatDefaultedRef = useRef(false);
@@ -281,7 +291,8 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
     setPresetSources(null); setModeOverride(null);
     setMethodChoice(null); setInstrumentChoice(null);   // family default at each open, then the user's
     formatDefaultedRef.current = false; // re-arm the format default (applied once formats load)
-    setClcWarn(null);
+    setClcWarn(null); setClcNext('print');
+    setCoupledOpen(false); setCoupledNotice(null); setCoupledMinutes(0); setCoupledJob(null);
     setConcordanceDelta(null); setDeltaAllOpen(false);
     if (scanPollRef.current) clearInterval(scanPollRef.current);
     if (cooldownRef.current) clearInterval(cooldownRef.current);
@@ -447,8 +458,9 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
       setNScans(st.n_scans || 0);
       if ((st.cooldown_remaining_s || 0) > 0) _startCooldown(st.cooldown_remaining_s);
       if (st.job?.state === 'running' && st.job.chart_id === selected.chart_id) {
-        setScanProg({ state: 'running', phase: st.job.phase, percent: st.job.percent });
-        setPhase('scanning'); _pollScan(selected.chart_id);
+        if (st.job.mode === 'coupled') { setCoupledJob(st.job); setPhase('measuring'); }
+        else { setScanProg({ state: 'running', phase: st.job.phase, percent: st.job.percent }); setPhase('scanning'); }
+        _pollScan(selected.chart_id);
       }
     }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -489,8 +501,13 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
   // External charts: the format matching the loaded paper among those the backend has a preset
   // for with this instrument, else its first one (the roll: nothing is chosen from an unknown
   // paper); the honeycomb choice (mediaKey) is kept untouched for a switch back.
+  // Chart formats for the built-in spectrophotometer: rolls only on a Z9 Pro (printed and measured
+  // together); a format chosen outside them gives way to the roll matching the loaded paper.
+  const honeycombFormats = useMemo(() => integratedFormats(formats, printerFamily), [formats, printerFamily]);
+  const honeycombKey = !honeycombFormats.length || honeycombFormats.some((f) => f.key === mediaKey) ? mediaKey
+    : _defaultFormatKey({ kind: 'roll', width_mm: loadedPaper?.width_mm }, honeycombFormats);
   const effMediaKey = external ? (mediaCheck.key || extFormats[0]?.key || (ptOptions?.media || [])[0] || null)
-    : mediaKey;
+    : honeycombKey;
   const fmt = useMemo(() => formats.find((f) => f.key === effMediaKey), [formats, effMediaKey]);
   // honeycomb capacity only: the printtarg generator lays out any count on the roll
   const maxPatches = external ? null : (fmt?.max_patches ?? null);
@@ -691,19 +708,22 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
     finally { setBusy(false); }
   }
 
+  // CLC safety net BEFORE printing a chart: calibration acts on what gets printed. Printing
+  // under a non-fresh CLC = wasting paper/ink/scan on an already-drifted chart. BEST-EFFORT
+  // (if reading clc is impossible → we don't block printing). → the status to warn about, or null.
+  async function clcToWarn() {
+    try {
+      const papers = (await api.getPapers()).papers || [];
+      const st = papers.find((p) => (p.mediaid || p.media_id) === mediaid)?.clc?.status;
+      return st === 'never' || st === 'stale' || st === 'pending' ? st : null;
+    } catch { return null; }   // reading clc impossible → we don't block printing
+  }
+
   async function doPrint(skipClc = false, confirmWarnings = false) {
-    // CLC safety net BEFORE printing the chart: calibration acts on what gets printed.
-    // Printing under a non-fresh CLC = wasting paper/ink/scan on an already-drifted chart.
-    // BEST-EFFORT (if reading clc is impossible → we don't block printing). skipClc=true =
-    // "print anyway" (from the modal → no setState race).
+    // skipClc=true = "print anyway" (from the modal → no setState race).
     if (!skipClc) {
-      try {
-        const papers = (await api.getPapers()).papers || [];
-        const st = papers.find((p) => (p.mediaid || p.media_id) === mediaid)?.clc?.status;
-        if (st === 'never' || st === 'stale' || st === 'pending') {
-          setConfirmPrint(false); setClcWarn(st); return;
-        }
-      } catch { /* reading clc impossible → we don't block printing */ }
+      const st = await clcToWarn();
+      if (st) { setConfirmPrint(false); setClcNext('print'); setClcWarn(st); return; }
     }
     setConfirmPrint(false); setBusy(true); setError(null); setPhase('printing');
     try {
@@ -723,6 +743,52 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
       setPhase('preview');
     }
     finally { setBusy(false); }
+  }
+
+  // ─── Print and measure (coupled measurement): CLC check, the server's check, then the session ───
+  async function openCoupled(skipClc = false) {
+    if (!skipClc) {
+      const st = await clcToWarn();
+      if (st) { setClcNext('coupled'); setClcWarn(st); return; }
+    }
+    setError(null); setCoupledNotice(null); setCoupledOpen(true);
+  }
+
+  async function doCoupled({ minutes, warnings }, confirmConditions = false) {
+    const chartId = result?.chart_id;
+    if (!chartId) return;
+    setBusy(true); setError(null); setCoupledMinutes(minutes);
+    try {
+      const r = await api.printAndMeasure(chartId, {
+        color_stab_minutes: minutes, confirm_warnings: warnings, confirm_condition_warnings: confirmConditions });
+      setCoupledOpen(false); setSelected(result);
+      setCoupledJob(r.job || { state: 'running', phase: 'starting', percent: 0, mode: 'coupled' });
+      setPhase('measuring'); _pollScan(chartId);
+    } catch (e) {
+      const code = e?.detail?.code;
+      const pc = printCheck(e);
+      if (code === 'coupled_warnings_unconfirmed' || code === 'coupled_refused') {
+        // the printer changed since the check: shown again, read afresh
+        setCoupledNotice(t('coupled.error.warnings_changed')); setCoupledRecheck((n) => n + 1);
+      } else if (pc?.kind === 'confirm') {
+        setCoupledOpen(false); setPrintConfirm({ ...pc, coupled: { minutes, warnings } });
+      } else if (pc?.kind === 'blocked') {
+        setCoupledOpen(false);
+        setError(t('strategy.print.blocked', { list: pc.codes.map((c) => t(`strategy.print.code.${c}`, { defaultValue: c })).join(' · ') }));
+      } else if (e?.status === 429) {
+        setCoupledOpen(false);
+        const st = await api.getScanStatus(chartId).catch(() => null);
+        setError(t('coupled.error.cooldown', { n: Math.ceil(st?.cooldown_remaining_s || 30) }));
+      } else {
+        setCoupledOpen(false); setError(errorText(e, t));
+      }
+    } finally { setBusy(false); }
+  }
+
+  async function stopCoupled() {
+    const cid = selected?.chart_id || result?.chart_id;
+    if (!cid) return;
+    try { await api.abandonPrintAndMeasure(cid); } catch (e) { setError(errorText(e, t)); }
   }
 
   // Cooldown UI = READABLE mirror of the server's HARD guard (>=30 s between SOL ops). The UI
@@ -753,6 +819,20 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
         const st = await api.getScanStatus(chartId);
         setNScans(st.n_scans || 0);
         const job = st.job || {};
+        if (job.mode === 'coupled') {
+          setCoupledJob(job);
+          if (job.state === 'done') {
+            clearInterval(scanPollRef.current);
+            setScanInfo({ ti3: job.ti3, n_patches: job.n_patches, bands: job.bands });
+            setPhase('scanned');
+            _runScanQc(chartId, job.ti3);
+          } else if (job.state === 'error') {
+            clearInterval(scanPollRef.current);
+            // the outcome says what happened; from the creation, back to its preview (print again)
+            setPhase(result?.chart_id === chartId ? 'preview' : 'scanready');
+          }
+          return;
+        }
         setScanProg({ state: job.state, phase: job.phase, percent: job.percent });
         if (job.state === 'done') {
           clearInterval(scanPollRef.current);
@@ -911,7 +991,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
     // Deliberate multi-scan stays open as long as the wizard stays open.
     const target = selected || initialChart;
     const cid = target?.chart_id;
-    if (cid && phase !== 'scanning' && !chartMeasurement(target).external) api.abandonScan(cid).catch(() => {});
+    if (cid && phase !== 'scanning' && phase !== 'measuring' && !chartMeasurement(target).external) api.abandonScan(cid).catch(() => {});
     onClose?.();
   }
 
@@ -923,6 +1003,10 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
   // The selected chart is measured outside freeglaz (printtarg): never the SOL screens.
   const selectedExternal = chartMeasurement(selected).external;
   const resultExternal = result?.layout === 'printtarg';
+  // a chart printed for a coupled measurement is never measured on its own
+  const selectedCoupled = printedCoupled(selected) || (coupledJob?.chart_id === selected?.chart_id && coupledJob?.printed);
+  const coupledHere = coupledOffered(result, printerFamily);
+  const plainPrintHere = plainPrintOffered(result, printerFamily);
   // Printing an external chart needs loaded media of the format it was laid out for (checked
   // for the chart's own instrument); the print route refuses the same cases.
   const printBlockedBy = resultExternal
@@ -1060,7 +1144,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
 
           {phase === 'compose' && (
             <ComposeView
-              t={t} formats={formats} mediaKey={mediaKey} pickFormat={pickFormat}
+              t={t} formats={honeycombFormats} mediaKey={honeycombKey} pickFormat={pickFormat}
               maxPatches={maxPatches}
               fmt={fmt} srcMode={effSrcMode} setSrcMode={setSrcMode} flags={flags} setFlags={setFlags}
               fOver={fOver} fCount={fCount} ti1Text={ti1Text} setTi1Text={setTi1Text}
@@ -1084,14 +1168,18 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
           {phase === 'preview' && result?.existing && <ExistingChartNote t={t} result={result}/>}
           {phase === 'preview' && result?.strategy && !result.existing && <StrategyCreatedNote t={t} strategy={result.strategy}/>}
           {phase === 'preview' && result?.guided && !result.existing && <GuidedCreatedNote t={t} guided={result.guided}/>}
+          {phase === 'preview' && coupledJob && coupledJob.chart_id === result?.chart_id && <CoupledOutcome t={t} job={coupledJob}/>}
           {phase === 'preview' && result && !resultExternal && (
-            <PreviewView t={t} result={result} mediaKey={mediaKey} geStr={geStr} dev={DEV}/>
+            <PreviewView t={t} result={result} mediaKey={honeycombKey} geStr={geStr} dev={DEV}/>
           )}
           {phase === 'preview' && result && resultExternal && (
             <PrinttargPreviewView t={t} result={result} family={printerFamily} printBlockedBy={printBlockedBy} dev={DEV}/>
           )}
 
           {phase === 'printing' && <Spinner t={t} label={t('chart_create.printing')}/>}
+          {phase === 'measuring' && (
+            <CoupledProgressView t={t} job={coupledJob} stabMinutes={coupledMinutes} onStop={stopCoupled}/>
+          )}
 
           {phase === 'printed' && !selectedExternal && (
             <PrintedView t={t} chartId={selected?.chart_id} printInfo={printInfo}
@@ -1130,7 +1218,16 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
                                     nScans={selected.n_scans ?? 0}/>
             </div>
           )}
-          {phase === 'scanready' && selected && !selectedExternal && (
+          {phase === 'scanready' && selected && !selectedExternal && selectedCoupled && (
+            <div className="space-y-2.5" data-testid="coupled-chart-scanready">
+              {coupledJob && coupledJob.chart_id === selected.chart_id && <CoupledOutcome t={t} job={coupledJob}/>}
+              <ScanReadyView chart={selected}/>
+              <div className="flex items-start gap-2 text-tiny text-text-strong bg-sunken rounded-md px-3 py-2 leading-snug">
+                <Info size={14} className="flex-shrink-0 mt-0.5 text-accent"/> {t('coupled.chart_note')}
+              </div>
+            </div>
+          )}
+          {phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && (
             <div className="space-y-2.5">
               <ScanReadyView chart={selected}/>
               {scanUnsupported && (
@@ -1178,7 +1275,8 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
           )}
           {phase === 'scanned' && !isValidate && (
             <div className="space-y-4">
-              <ScannedView t={t} scanInfo={scanInfo}/>
+              {coupledJob && coupledJob.chart_id === selected?.chart_id && coupledJob.state === 'done'
+                ? <CoupledOutcome t={t} job={coupledJob}/> : <ScannedView t={t} scanInfo={scanInfo}/>}
 
               {/* Intrinsic QC of THIS scan (advisory). Same presentation as Measurements. */}
               {scanInfo?.ti3 && (
@@ -1262,12 +1360,24 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
           <div className="px-6 py-4 border-t border-border-soft flex items-center justify-end gap-2">
             <button type="button" onClick={handleClose}
                     className="text-xs2 text-text-muted hover:text-text-strong px-3 py-1.5">{t('common.cancel')}</button>
-            <button type="button" onClick={() => setConfirmPrint(true)}
-                    disabled={busy || !!printBlockedBy || (!!result?.existing && !result.existing.printable)}
-                    data-action="print-chart"
-                    className="flex items-center gap-1.5 text-xs2 font-semibold bg-accent text-on-accent px-4 py-1.5 rounded-md hover:bg-accent-press disabled:opacity-50">
-              <Printer size={14}/>{result?.existing?.printed_at ? t('chart_print.reprint_btn') : t('chart_create.print_btn')}
-            </button>
+            {coupledHere && (
+              <button type="button" onClick={() => openCoupled()} title={t('coupled.btn_title')}
+                      disabled={busy || (!!result?.existing && !result.existing.printable)}
+                      data-action="print-and-measure"
+                      className={`flex items-center gap-1.5 text-xs2 font-semibold px-4 py-1.5 rounded-md disabled:opacity-50 ${plainPrintHere
+                        ? 'border border-accent text-accent hover:bg-accent-soft'
+                        : 'bg-accent text-on-accent hover:bg-accent-press'}`}>
+                <ScanLine size={14}/>{t('coupled.btn')}
+              </button>
+            )}
+            {plainPrintHere && (
+              <button type="button" onClick={() => setConfirmPrint(true)}
+                      disabled={busy || !!printBlockedBy || (!!result?.existing && !result.existing.printable)}
+                      data-action="print-chart"
+                      className="flex items-center gap-1.5 text-xs2 font-semibold bg-accent text-on-accent px-4 py-1.5 rounded-md hover:bg-accent-press disabled:opacity-50">
+                <Printer size={14}/>{result?.existing?.printed_at ? t('chart_print.reprint_btn') : t('chart_create.print_btn')}
+              </button>
+            )}
           </div>
         )}
 
@@ -1286,7 +1396,13 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
                     className="text-xs2 font-semibold bg-accent text-on-accent px-4 py-1.5 rounded-md hover:bg-accent-press">{t('common.close')}</button>
           </div>
         )}
-        {phase === 'scanready' && selected && !selectedExternal && (
+        {phase === 'scanready' && selected && !selectedExternal && selectedCoupled && (
+          <div className="px-6 py-4 border-t border-border-soft flex items-center justify-end gap-2">
+            <button type="button" onClick={handleClose}
+                    className="text-xs2 font-semibold bg-accent text-on-accent px-4 py-1.5 rounded-md hover:bg-accent-press">{t('common.close')}</button>
+          </div>
+        )}
+        {phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && (
           <div className="px-6 py-4 border-t border-border-soft flex items-center justify-end gap-2">
             <button type="button" onClick={handleClose}
                     className="text-xs2 text-text-muted hover:text-text-strong px-3 py-1.5">{t('common.cancel')}</button>
@@ -1303,7 +1419,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
           <div className="px-6 py-4 border-t border-border-soft flex items-center justify-end gap-2">
             <button type="button" onClick={handleClose}
                     className="text-xs2 text-text-muted hover:text-text-strong px-3 py-1.5">{t('common.cancel')}</button>
-            {!isValidate && !selectedExternal && (
+            {!isValidate && !selectedExternal && !selectedCoupled && (
               <button type="button" onClick={() => { setError(null); setPhase('scanready'); }} disabled={busy || scanUnsupported}
                       className="flex items-center gap-1.5 text-xs2 font-medium border border-border-soft text-text-muted px-3 py-1.5 rounded-md hover:text-text-strong hover:bg-sunken disabled:opacity-50">
                 <ScanLine size={14}/>{t('scan.roll.scan_again')}
@@ -1339,7 +1455,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
                                                       w: Math.round(result?.tiff_w_mm ?? 0), h: Math.round(result?.tiff_h_mm ?? 0) })
               : t('measurement.print_confirm', { paper: paperName, instrument: instrumentLabel(t, result?.instrument),
                                                 ge: _geLabel(geStr), mm: Math.round(result?.roll_length_mm ?? result?.tiff_h_mm ?? 0) }))
-            : t('chart_create.print_confirm', { paper: paperName, format: (result?.media_key || mediaKey).toUpperCase(), ge: _geLabel(geStr) }))
+            : t('chart_create.print_confirm', { paper: paperName, format: (result?.media_key || honeycombKey).toUpperCase(), ge: _geLabel(geStr) }))
             + '\n\n' + chartEngineText(t, result, printerFamily)}
           confirmLabel={t('chart_create.print_confirm_btn')}
           cancelLabel={t('common.cancel')}
@@ -1355,7 +1471,7 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
           title={t('strategy.print.confirm_title')}
           message={t('strategy.print.confirm_body', { list: printConfirm.codes.map((c) => t(`strategy.print.code.${c}`, { defaultValue: c })).join(' · ') })}
           confirmLabel={t('strategy.print.confirm_btn')} cancelLabel={t('common.cancel')} confirmKind="primary"
-          onConfirm={() => { setPrintConfirm(null); doPrint(true, true); }}
+          onConfirm={() => { const c = printConfirm.coupled; setPrintConfirm(null); if (c) doCoupled(c, true); else doPrint(true, true); }}
           onCancel={() => setPrintConfirm(null)}/>
       )}
 
@@ -1454,7 +1570,13 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
         thirdLabel={t('wizard_profile_paper.validation_no_clc_run_clc_first')} thirdKind="primary"
         onThird={() => { setClcWarn(null); onClose?.(); }}
         confirmLabel={t('wizard_profile_paper.validation_no_clc_continue_anyway')} confirmKind="primary"
-        onConfirm={() => { setClcWarn(null); doPrint(true); }} onCancel={() => setClcWarn(null)}/>
+        onConfirm={() => { setClcWarn(null); if (clcNext === 'coupled') openCoupled(true); else doPrint(true); }} onCancel={() => setClcWarn(null)}/>
+
+      {coupledOpen && (
+        <CoupledMeasureDialog t={t} chart={result} paperName={paperName} busy={busy}
+          initialMinutes={coupledMinutes} notice={coupledNotice} recheck={coupledRecheck}
+          onConfirm={(go) => doCoupled(go)} onCancel={() => { if (!busy) setCoupledOpen(false); }}/>
+      )}
 
       {/* Collision (409) → OS 3-choice pop-up. Keep both = -N; Replace (danger) = overwrites
           + preserves tags/notes. Replay = doProfile(intent) with the same body. */}
@@ -2265,7 +2387,8 @@ function SelectView({ t, charts, paperName, onPick, scannedMode = false, onCompo
           info={<>
             {c.strategy && <><StrategyBadge strategy={c.strategy}/>{' '}</>}
             {c.patch_count != null && `${c.patch_count} ${t('chart_create.patches_short')} · `}
-            {c.printed_at}{c.scanned && <span className="text-ok"> · {t('chart_create.already_scanned')}</span>}
+            {c.printed_at}{c.printed_coupled && <span className="text-accent"> · {t('coupled.badge')}</span>}
+            {c.scanned && !c.printed_coupled && <span className="text-ok"> · {t('chart_create.already_scanned')}</span>}
             {c.lightened && <span className="text-text-faint"> · {t('chart_create.lightened_badge')}</span>}
           </>}
           actions={<>

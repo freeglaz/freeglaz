@@ -936,6 +936,7 @@ def _chart_print_summary(chart_id: str, d: Path, desc: dict) -> dict:
         "n_prints": len(desc.get("print_history") or []) + (1 if desc.get("printed_at") else 0),
         "n_scans": len(_raw_ti3_paths(d)),
         "printable": why is None, "not_printable": why,
+        "printed_coupled": (desc.get("print_params") or {}).get("mode") == "coupled",
     }
     return out
 

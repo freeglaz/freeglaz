@@ -33,7 +33,8 @@ console.log('Test 1 — methods offered per printer family');
 const z9 = methodAvailability('z9', OPTIONS);
 assert(z9.integrated.available && z9.external.available && !z9.integrated.note, 'Z9: both methods');
 const pro = methodAvailability('z9pro', OPTIONS);
-assert(!pro.integrated.available && pro.integrated.note === 'z9pro' && pro.external.available, 'Z9 Pro: external only');
+assert(pro.integrated.available && pro.integrated.note === 'z9pro' && pro.external.available,
+  'Z9 Pro: both methods, the built-in one printed and measured together (its note)');
 const other = methodAvailability('designjet', OPTIONS);
 assert(!other.integrated.available && other.integrated.note === 'family_unsupported', 'other DesignJet: built-in not offered');
 const unknown = methodAvailability(null, OPTIONS);
@@ -46,12 +47,14 @@ assert(noPt.external.available && noPt.external.note === 'printtarg_missing', 'p
 
 console.log('Test 2 — defaults and the user\'s choice');
 assert(defaultMethod('z9') === METHOD_INTEGRATED && defaultMethod(null) === METHOD_INTEGRATED, 'Z9 / unknown → built-in (unchanged)');
-assert(defaultMethod('z9pro') === METHOD_EXTERNAL && defaultMethod('designjet') === METHOD_EXTERNAL, 'Z9 Pro / other → external');
+assert(defaultMethod('z9pro') === METHOD_INTEGRATED, 'Z9 Pro → built-in (printed and measured together)');
+assert(defaultMethod('designjet') === METHOD_EXTERNAL, 'other DesignJet → external');
 assert(resolveMethod(null, z9, 'z9') === METHOD_INTEGRATED, 'Z9 without choice: built-in');
 assert(resolveMethod(METHOD_EXTERNAL, z9, 'z9') === METHOD_EXTERNAL, 'Z9: external choice kept');
-assert(resolveMethod(null, pro, 'z9pro') === METHOD_EXTERNAL, 'Z9 Pro without choice: external');
-assert(resolveMethod(METHOD_INTEGRATED, pro, 'z9pro') === METHOD_EXTERNAL, 'Z9 Pro: built-in choice impossible → external');
-assert(resolveMethod(null, methodAvailability('z9pro', null), 'z9pro') === null, 'Z9 Pro while options load: nothing offered yet');
+assert(resolveMethod(null, pro, 'z9pro') === METHOD_INTEGRATED, 'Z9 Pro without choice: built-in');
+assert(resolveMethod(METHOD_EXTERNAL, pro, 'z9pro') === METHOD_EXTERNAL, 'Z9 Pro: external choice kept');
+const other2 = methodAvailability('designjet', null);
+assert(resolveMethod(null, other2, 'designjet') === null, 'other DesignJet while options load: nothing offered yet');
 assert(resolveInstrument('colormunki', OPTIONS) === 'colormunki', 'instrument choice kept');
 assert(resolveInstrument(null, OPTIONS) === 'i1pro3plus', 'default instrument = first of the backend list');
 assert(resolveInstrument('spyder', OPTIONS) === 'i1pro3plus', 'unknown instrument → backend list');

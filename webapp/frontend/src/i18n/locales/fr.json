@@ -1312,7 +1312,11 @@
     "gloss_unsupported": "L'imprimante indique que ce papier ne supporte pas le Gloss Enhancer prévu pour cette charte. La charte n'a pas été imprimée, afin de préserver les conditions de caractérisation enregistrées avec elle. Pour ce papier, créez une charte sans Gloss Enhancer.",
     "chart_engine_pdf_only": "Une charte lue par le spectrophotomètre intégré s'imprime en PDF seulement. Choisissez PDF dans Réglages → Impression pour l'imprimer.",
     "pcl3gui_model_unsupported": "PCL3GUI est disponible uniquement sur les DesignJet Z9 et Z9 Pro : rien n'a été imprimé. Choisissez PDF dans Réglages → Impression.",
-    "pcl3gui_z9pro_roll_only": "Sur la Z9 Pro, PCL3GUI imprime uniquement sur le premier rouleau : rien n'a été imprimé. Chargez le papier sur le rouleau 1 ou choisissez PDF dans Réglages → Impression."
+    "pcl3gui_z9pro_roll_only": "Sur la Z9 Pro, PCL3GUI imprime uniquement sur le premier rouleau : rien n'a été imprimé. Chargez le papier sur le rouleau 1 ou choisissez PDF dans Réglages → Impression.",
+    "sol_session_in_progress": "Une mesure est en cours sur l'imprimante : attendez qu'elle se termine.",
+    "print_in_progress": "freeglaz envoie une impression à l'imprimante : attendez qu'elle se termine.",
+    "restart_in_progress": "L'imprimante redémarre : attendez qu'elle soit prête.",
+    "chart_printed_coupled": "Cette charte a été imprimée et mesurée en une fois. Elle ne peut pas être mesurée seule : pour une nouvelle mesure, imprimez-la de nouveau avec « Imprimer et mesurer »."
   },
   "modify_mechanical": {
     "title": "Propriétés mécaniques",
@@ -1449,7 +1453,7 @@
     "entry_reprofile_slot": "Re-profiler"
   },
   "scan": {
-    "unsupported_model": "La mesure intégrée n'est disponible que sur la DesignJet Z9. Sur cette imprimante, mesurez la charte avec un instrument externe.",
+    "unsupported_model": "Sur cette imprimante, la mesure intégrée seule n'est pas disponible. Sur une Z9 Pro, imprimez la charte avec « Imprimer et mesurer » ; ailleurs, mesurez-la avec un instrument externe.",
     "roles": {
       "included": "Inclus",
       "excluded": "Exclu",
@@ -2132,8 +2136,8 @@
       "external": "instrument externe"
     },
     "note": {
-      "family_unknown": "Imprimante non identifiée : le scan intégré ne fonctionne que sur une Z9 ; le serveur le vérifie au moment du scan.",
-      "z9pro": "Indisponible sur la Z9 Pro : freeglaz ne peut pas piloter son spectrophotomètre intégré.",
+      "family_unknown": "Imprimante non identifiée : la mesure intégrée fonctionne sur une Z9, et sur une Z9 Pro en imprimant et mesurant en une fois ; le serveur le vérifie au moment de la mesure.",
+      "z9pro": "Sur la Z9 Pro : la charte est imprimée et mesurée en une fois (« Imprimer et mesurer »), sur rouleau.",
       "family_unsupported": "Non validé sur cette imprimante.",
       "options_loading": "Chargement des instruments…",
       "options_unavailable": "La liste des instruments externes n'a pas pu être lue.",
@@ -2933,5 +2937,94 @@
     "pcl3gui_reserve_copies": "Copies multiples : le nombre de tirages et la coupe entre les copies ne sont pas garantis.",
     "gloss_unverified": "Impossible de vérifier la disponibilité du Gloss Enhancer pour ce papier : l'imprimante n'a pas répondu. L'impression n'a pas été envoyée, afin de préserver les conditions colorimétriques choisies. Relancez-la quand l'imprimante répond de nouveau.",
     "gloss_unsupported": "L'imprimante indique que ce papier ne supporte pas le Gloss Enhancer. L'impression n'a pas été envoyée, afin de préserver les conditions colorimétriques choisies. Pour imprimer sans Gloss Enhancer, choisissez « Désactivé » : le profil du papier correspondant sera utilisé."
+  },
+  "coupled": {
+    "btn": "Imprimer et mesurer",
+    "btn_title": "Imprimer la charte et la mesurer aussitôt avec le spectrophotomètre de l'imprimante, en une seule session",
+    "dialog": {
+      "title": "Imprimer et mesurer",
+      "intro": "La charte « {{chart}} » est imprimée sans son en-tête sur « {{paper}} », puis mesurée par le spectrophotomètre de l'imprimante, dans la même session.",
+      "stab_label": "Stabilisation avant la mesure (minutes)",
+      "stab_hint": "Temps laissé aux encres entre la fin de l'impression et la mesure. 0 : mesure dès la fin de l'impression. Éprouvé jusqu'à 30 minutes.",
+      "stab_invalid": "Indiquez un nombre entier de minutes, de 0 à 1 440.",
+      "checking": "Vérification de l'imprimante…",
+      "check_failed": "La vérification n'a pas pu se faire : {{error}}",
+      "refusals_title": "Impossible pour l'instant",
+      "warnings_title": "À savoir avant de lancer",
+      "accept_note": "En lançant la session, vous acceptez les points ci-dessus.",
+      "length": "Papier utilisé : environ {{m}} m",
+      "duration": "Durée estimée : {{d}}",
+      "duration_hm": "{{h}} h {{m}} min",
+      "duration_m": "{{m}} min",
+      "quality": "Qualité d'impression : {{q}}",
+      "confirm": "Lancer la session"
+    },
+    "refusal": {
+      "coupled_unsupported_model": "« Imprimer et mesurer » n'est disponible que sur les DesignJet Z9 et Z9 Pro.",
+      "no_paper_loaded": "Aucun papier n'est chargé.",
+      "paper_mismatch": "Le papier chargé n'est pas celui de la charte.",
+      "not_on_roll": "Le papier de la charte doit être chargé en rouleau (sur une Z9 Pro, le rouleau 1).",
+      "no_declared_mode": "L'imprimante ne déclare aucun mode d'impression pour ce papier avec cette qualité et ce réglage du Gloss Enhancer.",
+      "page_not_conform": "La page à imprimer ne correspond pas à la charte : rien ne sera envoyé.",
+      "page_too_wide": "La charte est plus large que ce que permet le rouleau chargé."
+    },
+    "warning": {
+      "cutter_enabled": "Le couteau horizontal est activé. Pour les mesures, désactivez-le au panneau de l'imprimante et laissez-le désactivé.",
+      "jobs_queued": "Des travaux attendent dans la file de l'imprimante : la mesure commencera après eux.",
+      "z9_restart_advised": "Une mesure couplée a déjà eu lieu depuis le dernier démarrage de cette Z9 : redémarrez-la d'abord, sans quoi la session risque de s'arrêter sur une erreur de l'imprimante.",
+      "host_may_sleep": "Cet ordinateur n'a pas pu être maintenu éveillé : empêchez sa mise en veille jusqu'à l'enregistrement de la mesure.",
+      "not_yet_proven": "Pas encore éprouvé en mesure couplée : {{items}}.",
+      "prints_after_last_print": "La charte s'imprime juste après la dernière impression du rouleau. Si une impression est encore attachée après un redémarrage, la charte s'imprime par-dessus : c'est le fonctionnement normal de l'imprimante."
+    },
+    "unproven": {
+      "chart_format": "ce format de charte",
+      "gloss_enhancer": "le Gloss Enhancer activé",
+      "long_stabilisation": "une stabilisation de plus de 30 minutes",
+      "second_session": "une seconde session depuis le démarrage de l'imprimante",
+      "wider_roll": "un rouleau plus large que le format de la charte"
+    },
+    "progress": {
+      "title": "Impression et mesure en cours",
+      "hint": "Ne touchez ni au papier ni à l'imprimante jusqu'à la fin. Vous pouvez fermer cette fenêtre : la session continue dans freeglaz.",
+      "stop_btn": "Ne plus suivre",
+      "stop_title": "Ne plus suivre la session ?",
+      "stop_message": "freeglaz n'enverra plus rien à l'imprimante et cessera de la suivre. L'imprimante termine ce qu'elle a commencé ; son panneau indique ce qu'elle a fait. Une mesure déjà reçue reste enregistrée.",
+      "stopping": "Arrêt du suivi…"
+    },
+    "step": {
+      "preparing": "Préparation de la page",
+      "sending": "Envoi à l'imprimante",
+      "printing": "Impression",
+      "before_measure": "Préparation de la mesure",
+      "before_measure_stab": "Stabilisation ({{n}} min), puis préparation de la mesure",
+      "measuring": "Mesure",
+      "saving": "Enregistrement de la mesure",
+      "finishing": "Fin du travail sur l'imprimante"
+    },
+    "result": {
+      "measured_title": "Charte imprimée et mesurée",
+      "measured": "La mesure est enregistrée ({{n}} patches).",
+      "doubtful": "Lecture douteuse : des rangées semblent lues décalées par rapport à la charte. La mesure est enregistrée mais exclue du profil ; vous pouvez la réintégrer dans la liste des mesures.",
+      "print_record_error": "La mesure est enregistrée, mais la charte n'a pas pu être marquée imprimée : {{error}}",
+      "not_sent_title": "Rien n'a été envoyé",
+      "not_sent": "La session n'a pas commencé et le papier n'a pas été utilisé : {{error}}",
+      "print_failed_title": "L'impression a échoué",
+      "print_failed": "L'imprimante n'a pas imprimé la charte : {{error}}. Consultez son panneau.",
+      "measure_failed_title": "Charte imprimée, mesure en échec",
+      "measure_failed": "La charte est imprimée mais n'a pas été mesurée : {{error}}",
+      "indeterminate_title": "Session interrompue",
+      "indeterminate": "freeglaz a cessé de suivre l'imprimante et ne lui a plus rien envoyé : {{error}}. Son panneau indique ce qu'elle a fait.",
+      "printed_note": "La charte est marquée imprimée. Elle ne peut pas être mesurée seule : pour la mesurer, imprimez-la de nouveau avec « Imprimer et mesurer ».",
+      "rest_silent": "L'imprimante ne répond plus depuis la fin de la session : vérifiez son panneau avant de lancer un autre travail.",
+      "rest_error": "L'imprimante signale une erreur après la session : consultez son panneau.",
+      "rest_timeout": "L'imprimante n'est pas revenue au repos dans les 20 minutes : vérifiez son panneau avant de lancer un autre travail.",
+      "restart_advised": "Avant le prochain travail, redémarrez cette Z9 : sans redémarrage, le travail suivant s'arrêterait sur une erreur de l'imprimante. Coupez d'abord la charte si vous voulez la garder."
+    },
+    "chart_note": "Cette charte a été imprimée et mesurée en une fois. Elle ne peut pas être mesurée seule : pour une nouvelle mesure, imprimez-la de nouveau avec « Imprimer et mesurer ».",
+    "badge": "imprimée et mesurée",
+    "error": {
+      "warnings_changed": "L'état de l'imprimante a changé depuis la vérification : relisez les points à savoir.",
+      "cooldown": "L'imprimante vient de terminer une session : patientez {{n}} s avant d'en lancer une autre."
+    }
   }
 }

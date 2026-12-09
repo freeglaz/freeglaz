@@ -113,18 +113,25 @@ def test_warnings(over, code):
     assert p.ok and code in _codes(p.warnings)
 
 
-@pytest.mark.parametrize("over,words", [
-    ({"media_key": "roll44", "cols": 73, "roll_width_mm": 1118.0}, "this chart format"),
-    ({"chart_gloss": "FULLPAGE"}, "Gloss Enhancer on"),
-    ({"color_stab_time_s": 1801}, "over 30 minutes"),
-    ({"family": "z9pro", "pro_coupled_since_boot": True}, "second session"),
-    ({"roll_width_mm": 1118.0}, "roll wider"),
+@pytest.mark.parametrize("over,words,item", [
+    ({"media_key": "roll44", "cols": 73, "roll_width_mm": 1118.0}, "this chart format",
+     "chart_format"),
+    ({"chart_gloss": "FULLPAGE"}, "Gloss Enhancer on", "gloss_enhancer"),
+    ({"color_stab_time_s": 1801}, "over 30 minutes", "long_stabilisation"),
+    ({"family": "z9pro", "pro_coupled_since_boot": True}, "second session", "second_session"),
+    ({"roll_width_mm": 1118.0}, "roll wider", "wider_roll"),
 ])
-def test_not_yet_proven_is_a_warning(over, words):
+def test_not_yet_proven_is_a_warning(over, words, item):
     p = _check(**over)
     assert p.ok
-    text = next(w["text"] for w in p.warnings if w["code"] == "not_yet_proven")
-    assert words in text
+    w = next(w for w in p.warnings if w["code"] == "not_yet_proven")
+    assert words in w["text"] and w["items"] == [item]
+
+
+def test_not_yet_proven_lists_every_item():
+    p = _check(chart_gloss="FULLPAGE", color_stab_time_s=3600)
+    w = next(w for w in p.warnings if w["code"] == "not_yet_proven")
+    assert w["items"] == ["gloss_enhancer", "long_stabilisation"]
 
 
 def test_proven_conditions_have_no_mention():

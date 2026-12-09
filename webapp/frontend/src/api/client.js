@@ -1394,6 +1394,23 @@ export async function getScanStatus(chartId) {
 export async function abandonScan(chartId) {
   return http(`/api/charts/${encodeURIComponent(chartId)}/scan/abandon`, { method: 'POST' });
 }
+/** Print and measure: the checks, read only → {ok, refusals, warnings, info:{paper_length_mm,
+ *  estimated_s}, family, quality, gloss_enhancer, selectors, color_stab_minutes}. */
+export async function getPrintAndMeasureCheck(chartId, { colorStabMinutes = 0 } = {}) {
+  const qs = new URLSearchParams({ color_stab_minutes: String(colorStabMinutes) });
+  return http(`/api/charts/${encodeURIComponent(chartId)}/print-and-measure/preflight?${qs}`, { method: 'GET' });
+}
+/** Prints the chart without its header and measures it, in one session, in the BACKGROUND
+ *  → {ok, session_id, job}; then poll getScanStatus. 409: the printer is in use, a refusal of
+ *  the check, or warnings not accepted (detail.code); 429: SOL cooldown. */
+export async function printAndMeasure(chartId, body) {
+  return http(`/api/charts/${encodeURIComponent(chartId)}/print-and-measure`,
+              { method: 'POST', body: JSON.stringify(body || {}) });
+}
+/** Stops following the session of this chart: nothing more is sent to the printer. */
+export async function abandonPrintAndMeasure(chartId) {
+  return http(`/api/charts/${encodeURIComponent(chartId)}/print-and-measure/abandon`, { method: 'POST' });
+}
 /** Mini ΔE2000 inter-scan report for the session (≥2 scans kept) → safeguard before averaging.
  *  → {n_scans, n_patches, summary:{mean,median,p95,max,worst_patch_id,isolated_outlier}, patches}. */
 export async function getScanDelta(chartId) {

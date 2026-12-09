@@ -12,7 +12,15 @@ export function restartRunning(info) {
   return ['sending', 'restarting'].includes(info?.restart?.state);
 }
 
-/** The panel: while advised, while a restart runs, or after the last one (its outcome). */
+/** The answer as a view shows it: the server keeps its last restart, however old; a view says
+ *  only a restart it followed (seen running, or launched there), never a past one next to a new
+ *  advice. ``followed``: the ids of the restarts this view followed. */
+export function followedView(info, followed) {
+  if (!info?.restart || restartRunning(info) || followed?.has(info.restart.id)) return info;
+  return { ...info, restart: null };
+}
+
+/** The panel: while advised, while a restart runs, or after one followed (its outcome). */
 export function panelShown(info) {
   return !!info?.applies && (!!info.advised || !!info.restart);
 }

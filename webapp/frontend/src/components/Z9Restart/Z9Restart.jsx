@@ -68,8 +68,10 @@ export function Z9RestartBanner({ className = '' }) {
   const [open, setOpen] = useState(false);
   const info = z9.info;
   const shown = bannerShown(info);
-  // the panel stays open after the advice clears, to show how the restart ended
-  if (!shown && !open) return null;
+  // the panel stays open after the advice clears, to show how a restart launched there ended;
+  // with nothing left to show ("I restarted it"), it closes
+  const dialog = open && panelShown(info);
+  if (!shown && !dialog) return null;
   return (
     <>
       {shown && <div className={`flex items-start gap-2 rounded-md border border-warn px-3 py-2 text-xs2 text-text-strong leading-snug ${className}`}
@@ -79,8 +81,9 @@ export function Z9RestartBanner({ className = '' }) {
         <button type="button" onClick={() => setOpen(true)} data-action="z9-restart-open"
                 className="text-xs2 font-semibold text-accent hover:underline flex-shrink-0">{t('z9_restart.banner_open')}</button>
       </div>}
-      {open && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" role="dialog" aria-modal="true"
+      {dialog && createPortal(
+        // above the profile wizard (z-[100]) too, where the banner also shows
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true"
              onClick={() => setOpen(false)}>
           <div className="bg-surface border border-border-soft rounded-xl shadow-xl p-5 w-[480px] max-w-[92vw] space-y-3"
                onClick={(e) => e.stopPropagation()}>

@@ -2,7 +2,7 @@
  * Restart advised on a DesignJet Z9 after a SOL print: what the interface shows.
  * Run: node webapp/frontend/src/lib/z9Restart.test.mjs
  */
-import { bannerShown, panelDone, panelShown, refusalKey, restartLine, restartRunning } from './z9Restart.js';
+import { bannerShown, followedView, panelDone, panelShown, refusalKey, restartLine, restartRunning } from './z9Restart.js';
 
 let pass = 0, fail = 0;
 function assert(cond, msg) { if (cond) { pass++; console.log(`  ✓ ${msg}`); } else { fail++; console.error(`  ✗ ${msg}`); } }
@@ -38,6 +38,17 @@ assert(u.key === 'z9_restart.state.error_refused' && u.values.message === 'HTTP 
 assert(refusalKey({ code: 'not_at_rest' }) === 'z9_restart.refusal.not_at_rest', 'own refusal');
 assert(refusalKey({ code: 'sol_session_in_progress' }) === 'errors.sol_session_in_progress', 'freeglaz busy: the shared error');
 assert(refusalKey({ code: null, message: 'boom' }) === null, 'no code: the message itself');
+
+console.log('Test 4 — only a restart followed here is said');
+const old = info({ advised, restart: { id: 'r1', state: 'done' } });
+const v = followedView(old, new Set());
+assert(v.restart === null && v.advised === advised, 'a past restart is not said next to a new advice');
+assert(panelShown(v) && !panelDone(v) && restartLine(v.restart) === null, 'the panel shows the advice alone');
+assert(followedView(old, new Set(['r1'])).restart?.id === 'r1', 'a restart followed here keeps its outcome');
+const running = info({ restart: { id: 'r2', state: 'restarting' } });
+assert(followedView(running, new Set()) === running, 'a running restart is always said');
+assert(!panelShown(followedView(info({ restart: { id: 'r1', state: 'done' } }), new Set())), 'cleared, not followed here: nothing');
+assert(followedView(null, new Set()) === null && followedView(info({}), new Set()).restart === null, 'no answer, no restart');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

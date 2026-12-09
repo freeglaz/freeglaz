@@ -38,6 +38,11 @@ chart the printer printed as an ordinary job. The Z9 accepts it; the Z9 Pro
 firmware crashes on it. The scan is therefore allowed on the Z9 family only
 (``scan_supported``): an allow-list, so an untested model is refused too.
 
+Coupled measurement: the chart printed and measured in one session
+(``sol_native.print_and_measure``). Both the Z9 and the Z9 Pro read it correctly,
+so it is allowed on these two families (``coupled_measure_supported``); it is the
+Z9 Pro's only way to use its built-in spectrophotometer.
+
 Paper mechanical properties (the HP Utility ``setMediumProperties`` block:
 star wheels, pen-to-rib, drying time, cutter): proven on the Z9 only. The Z9
 Pro reports different paper properties and its reaction to that block is
@@ -99,6 +104,12 @@ def scan_supported(family: Optional[str]) -> bool:
     """True when freeglaz may drive the built-in spectrophotometer scan on this
     family: the Z9 only (see the module docstring)."""
     return family == FAMILY_Z9
+
+
+def coupled_measure_supported(family: Optional[str]) -> bool:
+    """True when freeglaz may print and measure a chart in one session on this family:
+    the Z9 and the Z9 Pro (see the module docstring)."""
+    return family in (FAMILY_Z9, FAMILY_Z9_PRO)
 
 
 # Families on which freeglaz may write a paper's mechanical properties

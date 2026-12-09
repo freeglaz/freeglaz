@@ -237,3 +237,143 @@ def build(chart_dir: Path, desc: dict, *, color_stab_time_s: int = 0,
 def _check(ok: bool, message: str) -> None:
     if not ok:
         raise CoupledPageError(message)
+
+
+# ── Before sending: the print mode and the preflight ─────────────────────────────────────
+# Quality of the coupled print when the user picks none: BEST on the Z9 (as freeglaz prints
+# its charts); AUTOSELECT on the Z9 Pro (BEST stopped it with a system error after printing).
+DEFAULT_QUALITY = {"z9": "BEST", "z9pro": "AUTOSELECT"}
+# Conditions measured correctly so far; anything else is offered with a mention.
+PROVEN_FORMATS = {("roll24", 40)}
+PROVEN_STABILISATION_S = 1800
+# Pace of a coupled session on the Z9 (2 000 patches, 24", BEST): the stream is read as it
+# prints, ≈ 2.5 mm of page per second; then ≈ 90 s of preparation and ≈ 11 s per row.
+_PRINT_MM_PER_S = 2.5
+_SCAN_PREP_S = 90.0
+_SCAN_ROW_S = 11.0
+_OPTIONS = ("Econofast", "ExtraPasses", "Unidirectional", "ResolutionEnhancement")
+
+
+def choose_mode(modes: dict | None, quality: str, gloss: str) -> dict | None:
+    """The print mode of the coupled ticket, among the contone modes the printer declares
+    for the loaded paper (``parsers.parse_supported_printmodes``): ``Color`` COLOR, this
+    ``Quality`` and this ``GlossEnhancer`` (OFF or FULLPAGE), the simplest of them (fewest
+    passes, then options off, then ``MaximumDetail`` OFF, AUTO, ON). Its selectors go into
+    the ticket as declared.
+
+    :return: ``{"selectors": {...}, "passes": int | None}``, or None when none is declared
+    """
+    if not modes:
+        return None
+    found = [m for m in modes.get("contone", [])
+             if m["selectors"].get("Color") == "COLOR"
+             and m["selectors"].get("Quality") == quality
+             and m["selectors"].get("GlossEnhancer", "OFF") == gloss]
+    if not found:
+        return None
+
+    def simplicity(m):
+        s, passes = m["selectors"], m["attributes"].get("Passes")
+        return (passes if isinstance(passes, int) else 99,
+                sum(s.get(o, "OFF") != "OFF" for o in _OPTIONS),
+                {"OFF": 0, "AUTO": 1}.get(s.get("MaximumDetail"), 2))
+    best = min(found, key=simplicity)
+    passes = best["attributes"].get("Passes")
+    return {"selectors": dict(best["selectors"]),
+            "passes": passes if isinstance(passes, int) else None}
+
+
+@dataclass(frozen=True)
+class Preflight:
+    """What the checks before a coupled measurement found. ``refusals``: nothing may be
+    sent. ``warnings``: the user may go on. Each item: ``{"code", "text"}``."""
+    refusals: list
+    warnings: list
+    info: dict
+
+    @property
+    def ok(self) -> bool:
+        return not self.refusals
+
+
+def estimated_seconds(page_mm_long: float, rows: int, color_stab_time_s: int = 0) -> int:
+    """Rough duration of a coupled session, from the pace measured on the Z9."""
+    return int(round(page_mm_long / _PRINT_MM_PER_S + _SCAN_PREP_S + rows * _SCAN_ROW_S
+                     + color_stab_time_s))
+
+
+def preflight(*, family: str | None, coupled_supported: bool, chart_paper_id: str | None,
+              chart_gloss: str, loaded_paper_id: str | None, loaded_source: str | None,
+              roll_width_mm: float | None, media_key: str, cols: int, mode: dict | None,
+              page: CoupledPage | None, page_error: str | None, cutter_enabled: bool | None,
+              queued_jobs: int | None, z9_restart_advised: bool, keep_awake: bool,
+              color_stab_time_s: int, pro_coupled_since_boot: bool) -> Preflight:
+    """The checks before a coupled measurement, on readings already made (pure).
+
+    Refusals, only when the measurement would be wrong or could not be attached to the
+    chart: a printer outside the allow-list, paper other than the chart's, paper not on the
+    roll, no declared mode, a page that fails its checks or is wider than the roll.
+    Warnings: cutter on, jobs waiting, a Z9 to restart, a computer that may sleep,
+    conditions not yet proven, and the reminder that the chart prints after the last print.
+    """
+    refusals, warnings = [], []
+
+    def refuse(code, text):
+        refusals.append({"code": code, "text": text})
+
+    def warn(code, text):
+        warnings.append({"code": code, "text": text})
+
+    if not coupled_supported:
+        refuse("coupled_unsupported_model",
+               "Print and measure is available on the DesignJet Z9 and Z9 Pro only.")
+    if not loaded_paper_id:
+        refuse("no_paper_loaded", "No paper is loaded.")
+    elif chart_paper_id and loaded_paper_id != chart_paper_id:
+        refuse("paper_mismatch", "The loaded paper is not the chart's paper.")
+    if loaded_paper_id and (loaded_source or "").upper() != "ROLL":
+        refuse("not_on_roll", "The chart's paper must be loaded on the roll"
+               + (" (the first roll on a Z9 Pro)." if family == "z9pro" else "."))
+    if mode is None:
+        refuse("no_declared_mode", "The printer declares no print mode for this paper with "
+               "this quality and this Gloss Enhancer setting.")
+    if page_error:
+        refuse("page_not_conform", f"The page to print does not match the chart: {page_error}")
+    elif page is not None and roll_width_mm and page.page_mm[0] > roll_width_mm - 2 * PRINT_MARGIN_MM + 0.5:
+        refuse("page_too_wide", "The chart is wider than the loaded roll allows.")
+
+    if cutter_enabled:
+        warn("cutter_enabled", "The horizontal cutter is on. For measurements, turn it off "
+             "on the printer's front panel and leave it off.")
+    if queued_jobs:
+        warn("jobs_queued", "Jobs are waiting in the printer's queue: the measurement starts "
+             "after them.")
+    if z9_restart_advised:
+        warn("z9_restart_advised", "A coupled measurement already ran since this Z9 last "
+             "started: restart it first, otherwise this session may stop with a printer error.")
+    if not keep_awake:
+        warn("host_may_sleep", "This computer could not be kept awake: keep it from "
+             "sleeping until the measurement is saved.")
+    unproven = []
+    if (media_key, cols) not in PROVEN_FORMATS:
+        unproven.append("this chart format")
+    if chart_gloss != "OFF":
+        unproven.append("Gloss Enhancer on")
+    if color_stab_time_s > PROVEN_STABILISATION_S:
+        unproven.append("a stabilisation time over 30 minutes")
+    if family == "z9pro" and pro_coupled_since_boot:
+        unproven.append("a second session since the printer started")
+    if roll_width_mm and abs(roll_width_mm - G.MEDIA[media_key].width_mm) > 5.0:
+        unproven.append("a roll wider than the chart's format")
+    if unproven:
+        warn("not_yet_proven", "Not yet proven in a coupled measurement: "
+             + ", ".join(unproven) + ".")
+    warn("prints_after_last_print", "The chart prints right after the last print on the roll. "
+         "After a restart with a print still attached, it prints over that print: this is how "
+         "the printer works.")
+
+    info = {}
+    if page is not None:
+        info = {"paper_length_mm": page.page_mm[1],
+                "estimated_s": estimated_seconds(page.page_mm[1], page.rows, color_stab_time_s)}
+    return Preflight(refusals, warnings, info)

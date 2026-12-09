@@ -18,9 +18,9 @@ app and the command line share one engine; this guide covers the app.
 
 On first launch with no printer configured, the app opens on the add-printer
 screen. It requires the Z9's IP address or hostname. The admin password is
-optional: it is used only for the job queue and job previews — printing,
-calibration and profiling work without it, and it can be added later in
-**Settings → Printers**. Launching with `--mock` opens the interface with no
+optional: it is used only for the job queue, job previews and the remote restart
+of a Z9 — printing, calibration and profiling work without it, and it can be
+added later in **Settings → Printers**. Launching with `--mock` opens the interface with no
 printer connected.
 
 ---
@@ -122,6 +122,47 @@ From the **Measurements** page:
 6. *Install* — sets the profile as the paper's resident profile; the previous one
    is backed up.
 
+On a roll, the horizontal cutter must stay off on the printer's front panel for
+measurements: the chart has to remain attached to the roll.
+
+### Print and measure (roll charts)
+
+A honeycomb chart on a roll can also be printed and measured in a single
+session: **Print and measure**, in the chart preview. The printer prints the
+chart, and its spectrophotometer measures it right after, with no reload or
+rewind. On a Z9 Pro, this is the only built-in measurement: it uses the first
+roll, and a chart already printed cannot be measured there.
+
+Before the session, freeglaz checks the printer, states what blocks it, and
+lists what to know before starting:
+- **Stabilisation** — the time left to the inks between the end of the print
+  and the measurement, in minutes; 0 (the default) measures as soon as the print
+  ends. A time over 30 minutes is flagged as not yet proven.
+- **Horizontal cutter** — to be turned off on the front panel and left off.
+- **Computer sleep** — freeglaz keeps the computer awake during the session
+  where the system allows it; otherwise the check says the computer must not go
+  to sleep.
+- **Jobs in the printer's queue** — the measurement starts after them.
+
+The session is then followed step by step: printing, stabilisation, measuring,
+saving. Closing the window does not stop it. A measured session goes on to the
+profile as a scan does. A chart printed and measured this way is measured again
+only by printing it again with Print and measure.
+
+After the session, the chart stays attached to the roll (cutter off): it has to
+be cut off to be kept.
+
+**Restart of a Z9.** After Print and measure, a Z9 stops the next job with a
+system error (8179) until it restarts. freeglaz advises the restart, in the
+session's outcome, the Print page and the chart preview, until the printer has
+restarted:
+- **Restart the printer** restarts it remotely, once it is at rest and freeglaz
+  is not using it; this requires the admin password;
+- after a restart from the front panel, **I restarted it** clears the advice.
+
+The chart should be cut off before the restart: the Z9 winds the paper back as
+it restarts, and the next job would print over it. This applies to the Z9 only.
+
 ---
 
 ## 5. Comparing and inspecting profiles
@@ -174,6 +215,8 @@ The **Settings** page:
   a larger paper, or a re-export at the intended size, is required.
 - **Job queue or previews unavailable** — these require the printer's admin
   password (Settings → Printers).
+- **System error 8179 on a Z9 after Print and measure** — the printer needs a
+  restart before the next job; see *Print and measure* in section 4.
 - **Native window issues** (desktop app) — the browser mode is available as a
   fallback; see the install guide.
 

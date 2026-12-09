@@ -82,9 +82,10 @@ where the vendor utility is not available.
 The second is an open profiling path. Patch sets are defined with ArgyllCMS
 (targen) and laid out by freeglaz as a honeycomb chart. The chart is printed
 through the freeglaz pipeline and measured by the Z9's embedded
-spectrophotometer; the ICC profile is computed by ArgyllCMS (colprof). On this
-path the firmware performs no color computation: chart layout is done by
-freeglaz, everything else by ArgyllCMS.
+spectrophotometer; on a roll, it can also be printed and measured in a single
+session (Print and measure). The ICC profile is computed by ArgyllCMS
+(colprof). On this path the firmware performs no color computation: chart
+layout is done by freeglaz, everything else by ArgyllCMS.
 
 ![Scanning a printed chart — measured patch by patch by the Z9's embedded spectrophotometer](Docs/img/profiling-scan.png)
 
@@ -163,12 +164,16 @@ freeglaz does not cover every capability of the printer. Known limitations:
   Paper loaded on another roll is reported, never printed on.
 - **Tested hardware** — freeglaz has been tested on a 24-inch Z9 (single roll,
   with the Gloss Enhancer kit). The 44-inch model, in either single-roll or Dual
-  Roll configuration, is untested. The built-in spectrophotometer measurement is
-  only enabled on the Z9.
-- **Z9 Pro** — recognised and flagged as partial support. The built-in
-  spectrophotometer measurement is disabled on it (it crashes the Z9 Pro
-  firmware), and charts have been reported printed rotated 180° (under
-  investigation). This version has not been tested on a Z9 Pro.
+  Roll configuration, is untested. Measuring a chart already printed with the
+  built-in spectrophotometer is available on the Z9 only.
+- **Print and measure** — a roll chart printed and measured in a single session.
+  On a Z9, the printer must be restarted after such a session before the next
+  job (freeglaz advises it and can restart the printer remotely).
+- **Z9 Pro** — recognised and flagged as partial support. Only the first roll is
+  used. The built-in spectrophotometer is used through Print and measure only;
+  a chart already printed cannot be measured there. Prints have been reported
+  rotated 180° (under investigation). This version has not been tested on a
+  Z9 Pro.
 - **Gloss Enhancer kit** — the Gloss Enhancer is an optional hardware kit
   (firmware-enabled). freeglaz has only been tested on a machine fitted with the
   kit; behaviour on a Z9 without it is not validated. The Gloss Enhancer control

@@ -82,8 +82,7 @@ export function outcomeOf(job) {
   const doubtful = job.row_check?.status === 'doubtful';
   const tone = result === 'measured' ? (doubtful || job.print_record_error ? 'warn' : 'ok')
     : result === 'not_sent' ? 'warn' : 'error';
-  return { result, tone, printed: !!job.printed, saved, doubtful,
-           restartAdvised: !!job.z9_restart_advised, rest: job.rest || null };
+  return { result, tone, printed: !!job.printed, saved, doubtful, rest: job.rest || null };
 }
 
 /** An estimated duration in seconds → { h, m } (minutes rounded up, at least 1). */

@@ -1411,6 +1411,21 @@ export async function printAndMeasure(chartId, body) {
 export async function abandonPrintAndMeasure(chartId) {
   return http(`/api/charts/${encodeURIComponent(chartId)}/print-and-measure/abandon`, { method: 'POST' });
 }
+/** Restart advised on a DesignJet Z9 after a SOL print → {applies, advised: {since, boot_ref} | null,
+ *  admin_password, restart: {state: sending|restarting|done|unconfirmed|error, error_code,
+ *  message, started_at, finished_at} | null}. */
+export async function getZ9Restart() {
+  return http('/api/printers/z9-restart', { method: 'GET' });
+}
+/** Restarts the Z9 remotely (administrator account), only at rest and while freeglaz is not
+ *  using it → {restart}. 409 {code, message}: not at rest, unreachable, busy, no password… */
+export async function startZ9Restart() {
+  return http('/api/printers/z9-restart', { method: 'POST' });
+}
+/** The user restarted the Z9 themselves: the advice is cleared. */
+export async function markZ9Restarted() {
+  return http('/api/printers/z9-restart/done', { method: 'POST' });
+}
 /** Mini ΔE2000 inter-scan report for the session (≥2 scans kept) → safeguard before averaging.
  *  → {n_scans, n_patches, summary:{mean,median,p95,max,worst_patch_id,isolated_outlier}, patches}. */
 export async function getScanDelta(chartId) {

@@ -48,8 +48,8 @@ assert(steps.every(([, s]) => STEPS.includes(s)), 'every step is listed in order
 console.log('Test 5 — how a session ended');
 assert(outcomeOf({ state: 'running' }) === null && outcomeOf(null) === null, 'running: no outcome yet');
 const ok = outcomeOf({ state: 'done', result: 'measured', ti3: 'a.ti3', printed: true, row_check: { status: 'ok' },
-                       z9_restart_advised: true, rest: 'rest' });
-assert(ok.result === 'measured' && ok.tone === 'ok' && ok.saved && ok.restartAdvised && ok.rest === 'rest', 'measured');
+                       rest: 'rest' });
+assert(ok.result === 'measured' && ok.tone === 'ok' && ok.saved && ok.printed && ok.rest === 'rest', 'measured');
 const doubt = outcomeOf({ state: 'done', result: 'measured', ti3: 'a.ti3', row_check: { status: 'doubtful' } });
 assert(doubt.tone === 'warn' && doubt.doubtful, 'measured, rows doubtful: a warning');
 assert(outcomeOf({ state: 'done', result: 'measured', ti3: 'a.ti3', print_record_error: 'x' }).tone === 'warn',

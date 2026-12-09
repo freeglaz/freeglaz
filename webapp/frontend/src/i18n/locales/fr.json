@@ -3018,13 +3018,42 @@
       "rest_silent": "L'imprimante ne répond plus depuis la fin de la session : vérifiez son panneau avant de lancer un autre travail.",
       "rest_error": "L'imprimante signale une erreur après la session : consultez son panneau.",
       "rest_timeout": "L'imprimante n'est pas revenue au repos dans les 20 minutes : vérifiez son panneau avant de lancer un autre travail.",
-      "restart_advised": "Avant le prochain travail, redémarrez cette Z9 : sans redémarrage, le travail suivant s'arrêterait sur une erreur de l'imprimante. Coupez d'abord la charte si vous voulez la garder."
+      "cut_note": "La charte reste attachée au rouleau (couteau désactivé) : coupez-la si vous voulez la garder."
     },
     "chart_note": "Cette charte a été imprimée et mesurée en une fois. Elle ne peut pas être mesurée seule : pour une nouvelle mesure, imprimez-la de nouveau avec « Imprimer et mesurer ».",
     "badge": "imprimée et mesurée",
     "error": {
       "warnings_changed": "L'état de l'imprimante a changé depuis la vérification : relisez les points à savoir.",
       "cooldown": "L'imprimante vient de terminer une session : patientez {{n}} s avant d'en lancer une autre."
+    }
+  },
+  "z9_restart": {
+    "title": "Redémarrage de la Z9 conseillé",
+    "done_title": "Z9 redémarrée",
+    "why": "Après « Imprimer et mesurer », la Z9 arrête le travail suivant sur une erreur système (8179) tant qu'elle n'a pas redémarré. Redémarrez-la avant le prochain travail.",
+    "cut_first": "Avant de redémarrer, coupez la charte si vous voulez la garder : le couteau étant désactivé, elle reste attachée au rouleau.",
+    "no_password": "Le redémarrage à distance demande le mot de passe administrateur de l'imprimante (Réglages → Imprimantes). Vous pouvez aussi la redémarrer depuis son panneau, puis l'indiquer ici.",
+    "restart_btn": "Redémarrer l'imprimante",
+    "restarting_btn": "Redémarrage…",
+    "i_restarted": "Je l'ai redémarrée",
+    "banner": "Redémarrage de la Z9 conseillé avant le prochain travail, après « Imprimer et mesurer ».",
+    "banner_running": "La Z9 redémarre.",
+    "banner_open": "Détails",
+    "state": {
+      "sending": "Demande de redémarrage envoyée…",
+      "restarting": "Redémarrage en cours : l'imprimante s'éteint puis se rallume (environ 4 minutes).",
+      "done": "L'imprimante a redémarré et elle est au repos.",
+      "unconfirmed": "Le retour de l'imprimante au repos n'a pas été confirmé dans les 15 minutes : vérifiez son panneau, puis indiquez-le ici si elle a bien redémarré.",
+      "error_auth_refused": "L'imprimante a refusé le mot de passe administrateur : vérifiez-le dans Réglages → Imprimantes.",
+      "error_unreachable": "L'imprimante n'a pas pu être jointe : rien n'a été redémarré.",
+      "error_refused": "L'imprimante a refusé le redémarrage : {{message}}"
+    },
+    "refusal": {
+      "not_z9": "Seule la DesignJet Z9 a besoin de ce redémarrage.",
+      "no_admin_password": "Aucun mot de passe administrateur n'est enregistré pour cette imprimante.",
+      "not_at_rest": "L'imprimante n'est pas au repos : attendez la fin de son travail en cours, puis réessayez.",
+      "unreachable": "L'imprimante ne répond pas.",
+      "restart_running": "Un redémarrage est déjà en cours."
     }
   }
 }

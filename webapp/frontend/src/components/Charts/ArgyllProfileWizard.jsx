@@ -34,6 +34,7 @@ import {
 import { openInLibrary } from '../../lib/libraryLink.js';
 import { coupledOffered, integratedFormats, plainPrintOffered, printedCoupled } from '../../lib/coupledMeasure.js';
 import { CoupledMeasureDialog, CoupledOutcome, CoupledProgressView } from './CoupledMeasure.jsx';
+import { Z9RestartBanner } from '../Z9Restart/Z9Restart.jsx';
 import MeasurementBadge from './MeasurementBadge.jsx';
 import ExternalMeasurePanel from '../ExternalMeasure/ExternalMeasurePanel.jsx';
 import TwoPassCompose from './TwoPassCompose.jsx';
@@ -1165,6 +1166,8 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
           )}
 
           {phase === 'loading' && !error && <Spinner t={t} label={t('chart_print.loading')}/>}
+          {/* a Z9 restart still advised before printing (the outcome of a session here shows its own panel) */}
+          {phase === 'preview' && !(coupledJob && coupledJob.chart_id === result?.chart_id) && <Z9RestartBanner/>}
           {phase === 'preview' && result?.existing && <ExistingChartNote t={t} result={result}/>}
           {phase === 'preview' && result?.strategy && !result.existing && <StrategyCreatedNote t={t} strategy={result.strategy}/>}
           {phase === 'preview' && result?.guided && !result.existing && <GuidedCreatedNote t={t} guided={result.guided}/>}

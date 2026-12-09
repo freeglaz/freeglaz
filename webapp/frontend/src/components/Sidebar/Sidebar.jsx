@@ -9,6 +9,7 @@ import { qualityOptions, backendMaxDetail, backendExtraPasses, pjlQuality } from
 import { DEFAULT_QUANTIZATION } from '../../lib/quantization.js';
 import { glossUnavailableKey } from '../../lib/glossPolicy.js';
 import PrintButton from './PrintButton.jsx';
+import { Z9RestartBanner } from '../Z9Restart/Z9Restart.jsx';
 
 /**
  * Right panel, 380px wide, flex-col layout with a pinned footer.
@@ -66,6 +67,8 @@ export default function Sidebar({
       </header>
 
       <div className="flex-1 px-5 overflow-y-auto no-scrollbar">
+        {/* a Z9 restart advised after a SOL print: before the next job (does not block) */}
+        <Z9RestartBanner className="mb-3"/>
         <Label>{t('print.sidebar_paper_loaded')}</Label>
         <PaperCard
           paper={paperWithIcc}

@@ -10,6 +10,7 @@ import ConfirmModal from '../ui/ConfirmModal.jsx';
 import { errorText } from '../../lib/errorText.js';
 import { tint } from '../../lib/tint.js';
 import { STEPS, durationParts, parseStabMinutes, stepOf, outcomeOf, warningText } from '../../lib/coupledMeasure.js';
+import { Z9RestartPanel } from '../Z9Restart/Z9Restart.jsx';
 
 function durationText(t, seconds) {
   const { h, m } = durationParts(seconds);
@@ -200,13 +201,18 @@ export function CoupledOutcome({ t, job }) {
     if (o.printed) lines.push(t('coupled.result.printed_note'));
   }
   if (o.rest && ['silent', 'error', 'timeout'].includes(o.rest)) lines.push(t(`coupled.result.rest_${o.rest}`));
-  if (o.restartAdvised) lines.push(t('coupled.result.restart_advised'));
+  // printed with the cutter off: the chart stays on the roll (both models)
+  if (o.printed) lines.push(t('coupled.result.cut_note'));
   return (
-    <div className={`rounded-md px-3 py-2.5 space-y-1.5 ${tone}`} style={bg} data-testid="coupled-outcome" data-result={o.result}>
-      <div className="flex items-center gap-2 font-semibold text-sm">
-        <Icon size={16}/>{t(`coupled.result.${o.result}_title`)}
+    <div className="space-y-2.5">
+      <div className={`rounded-md px-3 py-2.5 space-y-1.5 ${tone}`} style={bg} data-testid="coupled-outcome" data-result={o.result}>
+        <div className="flex items-center gap-2 font-semibold text-sm">
+          <Icon size={16}/>{t(`coupled.result.${o.result}_title`)}
+        </div>
+        {lines.map((l) => <p key={l} className="text-xs2 text-text-strong leading-snug flex items-start gap-1.5"><Info size={12} className="mt-0.5 flex-shrink-0 opacity-60"/>{l}</p>)}
       </div>
-      {lines.map((l) => <p key={l} className="text-xs2 text-text-strong leading-snug flex items-start gap-1.5"><Info size={12} className="mt-0.5 flex-shrink-0 opacity-60"/>{l}</p>)}
+      {/* on a Z9, the restart the server advises after the session (shown only then) */}
+      <Z9RestartPanel/>
     </div>
   );
 }

@@ -3018,13 +3018,42 @@
       "rest_silent": "The printer has not answered since the end of the session: check its front panel before starting another job.",
       "rest_error": "The printer reports an error after the session: check its front panel.",
       "rest_timeout": "The printer did not come back to rest within 20 minutes: check its front panel before starting another job.",
-      "restart_advised": "Restart this Z9 before the next job: without a restart, the next job would stop with a printer error. Cut the chart off first if you want to keep it."
+      "cut_note": "The chart stays attached to the roll (cutter off): cut it off if you want to keep it."
     },
     "chart_note": "This chart was printed and measured in one go. It cannot be measured on its own: for a new measurement, print it again with Print and measure.",
     "badge": "printed and measured",
     "error": {
       "warnings_changed": "The printer's state changed since the check: read the points again.",
       "cooldown": "The printer has just finished a session: wait {{n}} s before starting another."
+    }
+  },
+  "z9_restart": {
+    "title": "Z9 restart advised",
+    "done_title": "Z9 restarted",
+    "why": "After “Print and measure”, the Z9 stops the next job with a system error (8179) until it restarts. Restart it before the next job.",
+    "cut_first": "Before restarting, cut the chart off if you want to keep it: with the cutter off, it stays attached to the roll.",
+    "no_password": "The remote restart needs the printer's administrator password (Settings → Printers). You can also restart it from its front panel, then say so here.",
+    "restart_btn": "Restart the printer",
+    "restarting_btn": "Restarting…",
+    "i_restarted": "I restarted it",
+    "banner": "Restarting the Z9 is advised before the next job, after “Print and measure”.",
+    "banner_running": "The Z9 is restarting.",
+    "banner_open": "Details",
+    "state": {
+      "sending": "Restart request sent…",
+      "restarting": "Restarting: the printer turns off, then on again (about 4 minutes).",
+      "done": "The printer restarted and is at rest.",
+      "unconfirmed": "The printer's return to rest was not confirmed within 15 minutes: check its front panel, then say so here if it did restart.",
+      "error_auth_refused": "The printer refused the administrator password: check it in Settings → Printers.",
+      "error_unreachable": "The printer could not be reached: nothing was restarted.",
+      "error_refused": "The printer refused the restart: {{message}}"
+    },
+    "refusal": {
+      "not_z9": "Only the DesignJet Z9 needs this restart.",
+      "no_admin_password": "No administrator password is saved for this printer.",
+      "not_at_rest": "The printer is not at rest: wait until its current job ends, then try again.",
+      "unreachable": "The printer does not answer.",
+      "restart_running": "A restart is already in progress."
     }
   }
 }

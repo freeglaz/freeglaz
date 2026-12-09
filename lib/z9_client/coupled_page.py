@@ -243,9 +243,6 @@ def _check(ok: bool, message: str) -> None:
 # Quality of the coupled print when the user picks none: BEST on the Z9 (as freeglaz prints
 # its charts); AUTOSELECT on the Z9 Pro (BEST stopped it with a system error after printing).
 DEFAULT_QUALITY = {"z9": "BEST", "z9pro": "AUTOSELECT"}
-# Conditions measured correctly so far; anything else is offered with a mention.
-PROVEN_FORMATS = {("roll24", 40)}
-PROVEN_STABILISATION_S = 1800
 # Pace of a coupled session on the Z9 (2 000 patches, 24", BEST): the stream is read as it
 # prints, ≈ 2.5 mm of page per second; then ≈ 90 s of preparation and ≈ 11 s per row.
 _PRINT_MM_PER_S = 2.5
@@ -303,18 +300,17 @@ def estimated_seconds(page_mm_long: float, rows: int, color_stab_time_s: int = 0
 
 
 def preflight(*, family: str | None, coupled_supported: bool, chart_paper_id: str | None,
-              chart_gloss: str, loaded_paper_id: str | None, loaded_source: str | None,
-              roll_width_mm: float | None, media_key: str, cols: int, mode: dict | None,
+              loaded_paper_id: str | None, loaded_source: str | None,
+              roll_width_mm: float | None, mode: dict | None,
               page: CoupledPage | None, page_error: str | None, cutter_enabled: bool | None,
               queued_jobs: int | None, z9_restart_advised: bool, keep_awake: bool,
-              color_stab_time_s: int, pro_coupled_since_boot: bool) -> Preflight:
+              color_stab_time_s: int) -> Preflight:
     """The checks before a coupled measurement, on readings already made (pure).
 
     Refusals, only when the measurement would be wrong or could not be attached to the
     chart: a printer outside the allow-list, paper other than the chart's, paper not on the
     roll, no declared mode, a page that fails its checks or is wider than the roll.
-    Warnings: cutter on, jobs waiting, a Z9 to restart, a computer that may sleep,
-    conditions not yet proven, and the reminder that the chart prints after the last print.
+    Warnings: cutter on, jobs waiting, a Z9 to restart, a computer that may sleep.
     """
     refusals, warnings = [], []
 
@@ -354,20 +350,6 @@ def preflight(*, family: str | None, coupled_supported: bool, chart_paper_id: st
     if not keep_awake:
         warn("host_may_sleep", "This computer could not be kept awake: keep it from "
              "sleeping until the measurement is saved.")
-    unproven = []                     # (code for the interface, text)
-    if (media_key, cols) not in PROVEN_FORMATS:
-        unproven.append(("chart_format", "this chart format"))
-    if chart_gloss != "OFF":
-        unproven.append(("gloss_enhancer", "Gloss Enhancer on"))
-    if color_stab_time_s > PROVEN_STABILISATION_S:
-        unproven.append(("long_stabilisation", "a stabilisation time over 30 minutes"))
-    if family == "z9pro" and pro_coupled_since_boot:
-        unproven.append(("second_session", "a second session since the printer started"))
-    if roll_width_mm and abs(roll_width_mm - G.MEDIA[media_key].width_mm) > 5.0:
-        unproven.append(("wider_roll", "a roll wider than the chart's format"))
-    if unproven:
-        warn("not_yet_proven", "Not yet proven in a coupled measurement: "
-             + ", ".join(t for _, t in unproven) + ".", items=[c for c, _ in unproven])
 
     info = {}
     if page is not None:

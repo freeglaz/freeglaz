@@ -137,7 +137,7 @@ Before the session, freeglaz checks the printer, states what blocks it, and
 lists what to know before starting:
 - **Stabilisation** — the time left to the inks between the end of the print
   and the measurement, in minutes; 0 (the default) measures as soon as the print
-  ends. A time over 30 minutes is flagged as not yet proven.
+  ends.
 - **Horizontal cutter** — to be turned off on the front panel and left off.
 - **Computer sleep** — freeglaz keeps the computer awake during the session
   where the system allows it; otherwise the check says the computer must not go

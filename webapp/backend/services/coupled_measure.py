@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import threading
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -45,16 +44,6 @@ POLL_S = 15.0                        # status read interval during the session
 OP_TIMEOUT_S = 1800.0                # guard of one network operation (sol_native)
 REST_INTERVAL_S = 10.0               # rest wait (printer_rest): one read every 10 s…
 REST_LIMIT_S = 1200.0                # …for 20 min at most
-
-_last_power_up: dict = {}            # serial -> power-up number of its last coupled session
-_power_up_lock = threading.Lock()
-
-
-def coupled_since_power_up(serial: str, power_up: Optional[int]) -> bool:
-    """A coupled session was sent to this printer during this power-up (this run of
-    freeglaz only)."""
-    with _power_up_lock:
-        return power_up is not None and _last_power_up.get(serial) == power_up
 
 
 @dataclass
@@ -131,9 +120,6 @@ def run(s: CoupledSession, progress, abandon) -> dict:
     def before_raster():
         # Z9 only (None elsewhere); raises when it cannot be recorded: then nothing is sent
         state["advised"] = z9_restart.before_sol_raster(s.client, s.serial, s.family) is not None
-        with _power_up_lock:
-            if s.power_up is not None:
-                _last_power_up[s.serial] = s.power_up
         p["sent_at"] = _now()
 
     def record_printed():

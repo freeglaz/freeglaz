@@ -1553,7 +1553,7 @@ def _coupled_check(request: Request, z9, chart_id: str, quality: Optional[str],
                    color_stab_minutes: int) -> SimpleNamespace:
     """Everything read and checked before a coupled measurement (reads only)."""
     from lib.z9_client import coupled_page as CP
-    from webapp.backend.services import coupled_measure, host_awake, printer_modes, z9_restart
+    from webapp.backend.services import host_awake, printer_modes, z9_restart
 
     d, desc, cm, _tiff = _chart_print_inputs(chart_id)
     if desc.get("layout") == _ptc.LAYOUT:
@@ -1584,15 +1584,12 @@ def _coupled_check(request: Request, z9, chart_id: str, quality: Optional[str],
     power_up = _power_up(z9)
     pf = CP.preflight(
         family=family, coupled_supported=printer_model.coupled_measure_supported(family),
-        chart_paper_id=(desc.get("paper") or {}).get("media_id"), chart_gloss=gloss,
+        chart_paper_id=(desc.get("paper") or {}).get("media_id"),
         loaded_paper_id=loaded.id, loaded_source=loaded.media_source,
-        roll_width_mm=loaded.roll_width_mm, media_key=(desc.get("media") or {}).get("format_key"),
-        cols=(desc.get("geometry") or {}).get("cols"), mode=mode, page=page,
+        roll_width_mm=loaded.roll_width_mm, mode=mode, page=page,
         page_error=page_error, cutter_enabled=_cutter_enabled(z9), queued_jobs=_queued_jobs(z9),
         z9_restart_advised=z9_restart.pending(z9, serial) is not None,
-        keep_awake=host_awake.available(), color_stab_time_s=stab_s,
-        pro_coupled_since_boot=(family == printer_model.FAMILY_Z9_PRO
-                                and coupled_measure.coupled_since_power_up(serial, power_up)))
+        keep_awake=host_awake.available(), color_stab_time_s=stab_s)
     return SimpleNamespace(d=d, desc=desc, family=family, loaded=loaded, serial=serial,
                            gloss=gloss, quality=quality, stab_s=stab_s, page=page, mode=mode,
                            power_up=power_up, preflight=pf)

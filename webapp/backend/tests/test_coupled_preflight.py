@@ -59,12 +59,11 @@ class _Page:
 
 
 def _check(**over):
-    args = dict(family="z9", coupled_supported=True, chart_paper_id="P1", chart_gloss="OFF",
+    args = dict(family="z9", coupled_supported=True, chart_paper_id="P1",
                 loaded_paper_id="P1", loaded_source="ROLL", roll_width_mm=610.0,
-                media_key="roll24", cols=40, mode={"selectors": {}, "passes": 12},
+                mode={"selectors": {}, "passes": 12},
                 page=_Page(), page_error=None, cutter_enabled=False, queued_jobs=0,
-                z9_restart_advised=False, keep_awake=True, color_stab_time_s=0,
-                pro_coupled_since_boot=False)
+                z9_restart_advised=False, keep_awake=True, color_stab_time_s=0)
     args.update(over)
     return cp.preflight(**args)
 
@@ -113,30 +112,11 @@ def test_warnings(over, code):
     assert p.ok and code in _codes(p.warnings)
 
 
-@pytest.mark.parametrize("over,words,item", [
-    ({"media_key": "roll44", "cols": 73, "roll_width_mm": 1118.0}, "this chart format",
-     "chart_format"),
-    ({"chart_gloss": "FULLPAGE"}, "Gloss Enhancer on", "gloss_enhancer"),
-    ({"color_stab_time_s": 1801}, "over 30 minutes", "long_stabilisation"),
-    ({"family": "z9pro", "pro_coupled_since_boot": True}, "second session", "second_session"),
-    ({"roll_width_mm": 1118.0}, "roll wider", "wider_roll"),
-])
-def test_not_yet_proven_is_a_warning(over, words, item):
-    p = _check(**over)
-    assert p.ok
-    w = next(w for w in p.warnings if w["code"] == "not_yet_proven")
-    assert words in w["text"] and w["items"] == [item]
-
-
-def test_not_yet_proven_lists_every_item():
-    p = _check(chart_gloss="FULLPAGE", color_stab_time_s=3600)
-    w = next(w for w in p.warnings if w["code"] == "not_yet_proven")
-    assert w["items"] == ["gloss_enhancer", "long_stabilisation"]
-
-
-def test_proven_conditions_have_no_mention():
-    p = _check(color_stab_time_s=1800, family="z9", pro_coupled_since_boot=True)
-    assert "not_yet_proven" not in _codes(p.warnings)
+def test_long_stabilisation_and_wide_roll_have_no_mention():
+    p = _check(color_stab_time_s=1440 * 60, roll_width_mm=1118.0)
+    assert p.ok and _codes(p.warnings) == []
+    p = _check(family="z9pro", color_stab_time_s=1440 * 60, roll_width_mm=1626.0)
+    assert p.ok and _codes(p.warnings) == []
 
 
 # ── rest ─────────────────────────────────────────────────────────────────────────────────

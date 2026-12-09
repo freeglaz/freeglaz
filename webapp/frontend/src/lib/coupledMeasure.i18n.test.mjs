@@ -13,7 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { REFUSAL_CODES, RESULTS, ROUTE_CODES, STEPS, UNPROVEN_ITEMS, WARNING_CODES } from './coupledMeasure.js';
+import { REFUSAL_CODES, RESULTS, ROUTE_CODES, STEPS, WARNING_CODES } from './coupledMeasure.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..');
@@ -51,13 +51,10 @@ const page = read(join(repo, 'lib/z9_client/coupled_page.py'));
 const pre = page.slice(page.indexOf('def preflight('));
 const refusals = [...pre.matchAll(/refuse\("([a-z0-9_]+)"/g)].map((m) => m[1]);
 const warnings = [...pre.matchAll(/warn\("([a-z0-9_]+)"/g)].map((m) => m[1]);
-const items = [...pre.matchAll(/unproven\.append\(\("([a-z0-9_]+)"/g)].map((m) => m[1]);
 assert(sorted(new Set(refusals)) === sorted(REFUSAL_CODES), `refusals mirror the backend (${refusals})`);
 assert(sorted(new Set(warnings)) === sorted(WARNING_CODES), `warnings mirror the backend (${warnings})`);
-assert(sorted(items) === sorted(UNPROVEN_ITEMS), `"not yet proven" items mirror the backend (${items})`);
 for (const c of REFUSAL_CODES) assert(both(`coupled.refusal.${c}`), `refusal.${c}`);
 for (const c of WARNING_CODES) assert(both(`coupled.warning.${c}`), `warning.${c}`);
-for (const c of UNPROVEN_ITEMS) assert(both(`coupled.unproven.${c}`), `unproven.${c}`);
 const svc = read(join(repo, 'webapp/backend/services/coupled_measure.py'));
 const results = new Set([...svc.matchAll(/"(not_sent|print_failed|measure_failed|indeterminate|measured)"/g)].map((m) => m[1]));
 assert(sorted(results) === sorted(RESULTS), `outcomes mirror the service (${[...results]})`);

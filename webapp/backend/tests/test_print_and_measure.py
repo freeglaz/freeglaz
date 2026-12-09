@@ -47,7 +47,6 @@ def _setting(tmp_path, monkeypatch):
     monkeypatch.setattr(coupled_measure, "POLL_S", 0.01)
     monkeypatch.setattr(coupled_measure, "OP_TIMEOUT_S", 2.0)
     monkeypatch.setattr(coupled_measure, "REST_INTERVAL_S", 0.01)
-    monkeypatch.setattr(coupled_measure, "_last_power_up", {})
     awake = []
     monkeypatch.setattr(host_awake, "available", lambda: True)
     monkeypatch.setattr(host_awake, "_acquire", lambda reason: (awake.append(reason)
@@ -302,12 +301,11 @@ def test_z9_pro_ticket_and_no_restart_advice(client, printer, monkeypatch, tmp_p
     assert j["state"] == "done" and j["z9_restart_advised"] is False
     assert z9_restart.pending(None, SERIAL) is None
     assert b"ROLL1" in p.stream and _desc(d)["print_params"]["ticket"]["media_source"] == "ROLL1"
-    # a second coupled session during this power-up is not yet proven on the Z9 Pro
+    # a second coupled session during this power-up: offered as the first, with no restart
     chart_scan_job.reset()
     cid2, _ = _chart(client)
     v = client.get(f"/api/charts/{cid2}/print-and-measure/preflight").json()
-    assert any(w["code"] == "not_yet_proven" and "second session" in w["text"]
-               for w in v["warnings"]), v["warnings"]
+    assert v["ok"] and "z9_restart_advised" not in [w["code"] for w in v["warnings"]], v
 
 
 # ── the other outcomes ───────────────────────────────────────────────────────────────────

@@ -2972,15 +2972,7 @@
       "cutter_enabled": "Le couteau horizontal est activé. Pour les mesures, désactivez-le au panneau de l'imprimante et laissez-le désactivé.",
       "jobs_queued": "Des travaux attendent dans la file de l'imprimante : la mesure commencera après eux.",
       "z9_restart_advised": "Une mesure couplée a déjà eu lieu depuis le dernier démarrage de cette Z9 : redémarrez-la d'abord, sans quoi la session risque de s'arrêter sur une erreur de l'imprimante.",
-      "host_may_sleep": "Cet ordinateur n'a pas pu être maintenu éveillé : empêchez sa mise en veille jusqu'à l'enregistrement de la mesure.",
-      "not_yet_proven": "Pas encore éprouvé en mesure couplée : {{items}}."
-    },
-    "unproven": {
-      "chart_format": "ce format de charte",
-      "gloss_enhancer": "le Gloss Enhancer activé",
-      "long_stabilisation": "une stabilisation de plus de 30 minutes",
-      "second_session": "une seconde session depuis le démarrage de l'imprimante",
-      "wider_roll": "un rouleau plus large que le format de la charte"
+      "host_may_sleep": "Cet ordinateur n'a pas pu être maintenu éveillé : empêchez sa mise en veille jusqu'à l'enregistrement de la mesure."
     },
     "progress": {
       "title": "Impression et mesure en cours",

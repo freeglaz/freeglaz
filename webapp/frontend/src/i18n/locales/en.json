@@ -2972,15 +2972,7 @@
       "cutter_enabled": "The horizontal cutter is on. For measurements, turn it off on the printer's front panel and leave it off.",
       "jobs_queued": "Jobs are waiting in the printer's queue: the measurement starts after them.",
       "z9_restart_advised": "A coupled measurement already ran since this Z9 last started: restart it first, otherwise the session may stop with a printer error.",
-      "host_may_sleep": "This computer could not be kept awake: keep it from sleeping until the measurement is saved.",
-      "not_yet_proven": "Not yet proven in a coupled measurement: {{items}}."
-    },
-    "unproven": {
-      "chart_format": "this chart format",
-      "gloss_enhancer": "Gloss Enhancer on",
-      "long_stabilisation": "a stabilisation over 30 minutes",
-      "second_session": "a second session since the printer started",
-      "wider_roll": "a roll wider than the chart's format"
+      "host_may_sleep": "This computer could not be kept awake: keep it from sleeping until the measurement is saved."
     },
     "progress": {
       "title": "Printing and measuring",

@@ -53,7 +53,8 @@ export function CoupledMeasureDialog({ t, chart, paperName, initialMinutes = 0, 
   const canGo = !busy && !check.loading && !check.error && minutes != null && data?.ok === true;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" role="dialog" aria-modal="true"
+    // above the profile wizard (z-[100]), like its own dialogs
+    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true"
          onClick={() => { if (!busy) onCancel?.(); }} data-testid="coupled-dialog">
       <div className="bg-surface border border-border-soft rounded-xl shadow-xl p-5 w-[540px] max-w-[92vw] max-h-[88vh] overflow-y-auto space-y-3"
            onClick={(e) => e.stopPropagation()}>
@@ -187,7 +188,8 @@ export function CoupledProgressView({ t, job, stabMinutes = 0, onStop }) {
 export function CoupledOutcome({ t, job }) {
   const o = outcomeOf(job);
   if (!o) return null;
-  const err = job.error || '';
+  // the server's own words (English, technical) apart, after the sentences
+  const detail = o.result === 'measured' ? job.print_record_error : job.error;
   const tone = o.tone === 'ok' ? 'text-ok' : o.tone === 'warn' ? 'text-warn' : 'text-danger';
   const bg = tint(o.tone === 'ok' ? '--ok' : o.tone === 'warn' ? '--warn' : '--danger', o.tone === 'ok' ? 10 : 14);
   const Icon = o.tone === 'ok' ? CheckCircle2 : o.tone === 'warn' ? AlertTriangle : XCircle;
@@ -195,9 +197,9 @@ export function CoupledOutcome({ t, job }) {
   if (o.result === 'measured') {
     lines.push(t('coupled.result.measured', { n: job.n_patches ?? '—' }));
     if (o.doubtful) lines.push(t('coupled.result.doubtful'));
-    if (job.print_record_error) lines.push(t('coupled.result.print_record_error', { error: job.print_record_error }));
+    if (job.print_record_error) lines.push(t('coupled.result.print_record_error'));
   } else {
-    lines.push(t(`coupled.result.${o.result}`, { error: err }));
+    lines.push(t(`coupled.result.${o.result}`));
     if (o.printed) lines.push(t('coupled.result.printed_note'));
   }
   if (o.rest && ['silent', 'error', 'timeout'].includes(o.rest)) lines.push(t(`coupled.result.rest_${o.rest}`));
@@ -210,6 +212,7 @@ export function CoupledOutcome({ t, job }) {
           <Icon size={16}/>{t(`coupled.result.${o.result}_title`)}
         </div>
         {lines.map((l) => <p key={l} className="text-xs2 text-text-strong leading-snug flex items-start gap-1.5"><Info size={12} className="mt-0.5 flex-shrink-0 opacity-60"/>{l}</p>)}
+        {detail && <p className="text-tiny text-text-muted leading-snug break-words pl-[18px]" data-outcome-detail>{t('coupled.result.detail', { error: detail })}</p>}
       </div>
       {/* on a Z9, the restart the server advises after the session (shown only then) */}
       <Z9RestartPanel/>

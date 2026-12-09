@@ -76,8 +76,10 @@ assert(both('coupled.step.before_measure_stab'), 'step with stabilisation');
 console.log('Test 4 — a chart printed coupled is never offered a scan on its own');
 const wiz = read(join(src, 'components/Charts/ArgyllProfileWizard.jsx'));
 assert((wiz.match(/onClick=\{doScan\}/g) || []).length === 1
-  && /phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && \(\s*<div className="px-6/.test(wiz),
-  'wizard: the scan button only for a chart not printed coupled');
+  && /phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && !scanUnsupported && \(\s*<div className="px-6/.test(wiz),
+  'wizard: the scan button only for a chart not printed coupled, where the scan alone is offered');
+assert(/scanUnsupported \? \(\s*\/\/[^\n]*\n\s*<div[^>]*\n[^>]*data-testid="scan-unsupported-model"/.test(wiz),
+  'wizard: where the scan alone is unavailable, only why (no instructions, no cooldown)');
 assert(/!isValidate && !selectedExternal && !selectedCoupled && \(/.test(wiz), 'wizard: no "scan again" after a coupled measurement');
 assert(/phase !== 'scanning' && phase !== 'measuring'/.test(wiz), 'wizard: leaving never ends a running session');
 assert(/setScanInfo\(\{ ti3: job\.ti3[^}]*\}\);\s*setPhase\('scanned'\)/.test(wiz), 'wizard: a measured session goes on to the profile');

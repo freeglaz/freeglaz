@@ -35,6 +35,7 @@ import { openInLibrary } from '../../lib/libraryLink.js';
 import { coupledOffered, integratedFormats, plainPrintOffered, printedCoupled } from '../../lib/coupledMeasure.js';
 import { CoupledMeasureDialog, CoupledOutcome, CoupledProgressView } from './CoupledMeasure.jsx';
 import { Z9RestartBanner } from '../Z9Restart/Z9Restart.jsx';
+import { tint } from '../../lib/tint.js';
 import MeasurementBadge from './MeasurementBadge.jsx';
 import ExternalMeasurePanel from '../ExternalMeasure/ExternalMeasurePanel.jsx';
 import TwoPassCompose from './TwoPassCompose.jsx';
@@ -1232,25 +1233,29 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
           {phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && (
             <div className="space-y-2.5">
               <ScanReadyView chart={selected}/>
-              {scanUnsupported && (
-                <div className="flex items-start gap-2 text-tiny text-warn bg-icc-warn/10 rounded-md px-3 py-2 leading-snug"
-                     data-testid="scan-unsupported-model">
+              {scanUnsupported ? (
+                // the measurement alone is not offered at all: only why (Z9 Pro: print and measure)
+                <div className="flex items-start gap-2 text-tiny text-warn rounded-md px-3 py-2 leading-snug"
+                     style={tint('--warn', 14)} data-testid="scan-unsupported-model">
                   <AlertTriangle size={14} className="flex-shrink-0 mt-0.5"/> {t('scan.unsupported_model')}
                 </div>
-              )}
-              <div className="rounded-md border border-accent/30 bg-accent/5 px-3 py-2 text-tiny leading-snug">
-                <strong>{t('scan.roll.reposition_title')}</strong>{' '}
-                <span className="text-text-muted">{t('scan.roll.reposition_detail')}</span>
-              </div>
-              {nScans > 0 && (
-                <p className="text-tiny text-text-faint">
-                  {t('scan.roll.session_scans', { count: nScans })}
-                </p>
-              )}
-              {cooldownSec > 0 && (
-                <div className="flex items-center gap-2 text-tiny text-warn bg-icc-warn/10 rounded-md px-3 py-2">
-                  <AlertTriangle size={14}/> {t('scan.roll.cooldown_banner', { n: cooldownSec })}
-                </div>
+              ) : (
+                <>
+                  <div className="rounded-md border border-accent/30 bg-accent/5 px-3 py-2 text-tiny leading-snug">
+                    <strong>{t('scan.roll.reposition_title')}</strong>{' '}
+                    <span className="text-text-muted">{t('scan.roll.reposition_detail')}</span>
+                  </div>
+                  {nScans > 0 && (
+                    <p className="text-tiny text-text-faint">
+                      {t('scan.roll.session_scans', { count: nScans })}
+                    </p>
+                  )}
+                  {cooldownSec > 0 && (
+                    <div className="flex items-center gap-2 text-tiny text-warn bg-icc-warn/10 rounded-md px-3 py-2">
+                      <AlertTriangle size={14}/> {t('scan.roll.cooldown_banner', { n: cooldownSec })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1398,17 +1403,17 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
                     className="text-xs2 font-semibold bg-accent text-on-accent px-4 py-1.5 rounded-md hover:bg-accent-press">{t('common.close')}</button>
           </div>
         )}
-        {phase === 'scanready' && selected && !selectedExternal && selectedCoupled && (
+        {phase === 'scanready' && selected && !selectedExternal && (selectedCoupled || scanUnsupported) && (
           <div className="px-6 py-4 border-t border-border-soft flex items-center justify-end gap-2">
             <button type="button" onClick={handleClose}
                     className="text-xs2 font-semibold bg-accent text-on-accent px-4 py-1.5 rounded-md hover:bg-accent-press">{t('common.close')}</button>
           </div>
         )}
-        {phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && (
+        {phase === 'scanready' && selected && !selectedExternal && !selectedCoupled && !scanUnsupported && (
           <div className="px-6 py-4 border-t border-border-soft flex items-center justify-end gap-2">
             <button type="button" onClick={handleClose}
                     className="text-xs2 text-text-muted hover:text-text-strong px-3 py-1.5">{t('common.cancel')}</button>
-            <button type="button" onClick={doScan} disabled={busy || cooldownSec > 0 || scanUnsupported}
+            <button type="button" onClick={doScan} disabled={busy || cooldownSec > 0}
                     className="flex items-center gap-1.5 text-xs2 font-semibold bg-accent text-on-accent px-4 py-1.5 rounded-md hover:bg-accent-press disabled:opacity-50">
               <ScanLine size={14}/>{cooldownSec > 0 ? t('scan.roll.cooldown_btn', { n: cooldownSec }) : (nScans > 0 ? t('scan.roll.scan_again') : t('chart_create.scan_btn'))}
             </button>

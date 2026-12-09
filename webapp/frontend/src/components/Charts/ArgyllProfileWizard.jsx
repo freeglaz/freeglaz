@@ -127,9 +127,8 @@ function chartEngineText(t, chart, family = null) {
   const label = (e) => t(e === 'PCL3GUI' ? 'print.advanced_pdl_pcl3gui' : 'print.advanced_pdl_pdf');
   const text = imposed ? t('chart_create.engine_imposed_pdf', { chosen: label(chosen) })
                        : t('print.engine_used', { engine: label(engine) });
-  // Z9 Pro: what is known of each path there (freeglaz note 200), said before any paper is used.
-  if (family !== 'z9pro') return text;
-  if (engine === 'PCL3GUI') return text + ' ' + t('chart_create.z9pro_pcl3gui_not_printed');
+  // Z9 Pro: a PDF roll chart may be clipped there (freeglaz note 200), said before any paper is used.
+  if (family !== 'z9pro' || engine === 'PCL3GUI') return text;
   return chart?.media_source === 'sheet' ? text : text + ' ' + t('chart_create.z9pro_pdf_crop_risk');
 }
 
@@ -1458,7 +1457,9 @@ export default function ArgyllProfileWizard({ open, onClose, paper, ge, mode: mo
                                                       w: Math.round(result?.tiff_w_mm ?? 0), h: Math.round(result?.tiff_h_mm ?? 0) })
               : t('measurement.print_confirm', { paper: paperName, instrument: instrumentLabel(t, result?.instrument),
                                                 ge: _geLabel(geStr), mm: Math.round(result?.roll_length_mm ?? result?.tiff_h_mm ?? 0) }))
-            : t('chart_create.print_confirm', { paper: paperName, format: (result?.media_key || honeycombKey).toUpperCase(), ge: _geLabel(geStr) }))
+            : t('chart_create.print_confirm', { paper: paperName, format: (result?.media_key || honeycombKey).toUpperCase(), ge: _geLabel(geStr) })
+              // measured on the roll later: the printer must not cut it off
+              + (result?.media_source === 'roll' ? '\n\n' + t('chart_create.cutter_off_roll') : ''))
             + '\n\n' + chartEngineText(t, result, printerFamily)}
           confirmLabel={t('chart_create.print_confirm_btn')}
           cancelLabel={t('common.cancel')}

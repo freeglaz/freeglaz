@@ -1006,7 +1006,7 @@
       "result_error": "freeglaz could not process the printer's response (internal error).",
       "serial": "Serial",
       "untested_warning": "Model not validated: printing may work but is not guaranteed.",
-      "partial_warning_z9pro": "Z9 Pro: partial support. The built-in spectrophotometer is not supported and only the first roll is used. Prints may come out rotated by 180°.",
+      "partial_warning_z9pro": "Z9 Pro: partial support. Only the first roll is used. The built-in spectrophotometer measures a chart as it is printed (“Print and measure”, on the first roll); measuring a chart already printed is not available. Prints may come out rotated by 180°.",
       "name_label": "Name (optional)",
       "name_placeholder": "e.g. Studio Z9",
       "save": "Save",
@@ -1676,7 +1676,7 @@
     "print_confirm": "Load {{paper}} ({{format}}), GE={{ge}}. The Z9 prints on receipt. Print?",
     "print_confirm_btn": "Confirm print",
     "printed_title": "Chart printed",
-    "printed_next": "Let it dry. Sheet: reload it dry via manual feed. Roll: rewind to the MAX at the panel (until the auto-stop, without disengaging). Scanning happens from the library.",
+    "printed_next": "Let it dry. Sheet: reload it dry through the manual feed. Roll: leave it attached and rewind it fully at the panel (until the automatic stop, without disengaging it). Scanning happens from the library.",
     "gloss": "Gloss Enhancer",
     "kicker_scan": "ARGYLL PROFILING",
     "title_scan": "Scan a printed chart",
@@ -1741,7 +1741,7 @@
     "colprof_help": "colprof help",
     "engine_imposed_pdf": "Print path: PDF, imposed for a chart read by the built-in spectrophotometer (your setting: {{chosen}}).",
     "z9pro_pdf_crop_risk": "Z9 Pro: the chart may be clipped horizontally when printing PDF on a roll. PCL3GUI can be selected in Settings → Printing.",
-    "z9pro_pcl3gui_not_printed": "Z9 Pro with PCL3GUI: job acceptance, chart placement and Gloss Enhancer coverage are not guaranteed."
+    "cutter_off_roll": "Roll: leave the horizontal cutter off on the printer's front panel; the chart must stay attached to the roll to be measured."
   },
   "measure_qc": {
     "open": "See details",
@@ -2137,7 +2137,7 @@
     },
     "note": {
       "family_unknown": "Printer not identified: built-in measurement works on a Z9, and on a Z9 Pro by printing and measuring in one go; the server checks it when measuring.",
-      "z9pro": "On the Z9 Pro: the chart is printed and measured in one go (Print and measure), on a roll.",
+      "z9pro": "On the Z9 Pro: the chart is printed and measured in one go (“Print and measure”), on the first roll. Measuring a chart already printed is not available.",
       "family_unsupported": "Not validated on this printer.",
       "options_loading": "Loading the instruments…",
       "options_unavailable": "The list of external instruments could not be read.",
@@ -3031,7 +3031,7 @@
     "title": "Z9 restart advised",
     "done_title": "Z9 restarted",
     "why": "After “Print and measure”, the Z9 stops the next job with a system error (8179) until it restarts. Restart it before the next job.",
-    "cut_first": "Before restarting, cut the chart off if you want to keep it: with the cutter off, it stays attached to the roll.",
+    "cut_first": "Before restarting, cut the chart off: with the cutter off, it stays attached to the roll, and the Z9 winds the paper back as it restarts; the next job would print over it.",
     "no_password": "The remote restart needs the printer's administrator password (Settings → Printers). You can also restart it from its front panel, then say so here.",
     "restart_btn": "Restart the printer",
     "restarting_btn": "Restarting…",

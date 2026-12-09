@@ -1006,7 +1006,7 @@
       "result_error": "freeglaz n'a pas pu traiter la réponse de l'imprimante (erreur interne).",
       "serial": "N° de série",
       "untested_warning": "Modèle non validé : l'impression peut fonctionner, sans garantie.",
-      "partial_warning_z9pro": "Z9 Pro : prise en charge partielle. Le spectrophotomètre intégré n'est pas pris en charge et seul le premier rouleau est utilisé. Les tirages peuvent sortir tournés de 180°.",
+      "partial_warning_z9pro": "Z9 Pro : prise en charge partielle. Seul le premier rouleau est utilisé. Le spectrophotomètre intégré mesure une charte pendant son impression (« Imprimer et mesurer », sur le premier rouleau) ; la mesure seule d'une charte déjà imprimée n'est pas disponible. Les tirages peuvent sortir tournés de 180°.",
       "name_label": "Nom (optionnel)",
       "name_placeholder": "ex. Z9 atelier",
       "save": "Enregistrer",
@@ -1336,7 +1336,7 @@
     "star_wheels_LOW": "Bas",
     "star_wheels_INTERMEDIATE": "Centre",
     "star_wheels_HIGH": "Haut",
-    "cutter_label": "Découpeur horizontal",
+    "cutter_label": "Couteau horizontal",
     "cutter_true": "Activé",
     "cutter_false": "Désactivé",
     "restore_button": "Restaurer aux valeurs du donor",
@@ -1676,7 +1676,7 @@
     "print_confirm": "Charge {{paper}} ({{format}}), GE={{ge}}. La Z9 imprimera dès réception. Imprimer ?",
     "print_confirm_btn": "Confirmer l'impression",
     "printed_title": "Charte imprimée",
-    "printed_next": "Laisse sécher. Feuille : recharge-la sèche en alimentation manuelle. Rouleau : rembobine au MAX au panneau (jusqu'à l'arrêt auto, sans désengager). Le scan se fera depuis la bibliothèque.",
+    "printed_next": "Laissez sécher. Feuille : rechargez-la sèche en alimentation manuelle. Rouleau : laissez-la attachée et rembobinez-la au maximum au panneau (jusqu'à l'arrêt automatique, sans la désengager). La mesure se fera depuis la bibliothèque.",
     "gloss": "Gloss Enhancer",
     "kicker_scan": "PROFILAGE ARGYLL",
     "title_scan": "Scanner une charte imprimée",
@@ -1741,7 +1741,7 @@
     "colprof_help": "aide colprof",
     "engine_imposed_pdf": "Voie d'impression : PDF, imposée pour une charte lue par le spectrophotomètre intégré (votre réglage : {{chosen}}).",
     "z9pro_pdf_crop_risk": "Z9 Pro : la charte peut être rognée horizontalement en impression PDF sur rouleau. PCL3GUI peut être choisi dans Réglages → Impression.",
-    "z9pro_pcl3gui_not_printed": "Z9 Pro avec PCL3GUI : l'acceptation du travail, le placement de la charte et la couverture du Gloss Enhancer ne sont pas garantis."
+    "cutter_off_roll": "Rouleau : laissez le couteau horizontal désactivé au panneau de l'imprimante ; la charte doit rester attachée au rouleau pour être mesurée."
   },
   "measure_qc": {
     "open": "Voir le détail",
@@ -2137,7 +2137,7 @@
     },
     "note": {
       "family_unknown": "Imprimante non identifiée : la mesure intégrée fonctionne sur une Z9, et sur une Z9 Pro en imprimant et mesurant en une fois ; le serveur le vérifie au moment de la mesure.",
-      "z9pro": "Sur la Z9 Pro : la charte est imprimée et mesurée en une fois (« Imprimer et mesurer »), sur rouleau.",
+      "z9pro": "Sur la Z9 Pro : la charte est imprimée et mesurée en une fois (« Imprimer et mesurer »), sur le premier rouleau. La mesure seule d'une charte déjà imprimée n'est pas disponible.",
       "family_unsupported": "Non validé sur cette imprimante.",
       "options_loading": "Chargement des instruments…",
       "options_unavailable": "La liste des instruments externes n'a pas pu être lue.",
@@ -3031,7 +3031,7 @@
     "title": "Redémarrage de la Z9 conseillé",
     "done_title": "Z9 redémarrée",
     "why": "Après « Imprimer et mesurer », la Z9 arrête le travail suivant sur une erreur système (8179) tant qu'elle n'a pas redémarré. Redémarrez-la avant le prochain travail.",
-    "cut_first": "Avant de redémarrer, coupez la charte si vous voulez la garder : le couteau étant désactivé, elle reste attachée au rouleau.",
+    "cut_first": "Avant de redémarrer, coupez la charte : le couteau étant désactivé, elle reste attachée au rouleau, et la Z9 rembobine le papier en redémarrant ; le travail suivant s'imprimerait par-dessus.",
     "no_password": "Le redémarrage à distance demande le mot de passe administrateur de l'imprimante (Réglages → Imprimantes). Vous pouvez aussi la redémarrer depuis son panneau, puis l'indiquer ici.",
     "restart_btn": "Redémarrer l'imprimante",
     "restarting_btn": "Redémarrage…",

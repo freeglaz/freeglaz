@@ -85,5 +85,19 @@ const mes = read(join(src, 'components/Mesures/MesuresPage.jsx'));
 assert(/printedCoupled\(id\) \? \(/.test(mes) && mes.indexOf('printedCoupled(id)') < mes.indexOf('onClick={openScan}'),
   'Measurements: the note instead of the scan flow for a chart printed coupled');
 
+console.log('Test 5 — Z9 Pro and cutter wording');
+assert(get(fr, 'chart_create.z9pro_pcl3gui_not_printed') === undefined && get(en, 'chart_create.z9pro_pcl3gui_not_printed') === undefined
+  && !wiz.includes('z9pro_pcl3gui_not_printed'), 'the refuted "PCL3GUI on a Z9 Pro" warning is gone');
+for (const k of ['settings.printers.partial_warning_z9pro', 'measurement.note.z9pro']) {
+  assert(/Imprimer et mesurer/.test(get(fr, k)) && /premier rouleau/.test(get(fr, k)) && /Print and measure/.test(get(en, k))
+    && /first roll/.test(get(en, k)), `${k}: printed and measured together, on the first roll`);
+  assert(/mesure seule/.test(get(fr, k)) && /already printed is not available/.test(get(en, k)), `${k}: measuring alone not available`);
+}
+assert(get(fr, 'modify_mechanical.cutter_label') === 'Couteau horizontal', '"Couteau horizontal"');
+assert(!JSON.stringify(fr).includes('écoupeur'), 'no "découpeur" left');
+assert(both('chart_create.cutter_off_roll') && /result\?\.media_source === 'roll' \? '\\n\\n' \+ t\('chart_create\.cutter_off_roll'\)/.test(wiz),
+  'the plain print of a roll chart asks to leave the cutter off');
+assert(/couteau horizontal est activé/.test(get(fr, 'coupled.warning.cutter_enabled')), 'the coupled check asks the same');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -37,17 +37,25 @@ Milestones:
 - **Milestone 2** (``measure``) — full measurement: POST /Colorimetry/Scan + poll
   status + GET /Colorimetry/Result -> CGATS. HARDWARE ACT (the spectro scans the
   loaded chart). Dry-run by default on the CLI side; ``--go`` required to scan.
+- **Coupled measurement** (``print_and_measure``) — the chart sent as a RasterStream
+  (``POST /Colorimetry/Print``), printed, then measured, on the same connection. The
+  Z9 and the Z9 Pro read it correctly; it is the Z9 Pro's only way to measure (the
+  scan alone crashes its firmware). HARDWARE ACT.
 """
 from __future__ import annotations
 
+import logging
 import socket
 import time
+from dataclasses import dataclass
 from typing import Optional
 
 # No hardcoded DEFAULT_HOST: the spectro (port 9100) follows the RESOLVED IP — `host`
 # is required. The callers (chart_scan_job, CLI `chart scan`) already pass
 # `client.host`; the standalone CLI `_cli` resolves via Z9Client.from_env() (IP config).
 DEFAULT_PORT = 9100        # JetDirect
+
+logger = logging.getLogger(__name__)
 
 # ── EXACT bytes of the native Z9 dialect (required wire format) ────────────────
 PJL_ENTER_SOL = b"\x1b%-12345X@PJL ENTER LANGUAGE = SOL\n"   # open, 35 b
@@ -264,6 +272,222 @@ def measure(host: str, port: int = DEFAULT_PORT,
         if "200" not in res.status_line or not res.body:
             raise RuntimeError(f"GET /Result invalid: {res.status_line!r}")
         return res.body
+
+
+# ── Coupled measurement: print and measure in one session ─────────────────────────────
+# The printer prints a chart sent as a RasterStream (``rasterstream``), then measures it,
+# on the same connection. Status replies carry ``OperationStatus`` and ``PrinterStatus``.
+PRINT_REQUEST_HEAD = b"POST /Colorimetry/Print\nContent-Type: application/x-vcd-rstream\n\n"
+# Operation states during which the printer works on the session (with
+# PrinterStatus = COLORIMETRY), and the final failure states.
+ACTIVE_STATES = frozenset({
+    "IDLE", "PREPARING_PROCESS", "FINISHING_PROCESS", "PROCESSING", "PRINTING", "DRYING",
+    "PREPARING_SCAN", "SCANNING", "CANCELLING", "WAITING_JOB_QUEUE"})
+FAILURE_STATES = frozenset({
+    "OP_FINISHED_ERROR", "OP_CANCELLED", "OP_CANCELLED_SCAN_ERROR",
+    "OP_CANCELLED_TOO_MUCH_SKEW", "OP_TIMED_OUT"})
+COUPLED_POLL_S = 15.0           # one status read every 15 s
+COUPLED_OP_TIMEOUT_S = 1800.0   # longest wait for one network operation (send, reply)
+_CONNECT_TIMEOUT_S = 10.0
+_AFTER_COMMAND_S = 1.0          # pause after a command before the first status read
+_MSG_NOSIGNAL = getattr(socket, "MSG_NOSIGNAL", 0)   # a reset raises, never SIGPIPE (Linux)
+
+
+def _quiet(callback):
+    """A progress callback whose errors are logged, never allowed to break the session."""
+    if callback is None:
+        return None
+
+    def call(*args):
+        try:
+            callback(*args)
+        except Exception:                          # noqa: BLE001
+            logger.exception("progress callback failed (session goes on)")
+    return call
+
+
+class SolNotSent(RuntimeError):
+    """Nothing was sent to the printer: no connection, or refused before the first byte."""
+
+
+class SolSessionError(RuntimeError):
+    """The session did not deliver a measurement. ``printed``: the print phase ended in
+    success. ``footer_sent``: the session was closed with its footer."""
+
+    def __init__(self, message: str, *, printed: bool, footer_sent: bool):
+        super().__init__(message)
+        self.printed, self.footer_sent = printed, footer_sent
+
+
+class PrintFailed(SolSessionError):
+    """Established print failure (refusal or failure state after activity): only the footer
+    was sent after it. The stream may have reached the printer."""
+
+
+class MeasureFailed(SolSessionError):
+    """The chart printed; the measurement was refused or failed: only the footer was sent
+    after it."""
+
+
+class SolIndeterminate(SolSessionError):
+    """The printer's state is unknown (no reply, connection cut, unreadable reply, failure
+    without observed activity, session abandoned): nothing more was sent, not even the
+    footer, and the connection was closed."""
+
+
+@dataclass(frozen=True)
+class CoupledResult:
+    cgats: bytes
+    footer_sent: bool
+
+
+def _follow(sock: socket.socket, phase: str, *, poll: float, on_status, abandon,
+            printed: bool) -> bool:
+    """Read the status until the phase ends. A finish (``OP_FINISHED_OK``) counts only after
+    activity was seen since the command; before that it is the end of the previous step and
+    reading goes on. ``True``: finished; ``False``: failed after activity (established).
+    :raises SolIndeterminate: no reply, unreadable reply, failure without activity, abandon
+    """
+    active_seen, last = False, None
+    while True:
+        if abandon is not None and abandon.is_set():
+            raise SolIndeterminate(f"{phase}: session abandoned", printed=printed, footer_sent=False)
+        try:
+            sock.sendall(REQ_STATUS, _MSG_NOSIGNAL)
+            fields = _read_response(sock).fields()
+        except (OSError, ConnectionError, ValueError) as e:
+            raise SolIndeterminate(f"{phase}: status unreadable ({type(e).__name__}: {e})",
+                                   printed=printed, footer_sent=False) from e
+        op = fields.get("OperationStatus", "?")
+        if (op, fields.get("Progress")) != last:
+            last = (op, fields.get("Progress"))
+            if on_status is not None:
+                on_status(phase, op, fields)
+        if op in ACTIVE_STATES and fields.get("PrinterStatus") == "COLORIMETRY":
+            active_seen = True
+        elif op == SCAN_SUCCESS:
+            if active_seen:
+                return True
+        elif op in FAILURE_STATES or (op not in ACTIVE_STATES
+                                      and any(h in op.upper() for h in SCAN_ERROR_HINTS)):
+            if active_seen:
+                return False
+            raise SolIndeterminate(f"{phase}: {op} without activity since the command",
+                                   printed=printed, footer_sent=False)
+        if abandon is not None:
+            abandon.wait(poll)
+        else:
+            time.sleep(poll)
+
+
+def print_and_measure(host: str, stream_path, fields, *, port: int = DEFAULT_PORT,
+                      before_raster=None, on_sent=None, on_status=None, on_cgats=None,
+                      abandon=None, poll_interval: float = COUPLED_POLL_S,
+                      op_timeout: float = COUPLED_OP_TIMEOUT_S) -> CoupledResult:
+    """Print the chart in ``stream_path`` (a RasterStream file) and measure it, in one SOL
+    session: ``POST /Colorimetry/Print`` with the stream, status until the print ends,
+    ``POST /Colorimetry/Scan`` with ``fields``, status until the measurement ends,
+    ``GET /Colorimetry/Result``, footer.
+
+    No limit on the duration of the print or of the measurement: the printer concludes.
+    ``op_timeout`` bounds one network operation (sending the stream, waiting for a reply).
+    Never a second attempt.
+
+    :param before_raster: called before anything else, even the connection (a Z9 records
+        there that a SOL print may follow); if it raises, nothing is sent
+        (:class:`SolNotSent`)
+    :param on_sent: ``(bytes sent, total)`` while the stream is sent
+    :param on_status: ``(phase, OperationStatus, fields)`` on each change; phase ``print``
+        or ``measure``
+    :param on_cgats: receives the raw CGATS as soon as it arrives, before the footer; if it
+        raises, the footer still leaves and the error is raised afterwards
+    Errors in ``on_sent`` and ``on_status`` are logged and never stop the session.
+    :param abandon: a ``threading.Event``; once set, the session stops at the next status
+        read without sending anything more (:class:`SolIndeterminate`)
+    :raises SolNotSent, PrintFailed, MeasureFailed, SolIndeterminate:
+    """
+    from pathlib import Path
+
+    from .exceptions import Z9SendError
+    from .printing import disable_sigpipe, stream_file
+
+    stream_path = Path(stream_path)
+    if not stream_path.is_file():
+        raise SolNotSent(f"stream file missing: {stream_path}")
+    scan_request = build_scan_request(build_scan_body(fields))
+    on_sent, on_status = _quiet(on_sent), _quiet(on_status)
+    if before_raster is not None:
+        try:
+            before_raster()
+        except Exception as e:
+            raise SolNotSent(f"nothing sent: {e}") from e
+    try:
+        sock = socket.create_connection((host, port), timeout=_CONNECT_TIMEOUT_S)
+    except OSError as e:
+        raise SolNotSent(f"cannot connect to {host}:{port}: {e}") from e
+    with sock:
+        disable_sigpipe(sock)
+        sock.settimeout(float(op_timeout))
+        printed = False
+
+        def fail(cls, message):
+            try:
+                sock.sendall(PJL_CLOSE, _MSG_NOSIGNAL)
+                sent = True
+            except OSError:
+                sent = False
+            return cls(message, printed=printed, footer_sent=sent)
+
+        def indeterminate(message, e=None):
+            return SolIndeterminate(message + (f" ({type(e).__name__}: {e})" if e else ""),
+                                    printed=printed, footer_sent=False)
+
+        try:
+            sock.sendall(PJL_ENTER_SOL + PRINT_REQUEST_HEAD, _MSG_NOSIGNAL)
+            stream_file(sock, stream_path, on_sent)
+            reply = _read_response(sock)
+        except (OSError, ConnectionError, ValueError, Z9SendError) as e:
+            raise indeterminate("print: sending the chart or reading the reply failed", e) from e
+        if " 202 " not in f" {reply.status_line} ":
+            raise fail(PrintFailed, f"print refused: {reply.status_line!r}")
+
+        time.sleep(_AFTER_COMMAND_S)
+        if not _follow(sock, "print", poll=poll_interval, on_status=on_status,
+                       abandon=abandon, printed=False):
+            raise fail(PrintFailed, "print failed")
+        printed = True
+
+        try:
+            sock.sendall(scan_request, _MSG_NOSIGNAL)
+            reply = _read_response(sock)
+        except (OSError, ConnectionError, ValueError) as e:
+            raise indeterminate("measure: sending the request or reading the reply failed", e) from e
+        if " 202 " not in f" {reply.status_line} ":
+            raise fail(MeasureFailed, f"measurement refused: {reply.status_line!r}")
+
+        time.sleep(_AFTER_COMMAND_S)
+        if not _follow(sock, "measure", poll=poll_interval, on_status=on_status,
+                       abandon=abandon, printed=True):
+            raise fail(MeasureFailed, "measurement failed")
+
+        try:
+            sock.sendall(REQ_RESULT, _MSG_NOSIGNAL)
+            res = _read_response(sock)
+        except (OSError, ConnectionError, ValueError) as e:
+            raise indeterminate("result: request or reply failed", e) from e
+        if "200" not in res.status_line or not res.body.startswith(b"CGATS"):
+            raise indeterminate(f"result unreadable: {res.status_line!r}, {len(res.body)} bytes")
+
+        try:
+            if on_cgats is not None:
+                on_cgats(res.body)
+        finally:
+            try:
+                sock.sendall(PJL_CLOSE, _MSG_NOSIGNAL)
+                footer_sent = True
+            except OSError:
+                footer_sent = False
+        return CoupledResult(res.body, footer_sent)
 
 
 # ── Milestone CLI (probe) ────────────────────────────────────────────────────

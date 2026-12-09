@@ -2,13 +2,17 @@
 and the chart_scan_job runner, against a fake SOL printer on 127.0.0.1 and a simulated printer for
 the reads. Each outcome; the Z9 restart advice recorded before anything is sent, even on failure;
 the chart marked printed with the real session parameters; the raw CGATS kept; a doubtful reading
-arriving excluded; exclusivity both ways; no scan alone of a chart printed coupled."""
+arriving excluded; the measurement saved before the wait for rest; exclusivity both ways; no scan
+alone of a chart printed coupled, unless printed again by the plain print, each measurement then
+staying with its own print."""
 import json
 import os
+import shutil
 import threading
 import time
 import tracemalloc
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -369,6 +373,109 @@ def test_abandon_sends_nothing_more(client, printer):
     j = _wait()
     assert j["result"] == "indeterminate" and j["rest"] == "abandoned"
     assert p.count("scan") == 0 and p.count("footer") == 0
+
+
+# ── the measurement saved before the wait for rest ───────────────────────────────────────
+_BUSY = {"ActivitiesOverview": {"MostRelevantActivity": {"Name": "Printing"}},
+         "StatusOverview": {"StatusSeverity": "Ok"}}
+
+
+def _measured_then(client, printer, monkeypatch, tmp_path, z9, then, stab=0):
+    """A coupled session that measures; ``then(real, read, pause, kw)`` replaces the wait for
+    rest, after a look at what is on disk and recorded when the wait begins."""
+    from lib.z9_client import printer_rest
+    _use(z9)
+    cid, d = _chart(client)
+    desc0 = _desc(d)
+    _expected_as_read(monkeypatch, desc0, tmp_path)
+    printer(result_reply=fake.result(_cgats(desc0)))
+    seen = {}
+    real = printer_rest.wait_for_rest
+
+    def at_the_wait(read, pause, **kw):
+        meas = d / "measurements"
+        seen.update(cgats=sorted(p.name for p in meas.glob("*.cgats")),
+                    ti3=sorted(p.name for p in meas.glob("*.ti3")),
+                    record=_desc(d)["print_params"].get("measurement"),
+                    job=dict(chart_scan_job.status() or {}))
+        return then(real, read, pause, kw)
+    monkeypatch.setattr(printer_rest, "wait_for_rest", at_the_wait)
+    r = _go(client, cid, color_stab_minutes=stab, confirm_warnings=_accept_all(client, cid))
+    assert r.status_code == 200, r.text
+    return cid, d, desc0, seen, _wait()
+
+
+def test_measurement_saved_before_a_printer_that_never_comes_to_rest(client, printer, monkeypatch,
+                                                                     tmp_path):
+    z9 = _z9()
+
+    def busy_for_ever(real, read, pause, kw):
+        z9.device.device_status.return_value = _BUSY
+        return real(read, pause, **{**kw, "limit": 0.3, "interval": 0.01})
+    cid, d, desc0, seen, j = _measured_then(client, printer, monkeypatch, tmp_path, z9,
+                                            busy_for_ever)
+    ti3 = j["ti3"]
+    assert seen["cgats"] == [ti3.replace(".ti3", ".cgats")] and seen["ti3"] == [ti3]
+    assert seen["record"] == ti3 and seen["job"].get("measurement_saved") is True
+    assert j["state"] == "done" and j["result"] == "measured" and j["rest"] == "timeout"
+    assert (d / "measurements" / ti3.replace(".ti3", ".cgats")).read_bytes() == _cgats(desc0)
+    assert _desc(d)["print_params"]["rest"] == "timeout"
+
+
+def test_measurement_saved_when_the_wait_for_rest_is_abandoned(client, printer, monkeypatch,
+                                                                tmp_path):
+    z9 = _z9()
+
+    def abandoned_while_waiting(real, read, pause, kw):
+        z9.device.device_status.return_value = _BUSY
+        chart_scan_job.abandon()
+        return real(read, pause, **kw)
+    cid, d, desc0, seen, j = _measured_then(client, printer, monkeypatch, tmp_path, z9,
+                                            abandoned_while_waiting)
+    ti3 = j["ti3"]
+    assert seen["cgats"] == [ti3.replace(".ti3", ".cgats")] and seen["record"] == ti3
+    assert j["result"] == "measured" and j["rest"] == "abandoned"
+    assert (d / "measurements" / ti3).is_file()
+
+
+# ── printed again by the plain print ─────────────────────────────────────────────────────
+def test_printed_again_each_measurement_stays_with_its_print(client, printer, monkeypatch,
+                                                              tmp_path):
+    sent = []
+    monkeypatch.setattr(printing.PrintOps, "send", lambda self, job, **kw: (
+        sent.append(job) or SimpleNamespace(duration_seconds=1.0, prn_size_bytes=1)))
+    cid, d, desc0, seen, j = _measured_then(client, printer, monkeypatch, tmp_path, _z9(),
+                                            lambda real, read, pause, kw: real(read, pause, **kw),
+                                            stab=10)
+    coupled = j["ti3"]
+    # the same chart printed again by the plain print (PDF)
+    r = client.post(f"/api/charts/{cid}/print", json={"quality": "HIGH"})
+    assert r.status_code == 200, r.text
+    assert len(sent) == 1
+    desc = _desc(d)
+    old, new = desc["print_history"][-1], desc["print_params"]
+    assert old["mode"] == "coupled" and old["pdl"] == "RasterStream"
+    assert old["measurement"] == coupled and old["selectors"]["Quality"] == "BEST"
+    assert old["color_stab"] == {"minutes": 10, "seconds": 600}
+    assert old["result"] == "measured" and old["rest"] == "rest"
+    assert new.get("mode") != "coupled" and new.get("pdl") == "PDF" and "measurement" not in new
+    assert desc["printed_at"] == new["printed_at"]
+    # no longer printed coupled: a scan alone gets past that refusal (and stops at the
+    # cooldown, before anything is sent)
+    summary = client.get(f"/api/charts/{cid}/print-summary").json()
+    assert summary["existing"]["printed_coupled"] is False
+    assert client.post(f"/api/charts/{cid}/scan", json={}).status_code == 429
+    # each measurement counts its delay from its own print: the coupled print 1 min before
+    # its measurement, the plain print 10 min after it, a scan alone 10 min after that
+    at = datetime.strptime(coupled[:15], "%Y%m%d_%H%M%S")
+    old["printed_at"] = (at - timedelta(minutes=1)).isoformat(timespec="seconds")
+    reprinted = (at + timedelta(minutes=10)).isoformat(timespec="seconds")
+    desc["printed_at"] = new["printed_at"] = reprinted
+    (d / "chart.json").write_text(json.dumps(desc), encoding="utf-8")
+    alone = (at + timedelta(minutes=20)).strftime("%Y%m%d_%H%M%S") + ".ti3"
+    shutil.copy(d / "measurements" / coupled, d / "measurements" / alone)
+    scans = {s["ti3"]: s for s in client.get(f"/api/charts/{cid}").json()["scans"]}
+    assert scans[coupled]["delay_seconds"] == 60 and scans[alone]["delay_seconds"] == 600
 
 
 # ── exclusivity ──────────────────────────────────────────────────────────────────────────

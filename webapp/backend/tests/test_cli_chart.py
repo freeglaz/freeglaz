@@ -211,3 +211,65 @@ def test_cli_chart_profile_without_scan(cli, tmp_path, monkeypatch, capsys):
     assert rc == 1
     cap = capsys.readouterr()
     assert "No ti3" in (cap.out + cap.err)
+
+
+# ── chart scan: Z9 only ─────────────────────────────────────────────────────────────────
+class _IdentClient(_FakeClient):
+    def __init__(self, ident=None, fail=False):
+        super().__init__()
+        self._ident, self._fail = ident or {}, fail
+
+    def identification(self):
+        if self._fail:
+            raise Z9Error("printer unreachable (simulated)")
+        return {"SerialNumber": _SERIAL, **self._ident}
+
+
+def _scan_chart(cli, tmp_path, monkeypatch, capsys):
+    """A chart of the library, and sol_native.measure replaced by a recorder."""
+    monkeypatch.setenv("FREEGLAZ_STORE_ROOT", str(tmp_path / "store"))
+    _patch_resolve(cli, monkeypatch)
+    ti1 = tmp_path / "c.ti1"
+    _write_ti1(ti1, 60)
+    assert cli.cmd_chart_create(_create_args(ti1), client=_FakeClient()) == 0
+    cid = next(t for t in capsys.readouterr().out.split() if t.startswith("CHT-"))
+    from lib.z9_client import sol_native
+    calls = []
+
+    def _measure(host, **kw):
+        calls.append(host)
+        raise RuntimeError("stop here (test)")
+
+    monkeypatch.setattr(sol_native, "measure", _measure)
+    return cid, calls
+
+
+@pytest.mark.parametrize("ident", [
+    {"ModelName": "HP DesignJet Z9 Pro 64in PS", "ModelNumber": "Z9 Pro 64in PS"},
+    {"ModelName": "HP DesignJet Z6 24in", "ModelNumber": "Z6 24in"},
+    {},                                                 # not identified as a DesignJet
+])
+def test_cli_chart_scan_refused_outside_the_z9(cli, tmp_path, monkeypatch, capsys, ident):
+    cid, calls = _scan_chart(cli, tmp_path, monkeypatch, capsys)
+    rc = cli.cmd_chart_scan(Namespace(chart_id=cid, yes=True), client=_IdentClient(ident))
+    assert rc == 1 and calls == []
+    cap = capsys.readouterr()
+    assert "only supported on the DesignJet Z9" in cap.err + cap.out
+
+
+def test_cli_chart_scan_refused_when_the_printer_cannot_be_identified(cli, tmp_path,
+                                                                      monkeypatch, capsys):
+    cid, calls = _scan_chart(cli, tmp_path, monkeypatch, capsys)
+    rc = cli.cmd_chart_scan(Namespace(chart_id=cid, yes=True), client=_IdentClient(fail=True))
+    assert rc == 1 and calls == []
+    cap = capsys.readouterr()
+    assert "Cannot identify the printer" in cap.err + cap.out
+
+
+def test_cli_chart_scan_reaches_the_measurement_on_a_z9(cli, tmp_path, monkeypatch, capsys):
+    cid, calls = _scan_chart(cli, tmp_path, monkeypatch, capsys)
+    client = _IdentClient({"ModelName": "HP DesignJet Z9+ 24in", "ModelNumber": "Z9+ 24in"})
+    rc = cli.cmd_chart_scan(Namespace(chart_id=cid, yes=True), client=client)
+    assert rc == 1 and calls == ["127.0.0.1"]            # measure reached, then failed
+    cap = capsys.readouterr()
+    assert "Scan failed" in cap.err + cap.out

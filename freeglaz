@@ -3530,10 +3530,23 @@ def cmd_chart_scan(args, client):
     from lib.z9_client import sol_native, cache
     from lib.z9_client.sol_ti3 import build_ti3_from_native_cgats
 
+    from lib.z9_client import printer_model
+
     try:
         desc = load_chart(args.chart_id)
     except FileNotFoundError as e:
         err(str(e))
+        return 1
+    # The scan request alone, on a chart printed as an ordinary job, crashes the Z9 Pro
+    # firmware: the allow-list of printer_model decides, an unknown model is refused too.
+    try:
+        family = printer_model.printer_family(client)
+    except Z9Error as e:
+        err(f"Cannot identify the printer: {e}")
+        return 1
+    if not printer_model.scan_supported(family):
+        err("The built-in spectrophotometer scan of a printed chart is only supported on "
+            "the DesignJet Z9: nothing was sent to the printer.")
         return 1
     fields = list(desc["scanLayout"]["fields"].items())   # order preserved (JSON)
     geo = desc["geometry"]
@@ -6506,7 +6519,8 @@ Examples:
             "Load the descriptor (scanLayout), measure the LOADED chart via the "
             "native SOL channel (sol_native.measure), convert to ti3 "
             "in charts/<chart_id>/measurements/. Selection by ID, zero coordinate "
-            "input. ⚠️ Triggers the spectro scan."
+            "input. DesignJet Z9 only (refused on a Z9 Pro or an unknown model). "
+            "⚠️ Triggers the spectro scan."
         ),
     )
     spcscan.add_argument("chart_id", help="Chart ID (cf. freeglaz chart list)")

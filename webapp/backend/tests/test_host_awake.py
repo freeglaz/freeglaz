@@ -175,3 +175,47 @@ def test_acquire_or_release_errors_never_reach_the_session(monkeypatch):
     monkeypatch.setattr(ha, "_acquire", lambda reason: bad_release)
     with ha.keep_awake("measuring") as ok:
         assert ok
+
+
+# ── real helper processes (not on Windows: no process groups, no helper there) ───────────
+def _real_children(monkeypatch):
+    made, real = [], subprocess.Popen
+
+    def popen(*a, **k):
+        made.append(real(*a, **k))
+        return made[-1]
+    monkeypatch.setattr(ha.subprocess, "Popen", popen)
+    return made
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no helper process on Windows")
+def test_a_real_helper_stops_when_asked(monkeypatch):
+    made = _real_children(monkeypatch)
+    release = ha._child(["sleep", "30"])
+    assert release is not None and made[0].poll() is None
+    release()
+    assert made[0].poll() == -ha.signal.SIGTERM
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no helper process on Windows")
+def test_a_real_helper_that_does_not_stop_is_killed(monkeypatch, caplog):
+    import time
+    made = _real_children(monkeypatch)
+    monkeypatch.setattr(ha, "_RELEASE_WAIT_S", 0.5)
+    release = ha._child(["sh", "-c", 'trap "" TERM; exec sleep 30'])
+    assert release is not None and made[0].poll() is None
+    t0 = time.monotonic()
+    release()
+    assert made[0].poll() == -ha.signal.SIGKILL and time.monotonic() - t0 < 3
+    assert any("did not stop when asked: killed" in r.getMessage() for r in caplog.records)
+
+
+def test_taking_and_letting_go_are_logged(monkeypatch, child, caplog):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(ha.shutil, "which", _which({"caffeinate"}))
+    with caplog.at_level("INFO", logger=ha.__name__):
+        with ha.keep_awake("measuring") as ok:
+            assert ok
+    assert [r.getMessage() for r in caplog.records] == [
+        "sleep prevented by caffeinate (pid 4242)", "computer kept awake (measuring)",
+        "computer no longer kept awake (measuring)"]

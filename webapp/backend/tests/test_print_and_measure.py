@@ -673,6 +673,114 @@ def test_diagnosis_that_cannot_be_kept_changes_nothing(client, printer, monkeypa
     assert (d / "sol_sessions").read_text() == "not a folder"
 
 
+# ── the computer kept awake until the printer is at rest ────────────────────────────────
+@pytest.fixture
+def awake_log(monkeypatch):
+    """Each taking and letting go of the keep-awake: the thread, the job's state at that moment."""
+    log = []
+
+    def acquire(reason):
+        log.append(("taken", threading.get_ident()))
+        return lambda: log.append(("released", threading.get_ident(),
+                                   (chart_scan_job.status() or {}).get("state")))
+    monkeypatch.setattr(host_awake, "_acquire", acquire)
+    return log
+
+
+def _rest_then(z9, outcome, awake_log, seen):
+    def then(real, read, pause, kw):
+        seen["held_during_rest_wait"] = [e[0] for e in awake_log] == ["taken"]
+        if outcome == "raises":
+            raise RuntimeError("rest wait broke")
+        if outcome == "abandoned":
+            z9.device.device_status.return_value = _BUSY
+            chart_scan_job.abandon()
+        elif outcome == "timeout":
+            z9.device.device_status.return_value = _BUSY
+            kw = {**kw, "limit": 0.3}
+        elif outcome == "silent":
+            z9.device.device_status.side_effect = OSError("printer gone")
+        elif outcome == "error":
+            z9.device.device_status.return_value = {
+                "ActivitiesOverview": {"MostRelevantActivity": {"Name": "NoActivity"}},
+                "StatusOverview": {"StatusSeverity": "Error"}}
+        return real(read, pause, **kw)
+    return then
+
+
+@pytest.mark.parametrize("outcome", ["rest", "timeout", "silent", "error", "abandoned", "raises"])
+def test_kept_awake_until_the_printer_is_at_rest(client, printer, monkeypatch, tmp_path,
+                                                 awake_log, outcome):
+    z9, seen = _z9(), {}
+    cid, d, desc0, at_wait, j = _measured_then(client, printer, monkeypatch, tmp_path, z9,
+                                               _rest_then(z9, outcome, awake_log, seen))
+    # held while waiting for the rest; let go once, after it, in the thread that took it, and
+    # before the job's final state is published
+    assert seen["held_during_rest_wait"] is True
+    (t0, taker), (t1, releaser, job_state) = awake_log
+    assert (t0, t1) == ("taken", "released") and releaser == taker and job_state == "running"
+    assert at_wait["job"].get("measurement_saved") is True and (d / "measurements" / at_wait["ti3"][0]).is_file()
+    if outcome == "raises":
+        assert j["state"] == "error" and j["error"] == "rest wait broke"
+    else:
+        assert j["state"] == "done" and j["result"] == "measured" and j["rest"] == outcome
+        assert _desc(d)["print_params"]["kept_awake"] is True
+
+
+@pytest.mark.parametrize("scenario,result", [
+    (dict(print_reply=fake.REFUSED), "print_failed"),
+    (dict(scan_phase=_P2_TRIAL_1_SCAN), "measure_failed"),
+    (dict(silent_at_status=3), "indeterminate"),
+])
+def test_let_go_after_a_session_without_measurement(client, printer, awake_log, scenario, result):
+    _use(_z9())
+    cid, d = _chart(client)
+    printer(**scenario)
+    assert _go(client, cid, confirm_warnings=_accept_all(client, cid)).status_code == 200
+    j = _wait()
+    assert j["result"] == result and j["rest"] == "rest"
+    (t0, taker), (t1, releaser, job_state) = awake_log
+    assert releaser == taker and job_state == "running"
+
+
+def test_let_go_when_nothing_was_sent_or_the_session_abandoned(client, printer, awake_log,
+                                                                tmp_path):
+    _use(_z9())
+    cid, d = _chart(client)
+    printer()
+    (tmp_path / "store" / "z9_restart").write_text("not a folder")   # the advice cannot be kept
+    assert _go(client, cid, confirm_warnings=_accept_all(client, cid)).status_code == 200
+    assert _wait()["result"] == "not_sent"
+    assert [e[0] for e in awake_log] == ["taken", "released"] and awake_log[1][2] == "running"
+
+    (tmp_path / "store" / "z9_restart").unlink()
+    awake_log.clear()
+    chart_scan_job.reset()
+    cid2, _d2 = _chart(client)
+    p = printer(print_phase=[("PRINTING", "COLORIMETRY", "PERCENTAGE", 10)] * 100000)
+    assert _go(client, cid2, confirm_warnings=_accept_all(client, cid2)).status_code == 200
+    deadline = time.monotonic() + 10
+    while p.count("status") < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert client.post(f"/api/charts/{cid2}/print-and-measure/abandon").json() == {"abandoning": True}
+    j = _wait()
+    assert j["result"] == "indeterminate" and j["rest"] == "abandoned"
+    assert [e[0] for e in awake_log] == ["taken", "released"] and awake_log[1][2] == "running"
+
+
+def test_never_taken_when_the_page_cannot_be_prepared(client, printer, monkeypatch, awake_log):
+    from lib.z9_client import rasterstream
+    _use(_z9())
+    cid, d = _chart(client)
+    printer()
+
+    def full(f, *a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(rasterstream, "write_rasterstream", full)
+    assert _go(client, cid, confirm_warnings=_accept_all(client, cid)).status_code == 200
+    assert _wait()["result"] == "not_sent" and awake_log == []
+
+
 # ── memory of the whole chain (heavy, on demand) ─────────────────────────────────────────
 _PEAKS: dict = {}
 

@@ -29,7 +29,10 @@ where the system allows it simply:
 - otherwise nothing: it yields False, and the caller has warned the user beforehand
   (``available()``).
 
-The display may still turn off: only sleep is prevented.
+The display may still turn off: only sleep is prevented. Taking it and letting it go are
+logged. A helper process that does not stop when asked is killed; when freeglaz itself ends,
+the system lets the inhibition go with it (``caffeinate -w``, ``tail --pid``, the portal's bus
+connection, the thread's execution state).
 """
 from __future__ import annotations
 
@@ -47,6 +50,7 @@ logger = logging.getLogger(__name__)
 _ES_CONTINUOUS = 0x80000000
 _ES_SYSTEM_REQUIRED = 0x00000001
 _PORTAL_SUSPEND = 4                   # org.freedesktop.portal.Inhibit flag: suspending
+_RELEASE_WAIT_S = 5.0                 # a helper asked to stop has this long before it is killed
 
 
 def available() -> bool:
@@ -67,6 +71,7 @@ def keep_awake(reason: str) -> Iterator[bool]:
     release: Optional[Callable[[], None]] = None
     try:
         release = _acquire(reason)
+        logger.info("computer %s (%s)", "kept awake" if release else "not kept awake", reason)
     except Exception as e:  # noqa: BLE001 — never stops the session
         logger.warning("cannot keep the computer awake: %s", e)
     try:
@@ -75,6 +80,7 @@ def keep_awake(reason: str) -> Iterator[bool]:
         if release is not None:
             try:
                 release()
+                logger.info("computer no longer kept awake (%s)", reason)
             except Exception as e:  # noqa: BLE001
                 logger.warning("keeping the computer awake: release failed: %s", e)
 
@@ -107,6 +113,7 @@ def _windows() -> Optional[Callable[[], None]]:
     k = _kernel32()
     if not k.SetThreadExecutionState(_ES_CONTINUOUS | _ES_SYSTEM_REQUIRED):
         return None
+    logger.info("sleep prevented by SetThreadExecutionState")
     return lambda: k.SetThreadExecutionState(_ES_CONTINUOUS)
 
 
@@ -121,15 +128,26 @@ def _child(argv: list) -> Optional[Callable[[], None]]:
     except subprocess.TimeoutExpired:
         pass
 
-    def release():
+    def stop(sig):
         try:
             if hasattr(os, "killpg"):
-                os.killpg(p.pid, signal.SIGTERM)
-            else:
+                os.killpg(p.pid, sig)
+            elif sig == signal.SIGTERM:
                 p.terminate()
+            else:
+                p.kill()
         except ProcessLookupError:
             pass
-        p.wait(timeout=5)
+
+    def release():
+        stop(signal.SIGTERM)
+        try:
+            p.wait(timeout=_RELEASE_WAIT_S)
+        except subprocess.TimeoutExpired:
+            logger.warning("%s did not stop when asked: killed", argv[0])
+            stop(getattr(signal, "SIGKILL", signal.SIGTERM))
+            p.wait(timeout=_RELEASE_WAIT_S)
+    logger.info("sleep prevented by %s (pid %d)", os.path.basename(argv[0]), p.pid)
     return release
 
 
@@ -143,6 +161,7 @@ def _portal(reason: str, gio=None, glib=None) -> Callable[[], None]:
         glib.Variant("(sua{sv})", ("", _PORTAL_SUSPEND, {"reason": glib.Variant("s", reason)})),
         glib.VariantType("(o)"), gio.DBusCallFlags.NONE, 5000, None)
     handle = reply.unpack()[0]
+    logger.info("sleep prevented by the inhibit portal")
 
     def release():
         bus.call_sync("org.freedesktop.portal.Desktop", handle,

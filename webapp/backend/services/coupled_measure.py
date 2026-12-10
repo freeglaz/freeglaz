@@ -17,12 +17,12 @@
 """Print and measure a roll chart in one SOL session (the coupled measurement): what
 ``chart_scan_job`` runs for "Print and measure".
 
-In order: the stream of the coupled page written to a work file; the computer kept awake;
-``sol_native.print_and_measure``, with the Z9 restart advice recorded just before anything
-is sent (``z9_restart.before_sol_raster``, the only contact with the workaround); the
-chart marked printed as soon as its print has ended; the raw CGATS written as soon as it
-arrives; the ti3; the row check; then the wait for the printer's rest (the mechanical end of
-the job, distinct from the measurement being saved).
+In order: the stream of the coupled page written to a work file; the computer kept awake until
+the session ends; ``sol_native.print_and_measure``, with the Z9 restart advice recorded just
+before anything is sent (``z9_restart.before_sol_raster``, the only contact with the
+workaround); the chart marked printed as soon as its print has ended; the raw CGATS written as
+soon as it arrives; the ti3; the row check; then the wait for the printer's rest (the mechanical
+end of the job, distinct from the measurement being saved), after which the computer may sleep.
 
 What the printer said during the session (``sol_native``'s trace: commands, replies, each state,
 footer) goes to the log as it comes, to the chart's print record once it is printed
@@ -126,9 +126,8 @@ def _save_session(chart_dir: Path, p: dict, outcome: dict) -> None:
 
 
 def run(s: CoupledSession, progress, abandon) -> dict:
-    from lib.z9_client import printer_rest, rasterstream, row_check, sol_native
-    from lib.z9_client.sol_ti3 import build_ti3_from_native_cgats
-    from webapp.backend.services import chart_scan_job, host_awake, z9_restart
+    from lib.z9_client import rasterstream
+    from webapp.backend.services import host_awake
 
     p = s.print_params = dict(s.print_params)
     p.update({
@@ -155,6 +154,25 @@ def run(s: CoupledSession, progress, abandon) -> dict:
                 "kept_awake": False, "mode": "coupled", "state": "error",
                 "error": f"the page could not be prepared: {e}"}
     p.update(stream_sha256=h.sha.hexdigest(), stream_bytes=n)
+
+    # The computer kept awake from the session's start to the printer's rest, and released when
+    # the session ends, however it ends (abandon and errors included), before the job's final
+    # state is published; in this thread, as Windows requires.
+    keep_awake = s.keep_awake or host_awake.keep_awake
+    try:
+        with keep_awake(f"freeglaz: printing and measuring chart {s.chart_id}") as awake:
+            p["kept_awake"] = bool(awake)
+            return _session(s, p, stream, progress, abandon)
+    finally:
+        stream.unlink(missing_ok=True)    # removed after the session already, unless it raised
+
+
+def _session(s: CoupledSession, p: dict, stream: Path, progress, abandon) -> dict:
+    """From the first byte sent to the printer's rest, the computer kept awake."""
+    from lib.z9_client import printer_rest, row_check, sol_native
+    from lib.z9_client.sol_ti3 import build_ti3_from_native_cgats
+    from webapp.backend.services import chart_scan_job, z9_restart
+
     chart_dir = s.meas_dir.parent
     trace: list = []                     # what the printer said, filled by sol_native
     p.update(sol_trace=trace, session_file=_session_file(chart_dir))
@@ -162,9 +180,9 @@ def run(s: CoupledSession, progress, abandon) -> dict:
         logger.info("coupled session of %s: %d patches, page %s mm, stream %d bytes "
                     "(sha256 %s), selectors %s, colour stabilisation %d s, power-up %s, "
                     "session file %s", s.chart_id,
-                    len((s.desc or {}).get("patches_in_layout_order") or ()), p["page_mm"], n,
-                    p["stream_sha256"], p["selectors"], s.color_stab_time_s, s.power_up,
-                    p["session_file"])
+                    len((s.desc or {}).get("patches_in_layout_order") or ()), p["page_mm"],
+                    p["stream_bytes"], p["stream_sha256"], p["selectors"], s.color_stab_time_s,
+                    s.power_up, p["session_file"])
     except Exception:  # noqa: BLE001 — diagnosis only
         logger.exception("coupled session of %s: start not logged", s.chart_id)
 
@@ -206,28 +224,24 @@ def run(s: CoupledSession, progress, abandon) -> dict:
         state["cgats"] = (base, body)
         p["measured_at"] = _now()
 
-    keep_awake = s.keep_awake or host_awake.keep_awake
     printed, error, result = False, None, "measured"
     try:
-        with keep_awake(f"freeglaz: printing and measuring chart {s.chart_id}") as awake:
-            p["kept_awake"] = bool(awake)
-            try:
-                sol_native.print_and_measure(
-                    s.client.host, stream, s.page.scan_fields, port=SOL_PORT,
-                    before_raster=before_raster, on_sent=on_sent, on_status=on_status,
-                    on_cgats=on_cgats, abandon=abandon, poll_interval=POLL_S,
-                    op_timeout=OP_TIMEOUT_S, trace=trace)
-                printed = True
-            except sol_native.SolNotSent as e:
-                result, error = "not_sent", str(e)
-            except sol_native.SolSessionError as e:
-                printed, error = e.printed, str(e)
-                result = {sol_native.PrintFailed: "print_failed",
-                          sol_native.MeasureFailed: "measure_failed"}.get(type(e), "indeterminate")
-            except Exception as e:  # noqa: BLE001 — e.g. the raw CGATS could not be written
-                logger.exception("coupled session of %s", s.chart_id)
-                printed, error = state["print_ended"], str(e)
-                result = "measure_failed" if printed else "indeterminate"
+        sol_native.print_and_measure(
+            s.client.host, stream, s.page.scan_fields, port=SOL_PORT,
+            before_raster=before_raster, on_sent=on_sent, on_status=on_status,
+            on_cgats=on_cgats, abandon=abandon, poll_interval=POLL_S,
+            op_timeout=OP_TIMEOUT_S, trace=trace)
+        printed = True
+    except sol_native.SolNotSent as e:
+        result, error = "not_sent", str(e)
+    except sol_native.SolSessionError as e:
+        printed, error = e.printed, str(e)
+        result = {sol_native.PrintFailed: "print_failed",
+                  sol_native.MeasureFailed: "measure_failed"}.get(type(e), "indeterminate")
+    except Exception as e:  # noqa: BLE001 — e.g. the raw CGATS could not be written
+        logger.exception("coupled session of %s", s.chart_id)
+        printed, error = state["print_ended"], str(e)
+        result = "measure_failed" if printed else "indeterminate"
     finally:
         stream.unlink(missing_ok=True)
     p["result"] = result

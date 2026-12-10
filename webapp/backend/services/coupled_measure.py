@@ -24,6 +24,13 @@ chart marked printed as soon as its print has ended; the raw CGATS written as so
 arrives; the ti3; the row check; then the wait for the printer's rest (the mechanical end of
 the job, distinct from the measurement being saved).
 
+What the printer said during the session (``sol_native``'s trace: commands, replies, each state,
+footer) goes to the log as it comes, to the chart's print record once it is printed
+(``sol_trace``), and to a session file in the chart's folder whatever happened
+(``sol_sessions/<start>.json``: conditions, trace, outcome), since a chart that did not print has
+no print record. Diagnosis only: none of it changes the session or its outcome, and a failure to
+keep it is logged, never reported in place of the session's own error.
+
 Outcomes (``result``): ``not_sent`` (nothing reached the printer), ``print_failed``,
 ``measure_failed`` (the chart printed, no measurement), ``indeterminate`` (nothing more was
 sent; the printer's panel tells what happened) and ``measured``.
@@ -31,7 +38,9 @@ sent; the printer's panel tells what happened) and ``measured``.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import os
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +53,7 @@ POLL_S = 15.0                        # status read interval during the session
 OP_TIMEOUT_S = 1800.0                # guard of one network operation (sol_native)
 REST_INTERVAL_S = 10.0               # rest wait (printer_rest): one read every 10 s…
 REST_LIMIT_S = 1200.0                # …for 20 min at most
+SESSIONS_DIR = "sol_sessions"        # in the chart's folder: one file per session
 
 
 @dataclass
@@ -84,6 +94,37 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+def _session_file(chart_dir: Path) -> Optional[str]:
+    """``sol_sessions/YYYYmmdd_HHMMSS.json`` (``_n`` added when taken); None when the folder
+    cannot even be looked at (the session goes on, its file is not written)."""
+    try:
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        name, n = ts, 1
+        while (chart_dir / SESSIONS_DIR / f"{name}.json").exists():
+            name, n = f"{ts}_{n}", n + 1
+        return f"{SESSIONS_DIR}/{name}.json"
+    except Exception:  # noqa: BLE001 — diagnosis only
+        logger.exception("no session file in %s", chart_dir)
+        return None
+
+
+def _save_session(chart_dir: Path, p: dict, outcome: dict) -> None:
+    """The session as freeglaz saw it (conditions, what the printer said, outcome) in the
+    chart's folder, whatever happened. Diagnosis only: never raises."""
+    if not p.get("session_file"):
+        return
+    try:
+        path = chart_dir / p["session_file"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({**outcome, **p}, indent=2, ensure_ascii=False, default=str)
+                       + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001
+        logger.exception("session file of %s not written (the session is not affected)",
+                         outcome.get("chart_id"))
+
+
 def run(s: CoupledSession, progress, abandon) -> dict:
     from lib.z9_client import printer_rest, rasterstream, row_check, sol_native
     from lib.z9_client.sol_ti3 import build_ti3_from_native_cgats
@@ -114,6 +155,18 @@ def run(s: CoupledSession, progress, abandon) -> dict:
                 "kept_awake": False, "mode": "coupled", "state": "error",
                 "error": f"the page could not be prepared: {e}"}
     p.update(stream_sha256=h.sha.hexdigest(), stream_bytes=n)
+    chart_dir = s.meas_dir.parent
+    trace: list = []                     # what the printer said, filled by sol_native
+    p.update(sol_trace=trace, session_file=_session_file(chart_dir))
+    try:
+        logger.info("coupled session of %s: %d patches, page %s mm, stream %d bytes "
+                    "(sha256 %s), selectors %s, colour stabilisation %d s, power-up %s, "
+                    "session file %s", s.chart_id,
+                    len((s.desc or {}).get("patches_in_layout_order") or ()), p["page_mm"], n,
+                    p["stream_sha256"], p["selectors"], s.color_stab_time_s, s.power_up,
+                    p["session_file"])
+    except Exception:  # noqa: BLE001 — diagnosis only
+        logger.exception("coupled session of %s: start not logged", s.chart_id)
 
     state = {"printed_recorded": False, "print_ended": False, "cgats": None, "advised": False}
 
@@ -163,7 +216,7 @@ def run(s: CoupledSession, progress, abandon) -> dict:
                     s.client.host, stream, s.page.scan_fields, port=SOL_PORT,
                     before_raster=before_raster, on_sent=on_sent, on_status=on_status,
                     on_cgats=on_cgats, abandon=abandon, poll_interval=POLL_S,
-                    op_timeout=OP_TIMEOUT_S)
+                    op_timeout=OP_TIMEOUT_S, trace=trace)
                 printed = True
             except sol_native.SolNotSent as e:
                 result, error = "not_sent", str(e)
@@ -178,8 +231,13 @@ def run(s: CoupledSession, progress, abandon) -> dict:
     finally:
         stream.unlink(missing_ok=True)
     p["result"] = result
+    if error:
+        p["error"] = error
     out = {"result": result, "printed": printed, "z9_restart_advised": state["advised"],
            "kept_awake": p.get("kept_awake", False), "mode": "coupled"}
+
+    def outcome():
+        return {"chart_id": s.chart_id, "printed": printed, "z9_restart_advised": state["advised"]}
 
     # 2. the chart is printed (recorded at the start of the measurement, else now)
     if printed:
@@ -187,7 +245,7 @@ def run(s: CoupledSession, progress, abandon) -> dict:
             record_printed()
         except Exception as e:  # noqa: BLE001 — the measurement is still saved below
             logger.exception("marking chart %s printed failed", s.chart_id)
-            error = error or f"the chart could not be marked printed: {e}"
+            error = p["error"] = error or f"the chart could not be marked printed: {e}"
 
     # 3. the measurement: raw CGATS already on disk, then the ti3 and the row check
     if state["cgats"] is not None:
@@ -214,7 +272,8 @@ def run(s: CoupledSession, progress, abandon) -> dict:
                 s.exclude_scan(ti3_path.name)
         except Exception as e:  # noqa: BLE001 — the raw CGATS stays on disk
             logger.exception("coupled measurement of %s not attached", s.chart_id)
-            error = f"the measurement arrived but could not be attached to the chart: {e}"
+            error = p["error"] = (f"the measurement arrived but could not be attached to the "
+                                  f"chart: {e}")
             result = p["result"] = out["result"] = "measure_failed"
         if printed:
             try:
@@ -223,6 +282,7 @@ def run(s: CoupledSession, progress, abandon) -> dict:
                 logger.exception("completing the print record of %s failed", s.chart_id)
     progress(**{k: out[k] for k in ("ti3", "n_patches", "bands", "row_check") if k in out},
              measurement_saved="ti3" in out, result=result, printed=printed)
+    _save_session(chart_dir, p, outcome())
 
     # 4. the mechanical end: the printer at rest (nothing to wait for if nothing was sent)
     if result != "not_sent":
@@ -243,6 +303,17 @@ def run(s: CoupledSession, progress, abandon) -> dict:
                 s.update_printed(dict(p))
             except Exception:  # noqa: BLE001
                 logger.exception("completing the print record of %s failed", s.chart_id)
+
+    _save_session(chart_dir, p, outcome())
+    try:
+        if result == "measured":
+            logger.info("coupled session of %s: measured (%s), rest %s", s.chart_id,
+                        p.get("measurement"), out.get("rest"))
+        else:
+            logger.warning("coupled session of %s: %s, printed %s, rest %s: %s", s.chart_id,
+                           result, printed, out.get("rest"), error)
+    except Exception:  # noqa: BLE001 — diagnosis only
+        logger.exception("coupled session of %s: end not logged", s.chart_id)
 
     if "ti3" in out and result == "measured":
         # measured, but the chart's print record could not be written: said, not hidden

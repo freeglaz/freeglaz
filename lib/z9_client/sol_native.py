@@ -48,6 +48,7 @@ import logging
 import socket
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 
 # No hardcoded DEFAULT_HOST: the spectro (port 9100) follows the RESOLVED IP — `host`
@@ -341,23 +342,103 @@ class CoupledResult:
     footer_sent: bool
 
 
+def _stamp() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _said(fields: dict) -> str:
+    """A status reply as the printer wrote it, its fields in their order."""
+    return ", ".join(f"{k} = {v}" for k, v in fields.items()) or "empty status"
+
+
+class _Trace:
+    """What the printer said during a coupled session, kept for diagnosis and logged: the
+    commands, their replies, one entry per state (its first reading, its last when it differs,
+    the number of readings; a change of ``Progress`` alone is the same state), the footer.
+
+    Diagnosis only: nothing here ever raises or changes the session. A failure of the trace is
+    logged and the session goes on as without it."""
+
+    def __init__(self, entries: Optional[list]):
+        self.entries = entries if entries is not None else []
+        self.last: Optional[dict] = None             # the last status read, whatever the phase
+
+    def _add(self, entry: dict) -> None:
+        self.entries.append({"at": _stamp(), **entry})
+
+    def command(self, phase: str, request: str) -> None:
+        try:
+            self._add({"phase": phase, "command": request})
+            logger.info("SOL %s: %s", phase, request)
+        except Exception:                          # noqa: BLE001
+            logger.exception("SOL trace failed (session goes on)")
+
+    def reply(self, phase: str, status_line: str, **extra) -> None:
+        try:
+            self._add({"phase": phase, "reply": status_line, **extra})
+            logger.info("SOL %s: reply %r%s", phase, status_line,
+                        "".join(f", {k} {v}" for k, v in extra.items()))
+        except Exception:                          # noqa: BLE001
+            logger.exception("SOL trace failed (session goes on)")
+
+    def status(self, phase: str, fields: dict) -> None:
+        try:
+            self.last = dict(fields)
+            prev = self.entries[-1] if self.entries else None
+            if (prev is not None and prev.get("phase") == phase and "status" in prev
+                    and _state(prev["status"]) == _state(fields)):
+                prev["until"], prev["reads"] = _stamp(), prev["reads"] + 1
+                if fields != prev["status"]:
+                    prev["last"] = dict(fields)
+                else:
+                    prev.pop("last", None)
+                return
+            self._add({"phase": phase, "status": dict(fields), "reads": 1})
+            logger.info("SOL %s: %s", phase, _said(fields))
+        except Exception:                          # noqa: BLE001
+            logger.exception("SOL trace failed (session goes on)")
+
+    def footer(self, sent: bool) -> None:
+        try:
+            self._add({"footer": "sent" if sent else "not sent"})
+            logger.info("SOL session closed, footer %s", "sent" if sent else "not sent")
+        except Exception:                          # noqa: BLE001
+            logger.exception("SOL trace failed (session goes on)")
+
+    def last_status(self) -> str:
+        """``; last status: …`` to follow a message, or nothing when no status was read."""
+        try:
+            return f"; last status: {_said(self.last)}" if self.last is not None else ""
+        except Exception:                          # noqa: BLE001
+            return ""
+
+
+def _state(fields: dict) -> dict:
+    return {k: v for k, v in fields.items() if k != "Progress"}
+
+
 def _follow(sock: socket.socket, phase: str, *, poll: float, on_status, abandon,
-            printed: bool) -> bool:
+            printed: bool, trace: Optional[_Trace] = None) -> tuple:
     """Read the status until the phase ends. A finish (``OP_FINISHED_OK``) counts only after
     activity was seen since the command; before that it is the end of the previous step and
-    reading goes on. ``True``: finished; ``False``: failed after activity (established).
+    reading goes on. ``(True, status)``: finished; ``(False, status)``: failed after activity
+    (established); ``status`` is the last status read.
     :raises SolIndeterminate: no reply, unreadable reply, failure without activity, abandon
     """
+    trace = trace if trace is not None else _Trace(None)
     active_seen, last = False, None
     while True:
         if abandon is not None and abandon.is_set():
-            raise SolIndeterminate(f"{phase}: session abandoned", printed=printed, footer_sent=False)
+            raise SolIndeterminate(f"{phase}: session abandoned" + trace.last_status(),
+                                   printed=printed, footer_sent=False)
         try:
             sock.sendall(REQ_STATUS, _MSG_NOSIGNAL)
             fields = _read_response(sock).fields()
         except (OSError, ConnectionError, ValueError) as e:
-            raise SolIndeterminate(f"{phase}: status unreadable ({type(e).__name__}: {e})",
+            raise SolIndeterminate(f"{phase}: status unreadable ({type(e).__name__}: {e})"
+                                   + trace.last_status(),
                                    printed=printed, footer_sent=False) from e
+        trace.status(phase, fields)
         op = fields.get("OperationStatus", "?")
         if (op, fields.get("Progress")) != last:
             last = (op, fields.get("Progress"))
@@ -367,12 +448,13 @@ def _follow(sock: socket.socket, phase: str, *, poll: float, on_status, abandon,
             active_seen = True
         elif op == SCAN_SUCCESS:
             if active_seen:
-                return True
+                return True, fields
         elif op in FAILURE_STATES or (op not in ACTIVE_STATES
                                       and any(h in op.upper() for h in SCAN_ERROR_HINTS)):
             if active_seen:
-                return False
-            raise SolIndeterminate(f"{phase}: {op} without activity since the command",
+                return False, fields
+            raise SolIndeterminate(f"{phase}: {op} without activity since the command"
+                                   f" ({_said(fields)})",
                                    printed=printed, footer_sent=False)
         if abandon is not None:
             abandon.wait(poll)
@@ -383,7 +465,8 @@ def _follow(sock: socket.socket, phase: str, *, poll: float, on_status, abandon,
 def print_and_measure(host: str, stream_path, fields, *, port: int = DEFAULT_PORT,
                       before_raster=None, on_sent=None, on_status=None, on_cgats=None,
                       abandon=None, poll_interval: float = COUPLED_POLL_S,
-                      op_timeout: float = COUPLED_OP_TIMEOUT_S) -> CoupledResult:
+                      op_timeout: float = COUPLED_OP_TIMEOUT_S,
+                      trace: Optional[list] = None) -> CoupledResult:
     """Print the chart in ``stream_path`` (a RasterStream file) and measure it, in one SOL
     session: ``POST /Colorimetry/Print`` with the stream, status until the print ends,
     ``POST /Colorimetry/Scan`` with ``fields``, status until the measurement ends,
@@ -404,6 +487,11 @@ def print_and_measure(host: str, stream_path, fields, *, port: int = DEFAULT_POR
     Errors in ``on_sent`` and ``on_status`` are logged and never stop the session.
     :param abandon: a ``threading.Event``; once set, the session stops at the next status
         read without sending anything more (:class:`SolIndeterminate`)
+    :param trace: a list that receives, as the session goes, what the printer said (commands,
+        replies, states, footer: see :class:`_Trace`); the caller keeps it whatever the outcome.
+        Diagnosis only: it never changes what is sent, nor when, nor the outcome.
+    A failure names the printer's state that ended it; an indeterminate outcome adds the last
+    state read to its cause.
     :raises SolNotSent, PrintFailed, MeasureFailed, SolIndeterminate:
     """
     from pathlib import Path
@@ -416,6 +504,7 @@ def print_and_measure(host: str, stream_path, fields, *, port: int = DEFAULT_POR
         raise SolNotSent(f"stream file missing: {stream_path}")
     scan_request = build_scan_request(build_scan_body(fields))
     on_sent, on_status = _quiet(on_sent), _quiet(on_status)
+    trace = _Trace(trace)
     if before_raster is not None:
         try:
             before_raster()
@@ -436,45 +525,55 @@ def print_and_measure(host: str, stream_path, fields, *, port: int = DEFAULT_POR
                 sent = True
             except OSError:
                 sent = False
+            trace.footer(sent)
             return cls(message, printed=printed, footer_sent=sent)
 
         def indeterminate(message, e=None):
-            return SolIndeterminate(message + (f" ({type(e).__name__}: {e})" if e else ""),
+            return SolIndeterminate(message + (f" ({type(e).__name__}: {e})" if e else "")
+                                    + trace.last_status(),
                                     printed=printed, footer_sent=False)
 
+        trace.command("print", "POST /Colorimetry/Print")
         try:
             sock.sendall(PJL_ENTER_SOL + PRINT_REQUEST_HEAD, _MSG_NOSIGNAL)
             stream_file(sock, stream_path, on_sent)
             reply = _read_response(sock)
         except (OSError, ConnectionError, ValueError, Z9SendError) as e:
             raise indeterminate("print: sending the chart or reading the reply failed", e) from e
+        trace.reply("print", reply.status_line)
         if " 202 " not in f" {reply.status_line} ":
             raise fail(PrintFailed, f"print refused: {reply.status_line!r}")
 
         time.sleep(_AFTER_COMMAND_S)
-        if not _follow(sock, "print", poll=poll_interval, on_status=on_status,
-                       abandon=abandon, printed=False):
-            raise fail(PrintFailed, "print failed")
+        finished, status = _follow(sock, "print", poll=poll_interval, on_status=on_status,
+                                   abandon=abandon, printed=False, trace=trace)
+        if not finished:
+            raise fail(PrintFailed, f"print failed: {_said(status)}")
         printed = True
 
+        trace.command("measure", "POST /Colorimetry/Scan")
         try:
             sock.sendall(scan_request, _MSG_NOSIGNAL)
             reply = _read_response(sock)
         except (OSError, ConnectionError, ValueError) as e:
             raise indeterminate("measure: sending the request or reading the reply failed", e) from e
+        trace.reply("measure", reply.status_line)
         if " 202 " not in f" {reply.status_line} ":
             raise fail(MeasureFailed, f"measurement refused: {reply.status_line!r}")
 
         time.sleep(_AFTER_COMMAND_S)
-        if not _follow(sock, "measure", poll=poll_interval, on_status=on_status,
-                       abandon=abandon, printed=True):
-            raise fail(MeasureFailed, "measurement failed")
+        finished, status = _follow(sock, "measure", poll=poll_interval, on_status=on_status,
+                                   abandon=abandon, printed=True, trace=trace)
+        if not finished:
+            raise fail(MeasureFailed, f"measurement failed: {_said(status)}")
 
+        trace.command("result", "GET /Colorimetry/Result")
         try:
             sock.sendall(REQ_RESULT, _MSG_NOSIGNAL)
             res = _read_response(sock)
         except (OSError, ConnectionError, ValueError) as e:
             raise indeterminate("result: request or reply failed", e) from e
+        trace.reply("result", res.status_line, bytes=len(res.body))
         if "200" not in res.status_line or not res.body.startswith(b"CGATS"):
             raise indeterminate(f"result unreadable: {res.status_line!r}, {len(res.body)} bytes")
 
@@ -487,6 +586,7 @@ def print_and_measure(host: str, stream_path, fields, *, port: int = DEFAULT_POR
                 footer_sent = True
             except OSError:
                 footer_sent = False
+            trace.footer(footer_sent)
         return CoupledResult(res.body, footer_sent)
 
 

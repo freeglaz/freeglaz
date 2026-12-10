@@ -571,6 +571,108 @@ def test_requests_are_in_the_way_from_their_start(client, printer, monkeypatch):
     assert pa.busy_kinds() == []
 
 
+# ── what the printer said, kept for diagnosis ────────────────────────────────────────────
+# The first coupled session of P2 (10/12): printed, colour stabilisation, preparing the scan, then
+# the measurement cancelled by the printer; all the interface could say was "measurement failed".
+_P2_TRIAL_1_SCAN = [("DRYING", "COLORIMETRY", "TIME_LEFT", 900), ("DRYING", "COLORIMETRY", "TIME_LEFT", 885),
+                    ("PREPARING_SCAN", "COLORIMETRY"), ("OP_CANCELLED_SCAN_ERROR", "READY")]
+
+
+def _session_files(d):
+    return sorted((d / "sol_sessions").glob("*.json"))
+
+
+def _session(d):
+    f, = _session_files(d)
+    return json.loads(f.read_text(encoding="utf-8")), f
+
+
+def _states(trace):
+    return [e["status"]["OperationStatus"] for e in trace if "status" in e]
+
+
+def test_measurement_failure_names_the_state_and_keeps_the_trace(client, printer, caplog):
+    _use(_z9())
+    cid, d = _chart(client)
+    printer(scan_phase=_P2_TRIAL_1_SCAN)
+    with caplog.at_level("INFO"):
+        assert _go(client, cid, confirm_warnings=_accept_all(client, cid)).status_code == 200
+        j = _wait()
+    assert j["state"] == "error" and j["result"] == "measure_failed" and j["printed"] is True
+    assert j["error"] == ("measurement failed: PrinterStatus = READY, OperationStatus = "
+                          "OP_CANCELLED_SCAN_ERROR, ProgressType = N/A, Progress = 0")
+    pp = _desc(d)["print_params"]
+    assert pp["result"] == "measure_failed" and pp["error"] == j["error"]
+    assert _states(pp["sol_trace"]) == ["PREPARING_PROCESS", "PRINTING", "OP_FINISHED_OK", "DRYING",
+                                        "PREPARING_SCAN", "OP_CANCELLED_SCAN_ERROR"]
+    rec, f = _session(d)
+    assert pp["session_file"] == f"sol_sessions/{f.name}"
+    assert rec["chart_id"] == cid and rec["printed"] is True and rec["error"] == j["error"]
+    assert rec["sol_trace"] == pp["sol_trace"] and rec["rest"] == "rest"
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "OperationStatus = DRYING" in logged and "OperationStatus = PREPARING_SCAN" in logged
+    assert (f"coupled session of {cid}: measure_failed, printed True, rest rest: "
+            f"{j['error']}") in logged
+    assert f"coupled session of {cid}: 120 patches" in logged
+
+
+@pytest.mark.parametrize("scenario,result,cause", [
+    (dict(print_reply=fake.REFUSED), "print_failed", "print refused: 'HTTP/1.1 400 BAD REQUEST'"),
+    (dict(print_phase=[("PRINTING", "COLORIMETRY", "PERCENTAGE", 5), ("OP_CANCELLED", "READY")]),
+     "print_failed", "print failed: PrinterStatus = READY, OperationStatus = OP_CANCELLED"),
+    (dict(silent_at_status=3), "indeterminate", "print: status unreadable ("),
+])
+def test_a_chart_that_did_not_print_still_has_its_session_file(client, printer, scenario, result,
+                                                                cause):
+    _use(_z9())
+    cid, d = _chart(client)
+    printer(**scenario)
+    assert _go(client, cid, confirm_warnings=_accept_all(client, cid)).status_code == 200
+    j = _wait()
+    assert j["result"] == result and j["printed"] is False and j["error"].startswith(cause)
+    assert not _desc(d).get("print_params")                     # no print record: not printed
+    rec, _f = _session(d)
+    assert rec["result"] == result and rec["printed"] is False and rec["error"] == j["error"]
+    assert rec["sol_trace"][0]["command"] == "POST /Colorimetry/Print"
+    assert rec["stream_bytes"] > 0 and rec["scan_request"] and rec["selectors"]
+
+
+def test_a_measured_session_keeps_a_compact_trace(client, printer, monkeypatch, tmp_path):
+    _use(_z9())
+    cid, d = _chart(client)
+    desc0 = _desc(d)
+    _expected_as_read(monkeypatch, desc0, tmp_path)
+    printer(result_reply=fake.result(_cgats(desc0)),
+            print_phase=[("PRINTING", "COLORIMETRY", "PERCENTAGE", n) for n in range(0, 100, 5)]
+            + [fake.DONE])
+    assert _go(client, cid, confirm_warnings=_accept_all(client, cid)).status_code == 200
+    j = _wait()
+    assert j["state"] == "done" and j["result"] == "measured" and "error" not in _desc(d)["print_params"]
+    trace = _desc(d)["print_params"]["sol_trace"]
+    assert _states(trace) == ["PRINTING", "OP_FINISHED_OK", "PREPARING_PROCESS", "SCANNING",
+                              "OP_FINISHED_OK"]
+    printing = next(e for e in trace if e.get("status", {}).get("OperationStatus") == "PRINTING")
+    assert printing["reads"] == 20 and printing["last"]["Progress"] == "95"
+    assert trace[-1]["footer"] == "sent" and len(trace) == 12
+    rec, _f = _session(d)
+    assert rec["result"] == "measured" and rec["measurement"] == j["ti3"] and rec["rest"] == "rest"
+
+
+def test_diagnosis_that_cannot_be_kept_changes_nothing(client, printer, monkeypatch, tmp_path):
+    """The session file cannot be written: the same session, the same outcome, the same record."""
+    _use(_z9())
+    cid, d = _chart(client)
+    p = printer(scan_phase=_P2_TRIAL_1_SCAN)
+    (d / "sol_sessions").write_text("not a folder")
+    assert _go(client, cid, confirm_warnings=_accept_all(client, cid)).status_code == 200
+    j = _wait()
+    assert j["result"] == "measure_failed" and "OP_CANCELLED_SCAN_ERROR" in j["error"]
+    assert p.count("footer") == 1 and p.count("result") == 0
+    pp = _desc(d)["print_params"]
+    assert pp["error"] == j["error"] and _states(pp["sol_trace"])[-1] == "OP_CANCELLED_SCAN_ERROR"
+    assert (d / "sol_sessions").read_text() == "not a folder"
+
+
 # ── memory of the whole chain (heavy, on demand) ─────────────────────────────────────────
 _PEAKS: dict = {}
 

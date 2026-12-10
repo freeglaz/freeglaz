@@ -69,6 +69,36 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.17-rc.6" date="2026-12-10" type="development">
+      <description>
+        <p>
+          Release candidate, not a final release. It adds Print and measure:
+          a chart printed and measured in a single session by the printer's
+          built-in spectrophotometer.
+        </p>
+        <ul>
+          <li>Print and measure, on the Z9 and the Z9 Pro: a roll chart is
+          printed, then measured by the printer's spectrophotometer with no
+          reload or rewind. The measurement is attached to the chart and builds
+          the ICC profile like any other measurement. On the Z9 Pro, it is the
+          built-in measurement, on the first roll.</li>
+          <li>An ink stabilisation time, in minutes, can be set between the end
+          of the print and the measurement.</li>
+          <li>On the Z9, freeglaz advises a restart after Print and measure and
+          can restart the printer itself, with the administrator password.</li>
+          <li>The computer is kept awake during the session where the system
+          allows it.</li>
+          <li>The command line no longer starts a built-in spectrophotometer
+          scan on a Z9 Pro, which does not support it.</li>
+          <li>Clearer wording of the print limits.</li>
+        </ul>
+        <p>
+          Known limitations: on the Z9, the printer must be restarted after
+          Print and measure before the next job. On the Z9 Pro, a chart already
+          printed cannot be measured, and only the first roll is used.
+        </p>
+      </description>
+    </release>
     <release version="0.1.17-rc.5" date="2026-12-05" type="development">
       <description>
         <p>
